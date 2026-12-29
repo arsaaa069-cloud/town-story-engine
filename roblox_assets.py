@@ -187,11 +187,11 @@ def parse_faces_manifest(manifest_path):
         elif "hero" in low or "bucket" in low:
             char = "hero"
 
-        # Infer expression / filename
+        # Infer expression / filename (match even after underscores like hero_neutral or maya_happy)
         fn_m = re.search(r"([A-Za-z0-9_.-]+\.png)\b", ln)
         expr = None
         for cand in ("neutral", "happy", "smile", "sad", "cry", "shock", "surprised", "worried", "angry", "annoyed", "grumpy", "tired", "blush"):
-            if re.search(rf"\b{cand}\b", low):
+            if re.search(rf"(?:^|[^a-z0-9]){cand}(?:$|[^a-z0-9])", low):
                 expr = cand
                 break
         if fn_m:
