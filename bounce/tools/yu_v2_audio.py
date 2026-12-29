@@ -374,12 +374,21 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
     speech_spans = [u for u in timeline_units if u["kind"] == "speech"]
     pause_spans = [u for u in timeline_units if u["kind"] == "pause"]
 
-    def _speaker_for_t(t_mid):
-        for sp in speech_spans:
+    def _speaker_and_line_for_t(t_mid):
+        best_idx = 0
+        best_dist = 1e9
+        for lidx, sp in enumerate(speech_spans):
             if sp["t0"] - 0.08 <= t_mid <= sp["t1"] + 0.08:
-                return sp["speaker"], sp["act"]
-        return "hero", (2 if (pause_spans and t_mid >= pause_spans[0]["t1"]) else 1)
+                return sp["speaker"], sp["act"], lidx
+            d = min(abs(t_mid - sp["t0"]), abs(t_mid - sp["t1"]))
+            if d < best_dist:
+                best_dist = d
+                best_idx = lidx
+        if speech_spans:
+            return speech_spans[best_idx]["speaker"], speech_spans[best_idx]["act"], best_idx
+        return "hero", (2 if (pause_spans and t_mid >= pause_spans[0]["t1"]) else 1), 0
 
+    word_line_idx = []
     for seg in segs:
         for w in (seg.words or []):
             wt = (w.word or "").strip()
@@ -389,10 +398,27 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
             # Never emit phantom words inside pause silence
             if any(ps["t0"] + 0.05 <= 0.5 * (ws + we) <= ps["t1"] - 0.05 for ps in pause_spans):
                 continue
-            sp_tag, _act = _speaker_for_t(0.5 * (ws + we))
+            sp_tag, _act, lidx = _speaker_and_line_for_t(0.5 * (ws + we))
             words.append(wt)
             times.append([round(ws, 4), round(we, 4)])
             word_speakers.append(sp_tag)
+            word_line_idx.append(lidx)
+
+    # Build contiguous [w0, w1] line_ranges aligned to each speech line
+    line_ranges = []
+    last_w = 0
+    n_words = len(words)
+    enriched_lines = []
+    for lidx, sp in enumerate(speech_spans):
+        hits = [wi for wi, li in enumerate(word_line_idx) if li == lidx]
+        if hits:
+            w0, w1 = hits[0], hits[-1] + 1
+            last_w = w1
+        else:
+            w0 = min(last_w, max(0, n_words - 1)) if n_words else 0
+            w1 = min(n_words, w0 + 1) if n_words else 0
+        line_ranges.append([int(w0), int(w1)])
+        enriched_lines.append({**sp, "w0": int(w0), "w1": int(w1)})
 
     pause_win = [pause_spans[0]["t0"], pause_spans[0]["t1"]] if pause_spans else None
     timings = {
@@ -400,7 +426,10 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
         "words": words,
         "times": times,
         "word_speakers": word_speakers,
-        "lines": speech_spans,
+        "lines": [sp["text"] for sp in speech_spans],
+        "line_ranges": line_ranges,
+        "speech_lines": enriched_lines,
+        "segments": enriched_lines,
         "pauses": pause_spans,
         "pause_window": pause_win,
         "act2_start": pause_spans[0]["t1"] if pause_spans else 0.0,
@@ -411,10 +440,19 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
     return timings
 
 
+def _safe_norm(arr, headroom=1.05):
+    arr = np.nan_to_num(np.asarray(arr, dtype=np.float32), nan=0.0, posinf=0.0, neginf=0.0)
+    pk = float(np.max(np.abs(arr))) if len(arr) else 0.0
+    if pk > 1e-6:
+        arr = arr / (pk * float(headroom))
+    return arr
+
+
 def _write_wav(path, y, sr=SR):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    y_clip = np.clip(y, -0.99, 0.99)
-    pcm = (y_clip * 32767.0).astype(np.int16)
+    y_clean = np.nan_to_num(np.asarray(y, dtype=np.float32), nan=0.0, posinf=0.99, neginf=-0.99)
+    y_clip = np.clip(y_clean, -0.99, 0.99)
+    pcm = np.nan_to_num(y_clip * 32767.0, nan=0.0, posinf=32767.0, neginf=-32767.0).astype(np.int16)
     with wave.open(path, "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
@@ -423,7 +461,7 @@ def _write_wav(path, y, sr=SR):
 
 
 def generate_sfx_bank(out_dir, total_dur=120.0):
-    """Synthesize sfx_crash.wav (multi-layer 1.85s), sfx_rain.wav, sfx_clock.wav, sfx_shutter.wav."""
+    """Synthesize sfx_crash.wav (multi-layer 1.9s), sfx_rain.wav, sfx_clock.wav, sfx_shutter.wav without NaNs."""
     os.makedirs(out_dir, exist_ok=True)
     rng = np.random.default_rng(2026)
 
@@ -435,14 +473,16 @@ def generate_sfx_bank(out_dir, total_dur=120.0):
 
     # Layer 1: Car horn (0.00 - 0.48s), dual dissonant brass tones 392 Hz + 494 Hz
     m1 = (tc >= 0.0) & (tc <= 0.48)
-    env1 = np.where(m1, np.sin(np.pi * np.clip(tc / 0.48, 0.0, 1.0)) ** 0.35, 0.0)
+    s1 = np.maximum(0.0, np.sin(np.pi * np.clip(tc / 0.48, 0.0, 1.0)))
+    env1 = np.where(m1, np.power(s1, 0.35), 0.0)
     horn = 0.55 * np.tanh(2.4 * (np.sin(2 * np.pi * 392.0 * tc) + 0.85 * np.sin(2 * np.pi * 493.9 * tc)))
     crash += 0.42 * env1 * horn
 
     # Layer 2: Tire screech (0.34 - 0.86s), pitch-dropping FM squeal + filtered skid noise
     t2 = np.clip((tc - 0.34) / 0.52, 0.0, 1.0)
     m2 = (tc >= 0.34) & (tc <= 0.86)
-    env2 = np.where(m2, np.sin(np.pi * t2) ** 0.5, 0.0)
+    s2 = np.maximum(0.0, np.sin(np.pi * t2))
+    env2 = np.where(m2, np.power(s2, 0.5), 0.0)
     f_skid = 2150.0 - 520.0 * t2 + 95.0 * np.sin(2 * np.pi * 24.0 * tc)
     screech = np.sin(2 * np.pi * np.cumsum(f_skid) / SR) + 0.4 * rng.normal(0.0, 0.35, n_c).astype(np.float32)
     crash += 0.34 * env2 * screech
@@ -462,7 +502,7 @@ def generate_sfx_bank(out_dir, total_dur=120.0):
     hp = wn - np.convolve(wn, np.ones(9, dtype=np.float32) / 9.0, mode="same")
     shatter_env = np.where(m4, np.exp(-t4 * 5.2) * (0.4 + 0.6 * np.abs(np.sin(2 * np.pi * 17.0 * t4))), 0.0)
     crash += 0.48 * shatter_env * hp
-    crash /= max(1e-4, float(np.max(np.abs(crash)))) * 1.05
+    crash = _safe_norm(crash, headroom=1.05)
     p_crash = os.path.join(out_dir, "sfx_crash.wav")
     _write_wav(p_crash, crash)
 
@@ -470,14 +510,13 @@ def generate_sfx_bank(out_dir, total_dur=120.0):
     dur_r = max(12.0, min(90.0, float(total_dur)))
     n_r = int(round(dur_r * SR))
     raw_n = rng.normal(0.0, 1.0, n_r).astype(np.float32)
-    # Pink-ish rain hiss + subtle soft droplet patters
     rain = 0.6 * np.convolve(raw_n, np.hanning(15).astype(np.float32) / 7.5, mode="same")
     rain += 0.25 * (raw_n - np.convolve(raw_n, np.ones(7, dtype=np.float32) / 7.0, mode="same"))
     for _ in range(int(dur_r * 18)):
         idx = int(rng.integers(0, max(1, n_r - 300)))
         tt = np.arange(300, dtype=np.float32) / SR
         rain[idx:idx + 300] += 0.22 * np.exp(-tt * 35.0) * np.sin(2 * np.pi * rng.uniform(900, 2600) * tt)
-    rain /= max(1e-4, float(np.max(np.abs(rain)))) * 1.25
+    rain = _safe_norm(rain, headroom=1.25)
     p_rain = os.path.join(out_dir, "sfx_rain.wav")
     _write_wav(p_rain, rain)
 
@@ -490,7 +529,7 @@ def generate_sfx_bank(out_dir, total_dur=120.0):
         dt = np.maximum(0.0, tk - t_hit)
         mk = tk >= t_hit
         clk += np.where(mk, np.exp(-dt * 75.0) * np.sin(2 * np.pi * f_hit * dt), 0.0)
-    clk /= max(1e-4, float(np.max(np.abs(clk)))) * 1.1
+    clk = _safe_norm(clk, headroom=1.10)
     p_clock = os.path.join(out_dir, "sfx_clock.wav")
     _write_wav(p_clock, clk)
 
@@ -504,7 +543,7 @@ def generate_sfx_bank(out_dir, total_dur=120.0):
         dt = np.maximum(0.0, ts - t_hit)
         ms = ts >= t_hit
         sh += amp * np.where(ms, np.exp(-dt * 110.0) * (np.sin(2 * np.pi * f_hit * dt) + 0.55 * noise_s), 0.0)
-    sh /= max(1e-4, float(np.max(np.abs(sh)))) * 1.1
+    sh = _safe_norm(sh, headroom=1.10)
     p_shutter = os.path.join(out_dir, "sfx_shutter.wav")
     _write_wav(p_shutter, sh)
 
@@ -683,6 +722,7 @@ def mix_yu_v2_audio(vo_path, timings_path, audio_dir, out_final_wav):
             _overlay(sfx["shutter"], wt, gain_db=-18.0)
 
     # Peak protection soft limiter
+    mix = np.nan_to_num(mix, nan=0.0, posinf=0.99, neginf=-0.99)
     pk = float(np.max(np.abs(mix))) if len(mix) else 0.0
     if pk > 0.96:
         mix = np.tanh(mix / pk * 1.15) * 0.94
@@ -690,10 +730,16 @@ def mix_yu_v2_audio(vo_path, timings_path, audio_dir, out_final_wav):
     return out_final_wav
 
 
+def _is_nonempty(path, min_bytes=64):
+    return bool(path and os.path.isfile(path) and os.path.getsize(path) >= min_bytes)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--clip-dir", required=True)
     ap.add_argument("--drive-dir", default=DEFAULT_DRIVE_DIR)
+    ap.add_argument("--cache-dir", default="")
+    ap.add_argument("--force", action="store_true")
     ap.add_argument("--skip-tts", action="store_true")
     ap.add_argument("--model-size", default="small.en")
     args = ap.parse_args()
@@ -708,7 +754,30 @@ def main():
     tm_p = os.path.join(args.clip_dir, "timings.json")
     fin_p = os.path.join(aud_dir, "final_audio.wav")
 
-    if not args.skip_tts:
+    cache_dir = args.cache_dir or (os.path.join(args.drive_dir, "cache_audio") if (args.drive_dir and os.path.isdir(args.drive_dir)) else "")
+    if cache_dir:
+        os.makedirs(cache_dir, exist_ok=True)
+        c_vo = os.path.join(cache_dir, "vo.wav")
+        c_tm = os.path.join(cache_dir, "timings.json")
+        c_fin = os.path.join(cache_dir, "final_audio.wav")
+        if not args.force:
+            if (not _is_nonempty(vo_p, 1024)) and _is_nonempty(c_vo, 1024):
+                shutil.copy2(c_vo, vo_p)
+            if (not _is_nonempty(tm_p, 64)) and _is_nonempty(c_tm, 64):
+                shutil.copy2(c_tm, tm_p)
+            if (not _is_nonempty(fin_p, 1024)) and _is_nonempty(c_fin, 1024):
+                shutil.copy2(c_fin, fin_p)
+
+    if (not args.force) and _is_nonempty(vo_p, 1024) and _is_nonempty(tm_p, 64) and _is_nonempty(fin_p, 1024):
+        print("[audio cache hit] Skipping F5-TTS/Whisper/mix (cached vo.wav + timings.json + final_audio.wav)", flush=True)
+        if cache_dir:
+            for src, dst in ((vo_p, os.path.join(cache_dir, "vo.wav")), (tm_p, os.path.join(cache_dir, "timings.json")), (fin_p, os.path.join(cache_dir, "final_audio.wav"))):
+                if _is_nonempty(src, 64) and not _is_nonempty(dst, 64):
+                    shutil.copy2(src, dst)
+        return
+
+    need_tts = (not args.skip_tts) and (args.force or not (_is_nonempty(vo_p, 1024) and _is_nonempty(tm_p, 64)))
+    if need_tts:
         refs = {
             "hero": os.path.join(aud_dir, "ref_voice.wav"),
             "maya": os.path.join(aud_dir, "ref_maya.wav"),
@@ -717,9 +786,17 @@ def main():
         units, dur = synthesize_3voice_vo(script_p, refs, vo_p, os.path.join(aud_dir, "_tmp_tts"))
         transcribe_vo_timings(vo_p, units, tm_p, model_size=args.model_size)
         print(f"[vo+timings] ready: {dur:.2f}s -> {vo_p}, {tm_p}", flush=True)
+    else:
+        print(f"[vo+timings] using existing {vo_p} & {tm_p}", flush=True)
 
     mix_yu_v2_audio(vo_p, tm_p, aud_dir, fin_p)
     print(f"[final_audio] ready -> {fin_p}", flush=True)
+
+    if cache_dir:
+        for src, name in ((vo_p, "vo.wav"), (tm_p, "timings.json"), (fin_p, "final_audio.wav")):
+            if _is_nonempty(src, 64):
+                shutil.copy2(src, os.path.join(cache_dir, name))
+        print(f"[cache_audio] backed up vo.wav, timings.json, final_audio.wav -> {cache_dir}", flush=True)
 
 
 if __name__ == "__main__":

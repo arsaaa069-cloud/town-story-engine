@@ -153,29 +153,76 @@ def render_html_rgba(html_str, out_png, width=1080, height=1920):
     return out_png
 
 
+def _valid_file(path, min_bytes=512):
+    return bool(path and os.path.isfile(path) and os.path.getsize(path) >= min_bytes)
+
+
 def main():
+    import shutil
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--faces-dir", default="")
     ap.add_argument("--umbrella-render", default="")
     ap.add_argument("--sfx-dir", default="")
+    ap.add_argument("--cache-dir", default="")
+    ap.add_argument("--force", action="store_true")
     ap.add_argument("--skip-sfx", action="store_true")
     args = ap.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
     gal_p = os.path.join(args.out_dir, "ui_gallery.png")
     img_p = os.path.join(args.out_dir, "ui_imessage.png")
+    cache_d = args.cache_dir or ("/content/drive/MyDrive/Yellow_umbrella_v2/cache_overlays" if os.path.isdir("/content/drive/MyDrive/Yellow_umbrella_v2") else "")
+    if cache_d:
+        os.makedirs(cache_d, exist_ok=True)
+        for nm, dst in (("ui_gallery.png", gal_p), ("ui_imessage.png", img_p)):
+            cp = os.path.join(cache_d, nm)
+            if (not args.force) and (not _valid_file(dst, 1024)) and _valid_file(cp, 1024):
+                shutil.copy2(cp, dst)
 
-    render_html_rgba(_build_gallery_html(args.faces_dir, args.umbrella_render), gal_p)
-    print(f"[overlay] -> {gal_p}", flush=True)
-    render_html_rgba(_build_imessage_html(), img_p)
-    print(f"[overlay] -> {img_p}", flush=True)
+    if args.force or not _valid_file(gal_p, 1024):
+        render_html_rgba(_build_gallery_html(args.faces_dir, args.umbrella_render), gal_p)
+        print(f"[overlay] rendered -> {gal_p}", flush=True)
+    else:
+        print(f"[overlay cache hit] -> {gal_p}", flush=True)
+
+    if args.force or not _valid_file(img_p, 1024):
+        render_html_rgba(_build_imessage_html(), img_p)
+        print(f"[overlay] rendered -> {img_p}", flush=True)
+    else:
+        print(f"[overlay cache hit] -> {img_p}", flush=True)
+
+    if cache_d:
+        for nm, src in (("ui_gallery.png", gal_p), ("ui_imessage.png", img_p)):
+            if _valid_file(src, 1024):
+                shutil.copy2(src, os.path.join(cache_d, nm))
 
     if not args.skip_sfx:
         sfx_d = args.sfx_dir or os.path.join(os.path.dirname(os.path.abspath(args.out_dir)), "audio", "sfx")
-        res = yu_v2_audio.generate_sfx_bank(sfx_d)
-        print(f"[sfx] generated {len(res)} WAVs -> {sfx_d}", flush=True)
+        sfx_names = ("sfx_crash.wav", "sfx_rain.wav", "sfx_clock.wav", "sfx_shutter.wav")
+        if cache_d and not args.force:
+            sfx_cache = os.path.join(cache_d, "sfx")
+            os.makedirs(sfx_cache, exist_ok=True)
+            os.makedirs(sfx_d, exist_ok=True)
+            for sn in sfx_names:
+                sp_local = os.path.join(sfx_d, sn)
+                sp_cache = os.path.join(sfx_cache, sn)
+                if (not _valid_file(sp_local, 512)) and _valid_file(sp_cache, 512):
+                    shutil.copy2(sp_cache, sp_local)
+        if args.force or not all(_valid_file(os.path.join(sfx_d, sn), 512) for sn in sfx_names):
+            res = yu_v2_audio.generate_sfx_bank(sfx_d)
+            print(f"[sfx] generated {len(res)} WAVs -> {sfx_d}", flush=True)
+        else:
+            print(f"[sfx cache hit] -> {sfx_d}", flush=True)
+        if cache_d:
+            sfx_cache = os.path.join(cache_d, "sfx")
+            os.makedirs(sfx_cache, exist_ok=True)
+            for sn in sfx_names:
+                sp_local = os.path.join(sfx_d, sn)
+                if _valid_file(sp_local, 512):
+                    shutil.copy2(sp_local, os.path.join(sfx_cache, sn))
 
 
 if __name__ == "__main__":
     main()
+

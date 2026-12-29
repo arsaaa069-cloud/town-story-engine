@@ -419,17 +419,30 @@ def download_faces_from_manifest(manifest_path, faces_dir, avatars_root=None, sk
             if eff_cache:
                 shutil.copy2(out_p, os.path.join(eff_cache, ent["filename"]))
 
+    _expr_aliases = {
+        "smile": "happy",
+        "surprised": "shock",
+        "annoyed": "angry",
+        "grumpy": "angry",
+        "cry": "sad",
+        "blush": "happy",
+    }
     results = []
     for ent in entries:
         out_p = os.path.join(faces_dir, ent["filename"])
-        if avatars_root:
+        if avatars_root and os.path.isfile(out_p):
             cnames = ["hero_bucket_yu", "hero_bucket"] if ent["character"] == "hero" else [ent["character"]]
+            expr = str(ent["expression"]).lower()
+            canon = _expr_aliases.get(expr)
             for cname in cnames:
                 c_faces = os.path.join(avatars_root, cname, "faces")
                 if os.path.isdir(os.path.dirname(c_faces)):
                     os.makedirs(c_faces, exist_ok=True)
-                    dst = os.path.join(c_faces, f"{ent['expression']}.png")
-                    shutil.copy2(out_p, dst)
+                    shutil.copy2(out_p, os.path.join(c_faces, f"{expr}.png"))
+                    if canon:
+                        shutil.copy2(out_p, os.path.join(c_faces, f"{canon}.png"))
+                    if expr == "neutral":
+                        shutil.copy2(out_p, os.path.join(avatars_root, cname, "face.png"))
         results.append({**ent, "path": out_p})
     return results
 
