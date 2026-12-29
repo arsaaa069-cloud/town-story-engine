@@ -107,52 +107,52 @@ LOOKS["dramatic_warm"] = dict(  # v2: muted cool shadows + warm golden direction
     ambient=dict(color="#222a40", strength=0.24),
     side_key=dict(energy=1350.0, color="#ffbe6e", side=-1.0, elev=26.0, az_offset=-56.0, dist=7.2),
     lights=0.72, night=True)
-LOOKS["yu_day"] = dict(  # Shiro Act 1: warm golden daylight (front-3/4 key) + subtle Mist + soft DOF
-    exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.16, bloom_threshold=0.95, bloom_size=0.45,
+LOOKS["yu_day"] = dict(  # Anime-romance Act 1: warm golden daylight vs cool sky + aerial Mist + creamy DOF
+    exposure=0.04, sat=1.18, contrast=0.10, lift=(0.0, 0.0, 0.004),
+    bloom=0.22, bloom_threshold=0.88, bloom_size=0.52,
     haze=None,
-    mist=dict(color="#cde2f7", start=22.0, depth=68.0, fac=0.16),
-    dof=((18.0, 1.4), (11.0, 3.6), (6.0, 5.8)),
-    sun=dict(energy=2.65, elev=44.0, az=-38.0, color="#ffe8c4", angle=4.5, shadow=True),
-    ambient=dict(color="#9ec2f2", strength=0.62),
-    lights=0.20, night=False, name="day")
-LOOKS["yu_sunset"] = dict(  # Shiro Act 1: warm golden-hour evening + subtle Mist + soft DOF
-    exposure=0.0, sat=1.16, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.22, bloom_threshold=0.90, bloom_size=0.50,
+    mist=dict(color="#b9d6f4", start=15.0, depth=54.0, fac=0.20),
+    dof=((18.0, 2.8), (10.5, 6.2), (5.5, 11.0)),
+    sun=dict(energy=2.85, elev=40.0, az=-40.0, color="#ffe2b5", angle=4.2, shadow=True),
+    ambient=dict(color="#7daee8", strength=0.68),
+    lights=0.35, night=False, name="day")
+LOOKS["yu_sunset"] = dict(  # Anime-romance Act 1: golden-hour sunset vs violet-blue shadow + Mist + creamy DOF
+    exposure=0.04, sat=1.20, contrast=0.11, lift=(0.004, 0.0, 0.008),
+    bloom=0.28, bloom_threshold=0.84, bloom_size=0.56,
     haze=None,
-    mist=dict(color="#f0c8b0", start=20.0, depth=62.0, fac=0.18),
-    dof=((18.0, 1.5), (11.0, 3.8), (6.0, 6.0)),
-    sun=dict(energy=2.45, elev=24.0, az=-42.0, color="#ffc382", angle=5.5, shadow=True),
-    ambient=dict(color="#cfa4c9", strength=0.58),
-    lights=0.45, night=False, name="sunset")
-LOOKS["yu_cafe"] = dict(  # Shiro Act 1: cozy warm honey-wood cafe interior + subtle Mist
-    exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.20, bloom_threshold=0.92, bloom_size=0.48,
+    mist=dict(color="#e5b8b0", start=14.0, depth=50.0, fac=0.22),
+    dof=((18.0, 2.8), (10.5, 6.2), (5.5, 11.0)),
+    sun=dict(energy=2.70, elev=22.0, az=-44.0, color="#ffb870", angle=5.2, shadow=True),
+    ambient=dict(color="#8d8fd1", strength=0.62),
+    lights=0.68, night=False, name="sunset")
+LOOKS["yu_cafe"] = dict(  # Anime-romance Act 1: warm amber wood & pendant glow vs cool window outside
+    exposure=0.04, sat=1.16, contrast=0.10, lift=(0.004, 0.002, 0.0),
+    bloom=0.26, bloom_threshold=0.85, bloom_size=0.54,
     haze=None,
-    mist=dict(color="#e6cfb4", start=16.0, depth=46.0, fac=0.12),
-    dof=((16.0, 1.2), (9.0, 3.2), (5.5, 5.2)),
-    sun=dict(energy=0.75, elev=36.0, az=-30.0, color="#ffe6bd", angle=10.0, shadow=False),
-    ambient=dict(color="#dfc9ae", strength=0.54),
-    lights=0.60, night=False, name="cafe")
-LOOKS["yu_overcast"] = dict(  # Shiro Act 2: cool blue-grey rain + memorial Mist
-    exposure=0.0, sat=1.08, contrast=0.10, lift=(0.0, 0.0, 0.01),
-    bloom=0.20, bloom_threshold=0.90, bloom_size=0.48,
+    mist=dict(color="#dfc2a3", start=12.0, depth=40.0, fac=0.16),
+    dof=((16.0, 2.6), (9.5, 5.8), (5.5, 10.5)),
+    sun=dict(energy=0.95, elev=34.0, az=-32.0, color="#ffe2b0", angle=9.0, shadow=False),
+    ambient=dict(color="#b8c6e0", strength=0.56),
+    lights=0.78, night=False, name="cafe")
+LOOKS["yu_overcast"] = dict(  # Anime-romance Act 2: cool sapphire rain vs warm shop/lamp pools + wet Mist
+    exposure=0.04, sat=1.12, contrast=0.12, lift=(0.0, 0.002, 0.012),
+    bloom=0.28, bloom_threshold=0.82, bloom_size=0.56,
     haze=None,
-    mist=dict(color="#9eb2cc", start=18.0, depth=56.0, fac=0.22),
-    dof=((18.0, 1.5), (11.0, 3.8), (6.0, 6.0)),
-    sun=dict(energy=1.55, elev=38.0, az=-36.0, color="#c8dcfa", angle=10.0, shadow=True),
-    ambient=dict(color="#8ba6cf", strength=0.60),
-    lights=0.55, night=False, name="overcast")
+    mist=dict(color="#88a3c8", start=13.0, depth=48.0, fac=0.25),
+    dof=((18.0, 2.8), (10.5, 6.2), (5.5, 11.0)),
+    sun=dict(energy=1.65, elev=36.0, az=-36.0, color="#bdd6fa", angle=9.5, shadow=True),
+    ambient=dict(color="#6c8ec4", strength=0.64),
+    lights=0.85, night=False, name="overcast")
 LOOKS["yu_rain"] = dict(LOOKS["yu_overcast"], name="rain")
-LOOKS["yu_night"] = dict(  # Shiro night preset: crisp moonlit rim & warm lamp pools
-    exposure=0.05, sat=1.12, contrast=0.12, lift=(0.0, 0.0, 0.012),
-    bloom=0.28, bloom_threshold=0.86, bloom_size=0.52,
+LOOKS["yu_night"] = dict(  # Anime-romance night: crisp cyan-indigo moonlight vs warm lantern/neon pools
+    exposure=0.08, sat=1.16, contrast=0.14, lift=(0.0, 0.002, 0.014),
+    bloom=0.34, bloom_threshold=0.80, bloom_size=0.58,
     haze=None,
-    mist=dict(color="#1d3254", start=16.0, depth=52.0, fac=0.24),
-    dof=((18.0, 1.5), (11.0, 3.8), (6.0, 6.0)),
-    sun=dict(energy=1.25, elev=34.0, az=-32.0, color="#9dc0ff", angle=7.5, shadow=True),
-    ambient=dict(color="#4a68ad", strength=0.45),
-    lights=0.85, night=True, name="night")
+    mist=dict(color="#1a3158", start=12.0, depth=46.0, fac=0.26),
+    dof=((18.0, 2.8), (10.5, 6.2), (5.5, 11.0)),
+    sun=dict(energy=1.35, elev=34.0, az=-32.0, color="#9bc2ff", angle=7.0, shadow=True),
+    ambient=dict(color="#4164ad", strength=0.50),
+    lights=1.00, night=True, name="night")
 SET_LOOK = {"baseplate": "day", "baseplate_night": "night", "driveway": "day", "interior": "interior",
             "school_hall": "hall", "school_hall_night": "hall_night", "cafeteria": "hall", "bedroom": "room",
             "park": "day", "school_front": "day"}

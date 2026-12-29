@@ -220,7 +220,7 @@ if CINEMATIC_EEVEE and (not DISABLE_RT) and (not SAFE_EEVEE):
     try:
         rto = ee.ray_tracing_options
         rto.resolution_scale = "4"
-        rto.trace_max_roughness = 0.35
+        rto.trace_max_roughness = 0.48
         rto.screen_trace_quality = 0.15
         rto.use_backface_hit = False
         rto.use_denoise = True
@@ -1368,11 +1368,11 @@ def build_compositor(lk):
         cur = ex.outputs["Image"]
 
     # Bloom / Fog Glow (lamps, windows, yellow umbrella glow, 3D memorial tears)
-    bloom_str = (0.32 if IS_YU_SET else 0.38) if CINEMATIC else lk.get("bloom", 0.0)
+    bloom_str = lk.get("bloom", 0.30) if IS_YU_SET else (0.38 if CINEMATIC else lk.get("bloom", 0.0))
     if bloom_str > 0.0:
         g = N.new("CompositorNodeGlare")
-        thresh = 0.85 if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
-        size_f = 0.56 if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
+        thresh = lk.get("bloom_threshold", 0.84) if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
+        size_f = lk.get("bloom_size", 0.56) if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
         qual_title = "Low" if CINEMATIC_EEVEE else ("High" if final else "Medium")
         if "Type" in g.inputs:
             # Blender 5.x socket-based CompositorNodeGlare

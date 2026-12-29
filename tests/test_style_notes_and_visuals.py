@@ -195,6 +195,59 @@ class TestStyleNotesAndAssets(unittest.TestCase):
                 ra = ast["joints"]["Right Arm"]
                 self.assertGreater(sum(abs(v) for v in la) + sum(abs(v) for v in ra), 0.15, f"seg {seg_idx} {aname} arms too stiff")
 
+    def test_env_kit_placement_registry_and_modular_sets(self):
+        render_dir = os.path.join(ROOT, "bounce", "render")
+        if render_dir not in sys.path:
+            sys.path.insert(0, render_dir)
+        import env_kit
+
+        reg = env_kit.PlacementRegistry(ground_z=0.14)
+        reg.add_road_zone(-50.0, 0.2, 50.0, 7.6)
+        reg.add_actor_zone(0.0, -2.5, radius=1.8)
+        reg.add_camera_corridor((0.0, 12.0, 2.2), (0.0, -2.5, 1.4), radius=1.5)
+
+        # 1) Floating check rejects elevated object when allow_elevated=False
+        ok_float, reasons_float = reg.check("lamp_float", 10.0, -2.0, 1.5, allow_elevated=False)
+        self.assertFalse(ok_float)
+        self.assertTrue(any("floating" in r for r in reasons_float))
+
+        # 2) Road overlap check rejects prop placed on asphalt
+        ok_road, reasons_road = reg.check("bench_road", 10.0, 3.5, 0.14)
+        self.assertFalse(ok_road)
+        self.assertIn("road_overlap", reasons_road)
+
+        # 3) Camera corridor check rejects tall prop blocking sightline
+        ok_cam, reasons_cam = reg.check("pole_cam", 0.0, 8.2, 0.14, height=4.0)
+        self.assertFalse(ok_cam)
+        self.assertIn("camera_corridor", reasons_cam)
+
+        # 4) Loading plan.json corridors keeps hero/maya street & cafe beats safe
+        plan_reg = env_kit.PlacementRegistry(ground_z=0.14)
+        plan_reg.load_plan_corridors(
+            os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "plan.json"),
+            set_name="yu_street",
+        )
+        self.assertGreater(len(plan_reg.actor_zones), 0)
+        self.assertGreater(len(plan_reg.camera_corridors), 0)
+        ok_clear, pos_clear = plan_reg.place("safe_side_bench", 28.0, -5.0, half_x=0.8, half_y=0.4, height=1.0)
+        self.assertTrue(ok_clear)
+        self.assertAlmostEqual(pos_clear[2], 0.14, places=3)
+
+        # 5) Modular set builders use SyphoDev env_kit modules + wet puddle asphalt + Mist/RT
+        street_src = open(os.path.join(ROOT, "bounce", "render", "setlib", "yu_street.py"), encoding="utf-8").read()
+        cafe_src = open(os.path.join(ROOT, "bounce", "render", "setlib", "yu_cafe.py"), encoding="utf-8").read()
+        mem_src = open(os.path.join(ROOT, "bounce", "render", "setlib", "yu_memorial.py"), encoding="utf-8").read()
+        for tok in ("PlacementRegistry", "puddle_asphalt_mat", "build_utility_pole", "build_overhead_wires", "build_vending_machine", "build_horizon_backdrop"):
+            self.assertIn(tok, street_src, f"yu_street.py missing {tok}")
+        for tok in ("build_neon_sign", "build_layered_tree", "build_horizon_backdrop"):
+            self.assertIn(tok, cafe_src, f"yu_cafe.py missing {tok}")
+        for tok in ("puddle_asphalt_mat", "build_layered_tree", "build_horizon_backdrop"):
+            self.assertIn(tok, mem_src, f"yu_memorial.py missing {tok}")
+
+        br_src = open(os.path.join(ROOT, "bounce", "render", "blender_render.py"), encoding="utf-8").read()
+        self.assertIn("rto.trace_max_roughness = 0.48", br_src)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
