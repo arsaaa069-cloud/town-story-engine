@@ -122,7 +122,7 @@ def _make_hero_painter():
     c_line = np.array(_hex("#123020"), dtype=np.float32)
     c_draw = np.array(_hex("#f6f7f4"), dtype=np.float32)
     c_aglet = np.array(_hex("#c8ccd2"), dtype=np.float32)
-    c_skin = np.array(_hex("#f5cd46"), dtype=np.float32)
+    c_skin = np.array(_hex("#E5B488"), dtype=np.float32)
     c_pants = np.array(_hex("#2a2f3a"), dtype=np.float32)
     c_seam = np.array(_hex("#191d24"), dtype=np.float32)
     c_shoe = np.array(_hex("#2c3340"), dtype=np.float32)
@@ -188,7 +188,7 @@ def _make_maya_painter():
     c_line = np.array(_hex("#421223"), dtype=np.float32)
     c_cream = np.array(_hex("#f7f1e6"), dtype=np.float32)
     c_draw = np.array(_hex("#faf7f2"), dtype=np.float32)
-    c_skin = np.array(_hex("#f7d4bc"), dtype=np.float32)
+    c_skin = np.array(_hex("#E5B488"), dtype=np.float32)
     c_jean = np.array(_hex("#38507a"), dtype=np.float32)
     c_jean_dk = np.array(_hex("#263857"), dtype=np.float32)
     c_stitch = np.array(_hex("#c8a878"), dtype=np.float32)
@@ -251,7 +251,7 @@ def _make_father_painter():
     c_dk = np.array(_hex("#3e4652"), dtype=np.float32)
     c_line = np.array(_hex("#262b33"), dtype=np.float32)
     c_shirt = np.array(_hex("#d9dce0"), dtype=np.float32)
-    c_skin = np.array(_hex("#e8bf9e"), dtype=np.float32)
+    c_skin = np.array(_hex("#DDA97C"), dtype=np.float32)
     c_pants = np.array(_hex("#323842"), dtype=np.float32)
     c_boot = np.array(_hex("#4a372a"), dtype=np.float32)
     c_sole = np.array(_hex("#261d17"), dtype=np.float32)
@@ -583,7 +583,7 @@ def build_all():
     os.makedirs(os.path.join(hb_dir, "faces"), exist_ok=True)
     hb_data = copy.deepcopy(src_data)
     hb_data["name"] = "hero_bucket_yu"
-    hb_data["parts"]["Head"]["color"] = _hex_f("#f5cd46")
+    hb_data["parts"]["Head"]["color"] = _hex_f("#E5B488")
     _rasterize_part_atlas(hb_data["parts"], _make_hero_painter(), os.path.join(hb_dir, "body.png"), seed=101)
     shutil.copy2(os.path.join(SRC_HERO, "acc_bucket_hat.png"), os.path.join(hb_dir, "acc_bucket_hat.png"))
     _make_cartoon_face(os.path.join(hb_dir, "face.png"), style="hero", expr="neutral")
@@ -603,7 +603,7 @@ def build_all():
     m_data = copy.deepcopy(src_data)
     m_data["name"] = "maya"
     m_data["height"] = 0.96
-    m_data["parts"]["Head"]["color"] = _hex_f("#f7d4bc")
+    m_data["parts"]["Head"]["color"] = _hex_f("#E5B488")
     _rasterize_part_atlas(m_data["parts"], _make_maya_painter(), os.path.join(m_dir, "body.png"), seed=202)
     _make_cartoon_face(os.path.join(m_dir, "face.png"), style="maya", expr="neutral")
     for ex in exprs:
@@ -623,7 +623,7 @@ def build_all():
     f_data = copy.deepcopy(src_data)
     f_data["name"] = "father"
     f_data["height"] = 1.18
-    f_data["parts"]["Head"]["color"] = _hex_f("#e8bf9e")
+    f_data["parts"]["Head"]["color"] = _hex_f("#DDA97C")
     _rasterize_part_atlas(f_data["parts"], _make_father_painter(), os.path.join(f_dir, "body.png"), seed=303)
     _make_cartoon_face(os.path.join(f_dir, "face.png"), style="father", expr="neutral")
     for ex in exprs:

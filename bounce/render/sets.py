@@ -107,38 +107,42 @@ LOOKS["dramatic_warm"] = dict(  # v2: muted cool shadows + warm golden direction
     ambient=dict(color="#222a40", strength=0.24),
     side_key=dict(energy=1350.0, color="#ffbe6e", side=-1.0, elev=26.0, az_offset=-56.0, dist=7.2),
     lights=0.72, night=True)
-LOOKS["yu_day"] = dict(  # clean bright pastel morning daylight (screen1/screen2 vibe, NO rain!)
+LOOKS["yu_day"] = dict(  # Shiro Act 1: warm golden daylight + Mist Pass
     exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.14, bloom_threshold=0.98, bloom_size=0.45,
-    haze=dict(color="#dde4f0", start=36.0, scale=150.0, max=0.22),
-    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
-    sun=dict(energy=2.0, elev=44.0, az=132.0, color="#fff4dc", angle=9.0, shadow=True),
-    ambient=dict(color="#d4e0f2", strength=0.82),
-    lights=0.12, night=False, name="day")
-LOOKS["yu_sunset"] = dict(  # clean warm golden-hour evening (NO rain!)
+    bloom=0.18, bloom_threshold=0.92, bloom_size=0.48,
+    haze=None,
+    mist=dict(color="#f4e6d2", start=16.0, depth=52.0, fac=0.22),
+    dof=((18.0, 2.2), (11.0, 5.2), (6.0, 8.2)),
+    sun=dict(energy=2.35, elev=40.0, az=126.0, color="#ffe2b3", angle=7.5, shadow=True),
+    ambient=dict(color="#dfccb8", strength=0.72),
+    lights=0.20, night=False, name="day")
+LOOKS["yu_sunset"] = dict(  # Shiro Act 1: warm golden-hour evening + Mist Pass
     exposure=0.0, sat=1.16, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.20, bloom_threshold=0.95, bloom_size=0.48,
-    haze=dict(color="#f0dccb", start=32.0, scale=140.0, max=0.25),
-    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
-    sun=dict(energy=1.9, elev=22.0, az=122.0, color="#ffd09a", angle=10.0, shadow=True),
-    ambient=dict(color="#ebc8ac", strength=0.72),
-    lights=0.40, night=False, name="sunset")
-LOOKS["yu_cafe"] = dict(  # bright cozy honey-wood cafe interior matching screen3.jpg (zero blowout!)
+    bloom=0.24, bloom_threshold=0.88, bloom_size=0.52,
+    haze=None,
+    mist=dict(color="#f0ccb4", start=15.0, depth=48.0, fac=0.25),
+    dof=((18.0, 2.2), (11.0, 5.2), (6.0, 8.2)),
+    sun=dict(energy=2.20, elev=20.0, az=118.0, color="#ffc482", angle=8.5, shadow=True),
+    ambient=dict(color="#e6be9e", strength=0.68),
+    lights=0.45, night=False, name="sunset")
+LOOKS["yu_cafe"] = dict(  # Shiro Act 1: cozy warm honey-wood cafe interior + Mist Pass
     exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
-    bloom=0.15, bloom_threshold=0.98, bloom_size=0.45,
-    haze=dict(color="#e6d3bd", start=36.0, scale=160.0, max=0.14),
-    dof=((16.0, 1.8), (9.0, 4.0), (5.5, 6.5)),
-    sun=dict(energy=0.55, elev=36.0, az=145.0, color="#fff0d4", angle=14.0, shadow=False),
-    ambient=dict(color="#ebd3b5", strength=0.58),
-    lights=0.55, night=False, name="cafe")
-LOOKS["yu_overcast"] = dict(  # clean soft overcast cool pastel dusk for October rain & memorial (100% readable!)
-    exposure=0.0, sat=1.12, contrast=0.10, lift=(0.0, 0.0, 0.01),
-    bloom=0.16, bloom_threshold=0.96, bloom_size=0.48,
-    haze=dict(color="#b8c4d6", start=30.0, scale=130.0, max=0.30),
-    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
-    sun=dict(energy=1.15, elev=38.0, az=135.0, color="#d8e4f5", angle=18.0, shadow=True),
-    ambient=dict(color="#b0c0d8", strength=0.78),
-    lights=0.48, night=False, name="overcast")
+    bloom=0.22, bloom_threshold=0.90, bloom_size=0.50,
+    haze=None,
+    mist=dict(color="#e8d0b5", start=14.0, depth=42.0, fac=0.16),
+    dof=((16.0, 1.8), (9.0, 4.0), (5.5, 6.2)),
+    sun=dict(energy=0.65, elev=34.0, az=142.0, color="#ffe6bd", angle=12.0, shadow=False),
+    ambient=dict(color="#ead0ae", strength=0.58),
+    lights=0.60, night=False, name="cafe")
+LOOKS["yu_overcast"] = dict(  # Shiro Act 2: cool blue-grey rain + memorial Mist Pass (readable, zero heavy volume!)
+    exposure=0.0, sat=1.08, contrast=0.10, lift=(0.0, 0.0, 0.01),
+    bloom=0.22, bloom_threshold=0.88, bloom_size=0.52,
+    haze=None,
+    mist=dict(color="#9eb0c8", start=13.0, depth=44.0, fac=0.28),
+    dof=((18.0, 2.2), (11.0, 5.2), (6.0, 8.2)),
+    sun=dict(energy=1.35, elev=36.0, az=132.0, color="#bdd3f2", angle=15.0, shadow=True),
+    ambient=dict(color="#9ab0cf", strength=0.70),
+    lights=0.52, night=False, name="overcast")
 SET_LOOK = {"baseplate": "day", "baseplate_night": "night", "driveway": "day", "interior": "interior",
             "school_hall": "hall", "school_hall_night": "hall_night", "cafeteria": "hall", "bedroom": "room",
             "park": "day", "school_front": "day"}

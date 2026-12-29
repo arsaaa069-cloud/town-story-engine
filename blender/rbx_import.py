@@ -27,13 +27,54 @@ def _image(path):
     return img
 
 
-def _principled(name, roughness=0.6):
+def _shiro_enabled(explicit=None):
+    if explicit is not None:
+        return bool(explicit)
+    return os.environ.get("SHIRO_STYLE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _principled(name, roughness=0.6, specular=None):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Roughness"].default_value = roughness
+    if specular is not None:
+        try:
+            bsdf.inputs["Specular IOR Level"].default_value = specular
+        except Exception:
+            pass
     return mat, nt, bsdf
+
+
+def _apply_shiro_ao_and_boost(nt, bsdf, color_out, ao_fac=0.38, sat_boost=1.0):
+    """Multiply built-in ShaderNodeAmbientOcclusion into Base Color for soft R6 joint shading."""
+    cur = color_out
+    if abs(sat_boost - 1.0) > 1e-3:
+        hs = nt.nodes.new("ShaderNodeHueSaturation")
+        hs.inputs["Saturation"].default_value = float(sat_boost)
+        nt.links.new(cur, hs.inputs["Color"])
+        cur = hs.outputs["Color"]
+
+    ao = nt.nodes.new("ShaderNodeAmbientOcclusion")
+    ao.samples = 4
+    ao.inputs["Distance"].default_value = 0.45
+    nt.links.new(cur, ao.inputs["Color"])
+
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    ramp.color_ramp.elements[0].position = 0.0
+    ramp.color_ramp.elements[0].color = (0.52, 0.46, 0.48, 1.0)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
+    nt.links.new(ao.outputs["AO"], ramp.inputs["Fac"])
+
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MULTIPLY"
+    mix.inputs[0].default_value = float(ao_fac)
+    nt.links.new(cur, mix.inputs[6])
+    nt.links.new(ramp.outputs["Color"], mix.inputs[7])
+    nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
 
 
 def _tex_node(nt, path, interpolation="Linear"):
@@ -44,24 +85,23 @@ def _tex_node(nt, path, interpolation="Linear"):
     return node
 
 
-def body_material(name, tex_path):
-    mat, nt, bsdf = _principled(name, 0.86)
-    try:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.08
-    except Exception:
-        pass
+def body_material(name, tex_path, shiro=False, sat_boost=1.0):
+    rough = 0.60 if shiro else 0.86
+    spec = 0.24 if shiro else 0.08
+    mat, nt, bsdf = _principled(name, rough, spec)
     tex = _tex_node(nt, tex_path)
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    if shiro:
+        _apply_shiro_ao_and_boost(nt, bsdf, tex.outputs["Color"], ao_fac=0.40, sat_boost=sat_boost)
+    else:
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
 
 
-def head_material(name, face_path, color):
+def head_material(name, face_path, color, shiro=False, sat_boost=1.0):
     """Skin colour with the face decal alpha-blended on top (how Roblox draws faces)."""
-    mat, nt, bsdf = _principled(name, 0.84)
-    try:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.10
-    except Exception:
-        pass
+    rough = 0.58 if shiro else 0.84
+    spec = 0.22 if shiro else 0.10
+    mat, nt, bsdf = _principled(name, rough, spec)
     color = lin(color)
     tex = _tex_node(nt, face_path, "Cubic")
     tex.extension = "CLIP"
@@ -71,16 +111,17 @@ def head_material(name, face_path, color):
     mix.inputs[6].default_value = (color[0], color[1], color[2], 1)
     nt.links.new(tex.outputs["Alpha"], mix.inputs[0])
     nt.links.new(tex.outputs["Color"], mix.inputs[7])
-    nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+    if shiro:
+        _apply_shiro_ao_and_boost(nt, bsdf, mix.outputs[2], ao_fac=0.30, sat_boost=sat_boost)
+    else:
+        nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
     return mat
 
 
-def accessory_material(name, tex_path, tint):
-    mat, nt, bsdf = _principled(name, 0.86)
-    try:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.10
-    except Exception:
-        pass
+def accessory_material(name, tex_path, tint, shiro=False, sat_boost=1.0):
+    rough = 0.62 if shiro else 0.86
+    spec = 0.20 if shiro else 0.10
+    mat, nt, bsdf = _principled(name, rough, spec)
     tint = lin(tint)
     if tex_path:
         tex = _tex_node(nt, tex_path)
@@ -91,9 +132,13 @@ def accessory_material(name, tex_path, tint):
             mul.inputs[0].default_value = 1
             mul.inputs[7].default_value = (tint[0], tint[1], tint[2], 1)
             nt.links.new(tex.outputs["Color"], mul.inputs[6])
-            nt.links.new(mul.outputs[2], bsdf.inputs["Base Color"])
+            color_out = mul.outputs[2]
         else:
-            nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+            color_out = tex.outputs["Color"]
+        if shiro:
+            _apply_shiro_ao_and_boost(nt, bsdf, color_out, ao_fac=0.36, sat_boost=sat_boost)
+        else:
+            nt.links.new(color_out, bsdf.inputs["Base Color"])
     else:
         bsdf.inputs["Base Color"].default_value = (tint[0], tint[1], tint[2], 1)
     return mat
@@ -129,9 +174,44 @@ def _empty(name, collection, size=0.3):
     return e
 
 
-def import_avatar(avatar_dir, name=None):
+def _add_r6_bevel_and_weighted_normal(ob, width=0.02, segments=2):
+    """Add crisp edge bevel (0.015-0.025) + Weighted Normal to R6 body blocks so rim light catches edges cleanly."""
+    try:
+        bev = ob.modifiers.new("R6Bevel", "BEVEL")
+        bev.width = float(width)
+        bev.segments = int(segments)
+        bev.limit_method = "ANGLE"
+        bev.angle_limit = 0.523599  # 30 deg
+        bev.harden_normals = False
+    except Exception:
+        pass
+    try:
+        wn = ob.modifiers.new("R6WeightedNormal", "WEIGHTED_NORMAL")
+        wn.keep_sharp = True
+    except Exception:
+        pass
+
+
+def import_avatar(avatar_dir, name=None, shiro_style=None):
     data = json.load(open(os.path.join(avatar_dir, "avatar.json")))
-    name = name or data["name"]
+    av_name = str(data.get("name") or name or "")
+    name = name or av_name
+    shiro = _shiro_enabled(shiro_style)
+    sat_boost = float(os.environ.get("SHIRO_SAT_BOOST", "1.08" if (shiro and os.environ.get("SHIRO_ACT", "1") == "1") else "1.0"))
+
+    # Enforce RULES.md hygiene (strip Maya 3D brow 78302897503742 over 2D face; Hero hat/hair collision)
+    try:
+        import sys as _sys
+        _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if _root_dir not in _sys.path:
+            _sys.path.insert(0, _root_dir)
+        import roblox_assets as _ra
+        data, _rnotes = _ra.validate_rules_and_assets(data, av_name, use_2d_face=True)
+        for _rn in _rnotes:
+            print(f"[RULES:{name}] {_rn}", flush=True)
+    except Exception:
+        pass
+
     col = bpy.data.collections.new(name)
     bpy.context.scene.collection.children.link(col)
 
@@ -141,7 +221,8 @@ def import_avatar(avatar_dir, name=None):
 
     def body_mat_for(tex):
         if tex not in body_mats:          # R6: one atlas (body.png); R15: one texture per limb (limb_*.png)
-            body_mats[tex] = body_material("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex))
+            body_mats[tex] = body_material("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex),
+                                           shiro=shiro, sat_boost=sat_boost)
         return body_mats[tex]
 
     # Torso first, then everything hanging off it
@@ -151,9 +232,16 @@ def import_avatar(avatar_dir, name=None):
         if p["texture"] == "body.png" or p["texture"].startswith("limb_"):
             mat = body_mat_for(p["texture"])
         else:
-            mat = head_material(name + "_head", os.path.join(avatar_dir, p["texture"]), p["color"])
+            head_col = p["color"]
+            if shiro and av_name in ("hero_bucket_yu", "maya", "father"):
+                # Warm peach Roblox skin (#E5B488 for hero/maya, #DDA97C for father)
+                head_col = [0.86667, 0.66275, 0.48627] if av_name == "father" else [0.89804, 0.70588, 0.53333]
+            mat = head_material(name + "_head", os.path.join(avatar_dir, p["texture"]), head_col,
+                                shiro=shiro, sat_boost=sat_boost)
         joint = _empty("%s_%s_joint" % (name, pname), col)
         ob = make_mesh("%s_%s" % (name, pname), p, mat, col)
+        if shiro and pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
+            _add_r6_bevel_and_weighted_normal(ob, width=0.02, segments=2)
         if p["parent"] is None:
             joint.parent = root
             joint.location = conv(p["center"]) + Vector((0, 0, 3.0))   # torso centre is 3 studs above the feet
@@ -167,9 +255,11 @@ def import_avatar(avatar_dir, name=None):
 
     for a in data["accessories"]:
         tex = os.path.join(avatar_dir, a["texture"]) if a["texture"] else None
-        mat = accessory_material("%s_acc_%s" % (name, a["id"]), tex, a["tint"])
+        mat = accessory_material("%s_acc_%s" % (name, a["id"]), tex, a["tint"],
+                                 shiro=shiro, sat_boost=sat_boost)
         ob = make_mesh("%s_%s" % (name, a["name"]), a, mat, col)
         ob.parent = parts[a["part"]]
 
     return dict(root=root, joints=joints, parts=parts, collection=col, height=data.get("height", 1.0),
                 type=data.get("rig", "R6"), root_part=data.get("root_part", "Torso"), data=data)
+

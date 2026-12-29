@@ -25,6 +25,18 @@ def _lerp3(a, b, u):
     return [_lerp(a[0], b[0], u), _lerp(a[1], b[1], u), _lerp(a[2], b[2], u)]
 
 
+def _bezier3(p0, p1, p2, p3, u):
+    """Evaluate cubic Bezier curve in 3D at parameter u in [0, 1]."""
+    t = max(0.0, min(1.0, float(u)))
+    omt = 1.0 - t
+    w0, w1, w2, w3 = omt * omt * omt, 3.0 * omt * omt * t, 3.0 * omt * t * t, t * t * t
+    return [
+        w0 * p0[0] + w1 * p1[0] + w2 * p2[0] + w3 * p3[0],
+        w0 * p0[1] + w1 * p1[1] + w2 * p2[1] + w3 * p3[1],
+        w0 * p0[2] + w1 * p1[2] + w2 * p2[2] + w3 * p3[2],
+    ]
+
+
 def _smoothstep(u):
     u = max(0.0, min(1.0, u))
     return u * u * (3.0 - 2.0 * u)
@@ -96,6 +108,33 @@ def knees_up_cam(actor_loc, yaw_deg=0.0, side_deg=16.0, dist=7.6, fov=48.0, scal
     }
 
 
+def shiro_low_angle_cam(actor_loc, yaw_deg=0.0, side_deg=22.0, dist=9.6, cam_z=1.55, fov=42.0, scale=1.0, u=0.0, sweep_deg=8.0):
+    """Shiro Studio wide/low-angle cinematic shot (eye-catching depth, clean Bezier arc, safe headroom)."""
+    ax, ay, az = [float(v) for v in actor_loc]
+    sc = float(scale)
+    a0 = math.radians(float(yaw_deg) + float(side_deg))
+    a1 = math.radians(float(yaw_deg) + float(side_deg) + float(sweep_deg))
+    am = 0.5 * (a0 + a1)
+    p0 = [round(ax - math.sin(a0) * dist * sc, 3), round(ay + math.cos(a0) * dist * sc, 3), round(az + cam_z * sc, 3)]
+    p3 = [round(ax - math.sin(a1) * (dist * 0.94) * sc, 3), round(ay + math.cos(a1) * (dist * 0.94) * sc, 3), round(az + (cam_z + 0.18) * sc, 3)]
+    ctrl1 = [round(ax - math.sin(am) * (dist * 1.02) * sc, 3), round(ay + math.cos(am) * (dist * 1.02) * sc, 3), round(az + (cam_z + 0.06) * sc, 3)]
+    tgt = [round(ax, 3), round(ay, 3), round(az + 3.05 * sc, 3)]
+    return {
+        "u": float(u),
+        "pos": p0,
+        "pos2": p3,
+        "p1": ctrl1,
+        "p2": ctrl1,
+        "target": tgt,
+        "target2": [tgt[0], tgt[1], round(tgt[2] + 0.08 * sc, 3)],
+        "fov": float(fov),
+        "fov2": max(34.0, float(fov) - 1.5),
+        "roll": 0.0,
+        "shot_type": "wide_low",
+        "ease": "bezier",
+    }
+
+
 def climax_pov_to_wide(hero_loc, hero_yaw=0.0, split_u=0.45, pov_look_down=1.6, wide_dist=26.0, wide_elev=9.5, wide_fov=62.0):
     """Climax macro: 1-2s first-person POV looking at hands/object -> hard cut to extreme wide (tiny solitary hero)."""
     hx, hy, hz = [float(v) for v in hero_loc]
@@ -132,8 +171,11 @@ def climax_pov_to_wide(hero_loc, hero_yaw=0.0, split_u=0.45, pov_look_down=1.6, 
     return [pov_cam, wide_cam]
 
 
-def react_3step(start_u=0.10, base_face="neutral", target_face="shock", eye_shift=(0.35, 0.0), head_turn_deg=26.0, shoulder_drop_deg=11.0, step_dur=0.22):
-    """Build a 3-step nonverbal acting spec for silent characters: eyes -> head -> shoulders/torso."""
+def react_3step(start_u=0.10, base_face="neutral", target_face="shock", eye_shift=(0.35, 0.0), head_turn_deg=26.0, shoulder_drop_deg=11.0, step_dur=0.22, head_tilt_deg=0.0, face_first=False):
+    """Build a 3-step nonverbal acting spec for silent characters.
+    Standard: eyes -> head -> shoulders/torso + target face.
+    Shiro 2D (`face_first=True`): 2D face decal swap -> head tilt/turn -> slight shoulder shift.
+    """
     su = max(0.0, min(0.85, float(start_u)))
     sd = max(0.05, min(0.30, float(step_dur)))
     return {
@@ -143,19 +185,23 @@ def react_3step(start_u=0.10, base_face="neutral", target_face="shock", eye_shif
         "target_face": str(target_face),
         "eye_shift": [float(eye_shift[0]), float(eye_shift[1])],
         "head_turn_deg": float(head_turn_deg),
+        "head_tilt_deg": float(head_tilt_deg),
         "shoulder_drop_deg": float(shoulder_drop_deg),
+        "face_first": bool(face_first),
     }
 
 
 def apply_react_3step(actor_dict, spec, u):
-    """Apply stepped nonverbal acting (step 1: eyes, step 2: head turn, step 3: shoulder drop + emotion) at progress u."""
+    """Apply stepped nonverbal acting at progress u."""
     su = float(spec.get("start_u", 0.10))
     sd = max(0.05, float(spec.get("step_dur", 0.22)))
-    # Phase 1: eyes shift [su .. su+sd]
+    face_first = bool(spec.get("face_first", False))
+
+    # Step 1 [su .. su+sd]
     p_eye = _smoothstep((u - su) / sd)
-    # Phase 2: head turns [su+sd*0.65 .. su+sd*1.65]
+    # Step 2 [su+sd*0.65 .. su+sd*1.65]
     p_head = _smoothstep((u - (su + sd * 0.65)) / sd)
-    # Phase 3: shoulders/torso slump/recoil & final emotion [su+sd*1.30 .. su+sd*2.30]
+    # Step 3 [su+sd*1.30 .. su+sd*2.30]
     p_body = _smoothstep((u - (su + sd * 1.30)) / sd)
 
     ex, ey = spec.get("eye_shift", (0.35, 0.0))
@@ -165,6 +211,7 @@ def apply_react_3step(actor_dict, spec, u):
     j = actor_dict.setdefault("joints", {})
     hd = list(j.get("Head", [0.0, 0.0, 0.0]))
     hd[2] += math.radians(float(spec.get("head_turn_deg", 26.0)) * p_head)
+    hd[1] += math.radians(float(spec.get("head_tilt_deg", 0.0)) * p_head)
     hd[0] += math.radians(5.0 * p_head)
     j["Head"] = hd
 
@@ -177,7 +224,10 @@ def apply_react_3step(actor_dict, spec, u):
         ar[2] += math.radians(6.0 * sgn * p_body)
         j[arm_k] = ar
 
-    if p_body >= 0.5:
+    if face_first:
+        # Shiro 2D rule: Step 1 swaps 2D face decal -> Step 2 tilts head -> Step 3 shifts shoulders
+        actor_dict["face"] = str(spec.get("target_face", "shock")) if p_eye >= 0.35 else str(spec.get("base_face", "neutral"))
+    elif p_body >= 0.5:
         actor_dict["face"] = str(spec.get("target_face", "shock"))
     elif p_eye >= 0.4 and spec.get("base_face", "neutral") == "neutral":
         actor_dict["face"] = "worried" if str(spec.get("target_face")) in ("shock", "sad", "tired") else str(spec.get("base_face", "neutral"))
@@ -659,16 +709,29 @@ def apply_to_bake(bake_data, dir_spec, timings=None, seg_t0=0.0):
             u1 = float(cams[chosen_idx + 1]["u"]) if chosen_idx + 1 < len(cams) else 1.0
             raw_lu = max(0.0, min(1.0, (u - u0) / max(1e-5, u1 - u0)))
             cease = cdef.get("ease", "smooth")
-            if cease == "out":
-                lu = 1.0 - (1.0 - raw_lu) ** 3
-            elif cease == "in":
-                lu = raw_lu * raw_lu
-            elif cease == "linear":
-                lu = raw_lu
-            else:
+            if cease == "bezier" or (cdef.get("p1") is not None):
                 lu = _smoothstep(raw_lu)
-            pos = _lerp3(cdef["pos"], cdef.get("pos2", cdef["pos"]), lu)
-            tgt = _lerp3(cdef["target"], cdef.get("target2", cdef["target"]), lu)
+                p0 = cdef["pos"]
+                p3 = cdef.get("pos2", p0)
+                p1 = cdef.get("p1", _lerp3(p0, p3, 0.33))
+                p2 = cdef.get("p2", _lerp3(p0, p3, 0.67))
+                pos = _bezier3(p0, p1, p2, p3, lu)
+                t0 = cdef["target"]
+                t3 = cdef.get("target2", t0)
+                tp1 = cdef.get("tp1", _lerp3(t0, t3, 0.33))
+                tp2 = cdef.get("tp2", _lerp3(t0, t3, 0.67))
+                tgt = _bezier3(t0, tp1, tp2, t3, lu)
+            else:
+                if cease == "out":
+                    lu = 1.0 - (1.0 - raw_lu) ** 3
+                elif cease == "in":
+                    lu = raw_lu * raw_lu
+                elif cease == "linear":
+                    lu = raw_lu
+                else:
+                    lu = _smoothstep(raw_lu)
+                pos = _lerp3(cdef["pos"], cdef.get("pos2", cdef["pos"]), lu)
+                tgt = _lerp3(cdef["target"], cdef.get("target2", cdef["target"]), lu)
             fov = _lerp(float(cdef.get("fov", 48.0)), float(cdef.get("fov2", cdef.get("fov", 48.0))), lu)
             roll = _lerp(float(cdef.get("roll", 0.0)), float(cdef.get("roll2", cdef.get("roll", 0.0))), lu)
             fr["cam"] = {
@@ -691,6 +754,7 @@ def apply_to_bake(bake_data, dir_spec, timings=None, seg_t0=0.0):
         else:
             fr_actors = dict(fr.get("actors") or {})
 
+        _is_yu_bake = str(bake_data.get("set", "")).startswith("yu_")
         for aname, aspec in actors_spec.items():
             # Optional per-actor trigger_word resolves start_u for react_3step / action beats!
             a_trig_u = trig_u
@@ -702,6 +766,8 @@ def apply_to_bake(bake_data, dir_spec, timings=None, seg_t0=0.0):
             fr_actors[aname] = _apply_actor_spec(aname, aspec, u, t, scales)
             if aspec.get("react_3step"):
                 r_spec = dict(aspec["react_3step"])
+                if _is_yu_bake and "face_first" not in r_spec:
+                    r_spec["face_first"] = True
                 if a_trig_u is not None and "start_u" not in aspec["react_3step"]:
                     r_spec["start_u"] = a_trig_u
                 apply_react_3step(fr_actors[aname], r_spec, u)
@@ -750,7 +816,7 @@ def apply_to_bake(bake_data, dir_spec, timings=None, seg_t0=0.0):
             fr["fx_state"] = fx_state_cfg
         if key_light_cfg is not None:
             fr["key_light"] = key_light_cfg
-        for _yk in ("umbrella", "porch_door", "rain_vis", "cry"):
+        for _yk in ("umbrella", "porch_door", "rain_vis", "cry", "tears", "act"):
             if _yk in dir_spec:
                 _yv = dir_spec[_yk]
                 if isinstance(_yv, dict):

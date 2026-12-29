@@ -90,7 +90,12 @@ HERO_NAME = "hero" if "hero" in ALL_ACTORS else (next(iter(ALL_ACTORS), None))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-scene.render.engine = "BLENDER_EEVEE"  # strictly EEVEE (never Cycles)
+for _ee_eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):  # strictly EEVEE Next / EEVEE (never Cycles)
+    try:
+        scene.render.engine = _ee_eng
+        break
+    except Exception:
+        continue
 scene.render.resolution_x, scene.render.resolution_y = RES
 scene.render.resolution_percentage = 100
 scene.render.fps = data["fps"]
@@ -106,14 +111,10 @@ ee = scene.eevee
 ee.taa_render_samples = SAMPLES
 final = (QUALITY == "final") and (not FAST_EEVEE)
 FORCE_RT = os.environ.get("FORCE_RT", "0").strip().lower() in ("1", "true", "yes", "on")
+DISABLE_RT = os.environ.get("DISABLE_RAYTRACING", "0").strip().lower() in ("1", "true", "yes", "on")
 FORCE_GI = os.environ.get("FORCE_GI", "0").strip().lower() in ("1", "true", "yes", "on")
 if CINEMATIC_EEVEE:
-    # Verified Blender 5.2.6 LTS turbo profile for Tesla T4:
-    # - Keeps real quarter-res SSR reflections on outdoor/lake/door sets (+0.006s measured overhead).
-    # - Turns SSR OFF inside enclosed rough caves (ny_prison / ny_abyss) where it costs ~1.49x extra.
-    # - Keeps lightweight volumetric fog & Day-365 shaft (tile=16, samples=8, no volumetric shadows).
-    # - Shrinks shadow_pool_size/gi_cubemap_resolution to reduce VRAM churn and frame clear overhead.
-    _want_rt = FORCE_RT or (SET_NAME not in ("ny_prison", "ny_abyss"))
+    _want_rt = (not DISABLE_RT) and (FORCE_RT or (SET_NAME not in ("ny_prison", "ny_abyss")))
     ee_cfg = (
         ("use_shadows", True),
         ("shadow_ray_count", 1),
@@ -159,7 +160,7 @@ elif FAST_EEVEE:
 else:
     ee_cfg = (
         ("use_shadows", True),
-        ("use_raytracing", final),
+        ("use_raytracing", (not DISABLE_RT) and final),
         ("shadow_ray_count", 3 if final else 1),
         ("shadow_step_count", 12 if final else 6),
         ("use_fast_gi", True),
@@ -175,7 +176,7 @@ for attr, val in ee_cfg:
         setattr(ee, attr, val)
     except Exception:
         pass
-if CINEMATIC_EEVEE:
+if CINEMATIC_EEVEE and not DISABLE_RT:
     try:
         rto = ee.ray_tracing_options
         rto.resolution_scale = "4"
@@ -188,22 +189,23 @@ if CINEMATIC_EEVEE:
         rto.denoise_bilateral = False
     except Exception:
         pass
-elif not FAST_EEVEE:
+elif not FAST_EEVEE and not DISABLE_RT:
     try:
         ee.ray_tracing_options.resolution_scale = "2"
     except Exception:
         pass
 
-# Color management: AgX High Contrast (strictly full-color!) for cinematic ny_* sets, Standard for legacy clips
+# Color management: AgX Medium High Contrast (yu_* Shiro) / High Contrast (ny_*), Standard for legacy clips
 if CINEMATIC:
     scene.view_settings.view_transform = "AgX"
-    for _lk in ("AgX - High Contrast", "AgX - Punchy", "None"):
+    _agx_looks = ("AgX - Medium High Contrast", "AgX - High Contrast", "AgX - Punchy", "None") if IS_YU_SET else ("AgX - High Contrast", "AgX - Medium High Contrast", "AgX - Punchy", "None")
+    for _lk in _agx_looks:
         try:
             scene.view_settings.look = _lk
             break
         except Exception:
             continue
-    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.38))
+    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.15 if IS_YU_SET else 0.38))
 else:
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.look = "None"
@@ -284,8 +286,12 @@ elif LOOK.get("name") == "night" or LOOK.get("night"):
 HERO_RIM = None
 if CINEMATIC and HERO_NAME is not None:
     _rld = bpy.data.lights.new("hero_rim_light", type="POINT")
-    _rld.energy = 380.0 if SET_NAME != "ny_prison" else 420.0
-    _rim_col = "#ffd58a" if (SET_NAME == "ny_prison" and float(LOOK.get("beam", 0.0)) > 0.1) else "#9bd8ff"
+    _is_yu_act2 = IS_YU_SET and (LOOK.get("name") == "overcast" or SET_NAME == "yu_memorial" or LOOK.get("night"))
+    _rld.energy = (440.0 if IS_YU_SET else (380.0 if SET_NAME != "ny_prison" else 420.0))
+    if IS_YU_SET:
+        _rim_col = "#9ac8ff" if _is_yu_act2 else "#ffd08a"
+    else:
+        _rim_col = "#ffd58a" if (SET_NAME == "ny_prison" and float(LOOK.get("beam", 0.0)) > 0.1) else "#9bd8ff"
     _rld.color = rbx_import.lin(tuple(int(_rim_col.lstrip("#")[j:j + 2], 16) / 255.0 for j in (0, 2, 4)))
     _rld.shadow_soft_size = 0.85
     try:
@@ -310,12 +316,15 @@ if LOOK.get("side_key") or os.environ.get("KEY_LIGHT_DIR"):
     scene.collection.objects.link(SIDE_KEY_LIGHT)
 
 # ------------------------------------------------------------------ actors
+if IS_YU_SET:
+    os.environ.setdefault("SHIRO_STYLE", "1")
+    os.environ.setdefault("SHIRO_ACT", "2" if (LOOK.get("name") == "overcast" or SET_NAME == "yu_memorial") else "1")
 rigs = {}
 avatar_dirs = {}
 for name, avatar in ALL_ACTORS.items():
     cdir = os.path.join(ROOT, "assets", "avatars_classic", avatar)
     adir = cdir if os.path.isdir(cdir) and not os.environ.get("PAINTED") else os.path.join(ROOT, "assets", "avatars", avatar)
-    rig = rbx_import.import_avatar(adir, name)
+    rig = rbx_import.import_avatar(adir, name, shiro_style=IS_YU_SET)
     rig["root"].rotation_mode = "XYZ"
     rigs[name] = rig
     avatar_dirs[name] = adir
@@ -433,7 +442,12 @@ def _toon_outline_mat():
     return m
 
 
+OUTLINE_ENABLED = os.environ.get("OUTLINE_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _apply_toon_outline(ob, thickness=0.015):
+    if not OUTLINE_ENABLED:
+        return
     if ob is None or ob.type != "MESH" or ob.data is None:
         return
     if ob.get("no_outline") or ob.get("dyn_rain"):
@@ -452,25 +466,19 @@ def _apply_toon_outline(ob, thickness=0.015):
     mod.use_rim = False
 
 
-if IS_YU_SET:
+if IS_YU_SET and OUTLINE_ENABLED:
     _n_out = 0
     for _an, _rig in rigs.items():
         for _ob in _rig["collection"].objects:
             if _ob.type != "MESH":
                 continue
             _nl = _ob.name.lower()
-            _th = 0.030 if any(k in _nl for k in ("hair", "clip", "mustache", "hp", "beanie")) else 0.042
+            _th = 0.015 if any(k in _nl for k in ("hair", "clip", "mustache", "hp", "beanie")) else 0.018
             _apply_toon_outline(_ob, _th)
             _n_out += 1
-    for _ob in list(bpy.data.objects):
-        if _ob.type != "MESH":
-            continue
-        _nm = _ob.name
-        if _nm.startswith(("yu_cf_table", "yu_cf_tray", "yu_cf_bask", "yu_cf_fry_", "yu_fry_drop",
-                           "yu_cf_cup", "yu_cf_ketch", "yu_mm_stone", "yu_mm_cap", "yu_mm_base1")):
-            _apply_toon_outline(_ob, 0.044)
-            _n_out += 1
-    print(f"TOON_OUTLINE applied to {_n_out} meshes")
+    print(f"TOON_OUTLINE (Solidify) applied to {_n_out} character meshes", flush=True)
+elif IS_YU_SET:
+    print("TOON_OUTLINE disabled (OUTLINE_ENABLED=False)", flush=True)
 
 # ------------------------------------------------------------------ dynamic scene props, cocoa mug, scarf & cold breath puffs
 GD_HINGE_L = bpy.data.objects.get("gd_hinge_l")
@@ -503,6 +511,7 @@ YU_UMB_OPEN = None
 YU_UMB_CLOSED = None
 YU_UMB_ROOT = None
 FATHER_TEARS = []
+HERO_TEARS = []
 
 if IS_YU_SET:
     _umb_tex = os.path.join(ROOT, "assets", "props", "yellow_umbrella_canopy.png")
@@ -550,10 +559,10 @@ if IS_YU_SET:
         ob.rotation_euler = rot
         ob["dyn_prop"] = True
         if nm.startswith(("yu_umb_canopy", "yu_umb_fold", "yu_umb_shaft", "yu_umb_handle", "yu_umb_hook", "yu_umb_chd", "yu_umb_jhook", "yu_umb_tip", "yu_umb_strap")):
-            _apply_toon_outline(ob, 0.038)
+            _apply_toon_outline(ob, 0.020)
         return ob
 
-    # Open umbrella group (curved 12-segment bright yellow dome w/ planar top-down UV mapping!)
+    # Open umbrella group (curved 16-segment bright yellow dome w/ planar top-down UV mapping!)
     YU_UMB_OPEN = bpy.data.objects.new("yu_umb_open", None)
     scene.collection.objects.link(YU_UMB_OPEN)
     YU_UMB_OPEN.parent = YU_UMB_ROOT
@@ -585,6 +594,13 @@ if IS_YU_SET:
             _lp[_uv_l].uv = (0.5 + _co.x / (_R * 2.1), 0.5 - _co.y / (_R * 2.1))
     _o_can = _umb_part("yu_umb_canopy", _bm_c, _umb_m, YU_UMB_OPEN, (0.0, 0.0, 3.8))
     _o_can.visible_shadow = True
+    # Crooked / bent spoke visible during the storm ("Three Octobers ago") and all of Act 2
+    _bm_cr = bmesh.new()
+    bmesh.ops.create_cone(_bm_cr, cap_ends=True, segments=8, radius1=0.045, radius2=0.025, depth=1.35)
+    _o_crk = _umb_part("yu_umb_crooked_rib", _bm_cr, _shaft_m, YU_UMB_OPEN, (2.68, -0.78, 3.22), (0.58, 0.42, -0.35))
+    _o_crk.hide_render = True
+    _o_crk.hide_viewport = True
+
     _bm_sh = bmesh.new()
     bmesh.ops.create_cone(_bm_sh, cap_ends=True, segments=10, radius1=0.06, radius2=0.055, depth=4.9)
     _umb_part("yu_umb_shaft", _bm_sh, _shaft_m, YU_UMB_OPEN, (0.0, 0.0, 2.45))
@@ -661,19 +677,19 @@ if IS_YU_SET:
     YU_UMB_CLOSED.hide_render = True
     YU_UMB_CLOSED.hide_viewport = True
 
-    # Glossy tear drops on father's cheeks (shown when cry=True at memorial!)
-    if "father" in rigs and rigs["father"]["parts"].get("Head") is not None:
-        _fhd = rigs["father"]["parts"]["Head"]
-        _fcol = rigs["father"]["collection"]
-        _tm = bsets.emit_mat("yu_tear_m", "#bfe8ff", 1.2, alpha=0.85)
-        for _side, _sx in (("L", -0.22), ("R", 0.22)):
-            _tb = bmesh.new()
-            bmesh.ops.create_uvsphere(_tb, u_segments=8, v_segments=6, radius=0.048)
-            bmesh.ops.scale(_tb, vec=(0.8, 0.65, 1.45), verts=_tb.verts)
-            _tob = _umb_part(f"father_tear_{_side}", _tb, _tm, _fhd, (_sx, 0.59, -0.02))
-            _tob.hide_render = True
-            _tob.hide_viewport = True
-            FATHER_TEARS.append(_tob)
+    # Glossy emissive 3D tear drops (shown ONLY at memorial when tears=True!)
+    _tm = bsets.emit_mat("yu_tear_m", "#bfe8ff", 1.35, alpha=0.85)
+    for _actor_key, _tear_list, _base_z in (("father", FATHER_TEARS, -0.02), (HERO_NAME or "hero", HERO_TEARS, -0.04)):
+        if _actor_key in rigs and rigs[_actor_key]["parts"].get("Head") is not None:
+            _ahd = rigs[_actor_key]["parts"]["Head"]
+            for _side, _sx in (("L", -0.22), ("R", 0.22)):
+                _tb = bmesh.new()
+                bmesh.ops.create_uvsphere(_tb, u_segments=8, v_segments=6, radius=0.048)
+                bmesh.ops.scale(_tb, vec=(0.8, 0.65, 1.45), verts=_tb.verts)
+                _tob = _umb_part(f"{_actor_key}_tear_{_side}", _tb, _tm, _ahd, (_sx, 0.59, _base_z))
+                _tob.hide_render = True
+                _tob.hide_viewport = True
+                _tear_list.append(_tob)
 
 # Engine v2: Optional 3-layer foreground DoF props placed strictly at camera edge (never blocks center!)
 FG_LAYER_OBJS = {}
@@ -1214,14 +1230,46 @@ def build_compositor(lk):
     N, L = ng.nodes, ng.links.new
     rl = N.new("CompositorNodeRLayers")
     cur = rl.outputs["Image"]
+
+    # Fast Mist Pass replacing slow Principled Volume / Volume Scatter on yu_* Shiro sets
+    mist_cfg = lk.get("mist") if IS_YU_SET else None
+    if mist_cfg and "Mist" in rl.outputs:
+        try:
+            scene.view_layers[0].use_pass_mist = True
+            if scene.world is not None:
+                scene.world.mist_settings.use_mist = True
+                scene.world.mist_settings.start = float(mist_cfg.get("start", 14.0))
+                scene.world.mist_settings.depth = float(mist_cfg.get("depth", 46.0))
+                scene.world.mist_settings.falloff = "QUADRATIC"
+            mc = rbx_import.lin(tuple(int(str(mist_cfg.get("color", "#c8d6e8")).lstrip("#")[j:j + 2], 16) / 255.0 for j in (0, 2, 4)))
+            m_fac = N.new("CompositorNodeMath")
+            m_fac.operation = "MULTIPLY"
+            m_fac.inputs[1].default_value = float(mist_cfg.get("fac", 0.24))
+            L(rl.outputs["Mist"], m_fac.inputs[0])
+
+            m_mix = N.new("CompositorNodeMixRGB")
+            m_mix.blend_type = "MIX"
+            m_mix.inputs[2].default_value = (mc[0], mc[1], mc[2], 1.0)
+            L(m_fac.outputs[0], m_mix.inputs["Fac"])
+            L(cur, m_mix.inputs[1])
+            cur = m_mix.outputs["Image"]
+        except Exception as _me:
+            print(f"[!] Mist compositor pass skipped: {_me}", flush=True)
+
+    if IS_YU_SET and scene.world is not None and scene.world.use_nodes:
+        # Guarantee zero heavy Principled Volume / Volume Scatter shaders in World
+        for _wn in list(scene.world.node_tree.nodes):
+            if _wn.type in ("VOLUME_SCATTER", "VOLUME_ABSORPTION", "VOLUME_PRINCIPLED"):
+                scene.world.node_tree.nodes.remove(_wn)
+
     if lk.get("exposure") and not CINEMATIC:
         ex = N.new("CompositorNodeExposure")
         ex.inputs["Exposure"].default_value = lk["exposure"]
         L(cur, ex.inputs["Image"])
         cur = ex.outputs["Image"]
 
-    # Bloom / Fog Glow
-    bloom_str = 0.38 if CINEMATIC else lk.get("bloom", 0.0)
+    # Bloom / Fog Glow (lamps, windows, yellow umbrella glow, 3D memorial tears)
+    bloom_str = (0.32 if IS_YU_SET else 0.38) if CINEMATIC else lk.get("bloom", 0.0)
     if bloom_str > 0.0:
         g = N.new("CompositorNodeGlare")
         g.inputs["Type"].default_value = "Fog Glow" if CINEMATIC else "Bloom"
@@ -1229,10 +1277,10 @@ def build_compositor(lk):
             g.inputs["Quality"].default_value = "Low" if CINEMATIC_EEVEE else ("High" if final else "Medium")
         except Exception:
             pass
-        g.inputs["Threshold"].default_value = 0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9)
+        g.inputs["Threshold"].default_value = 0.85 if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
         g.inputs["Smoothness"].default_value = 0.35
         g.inputs["Strength"].default_value = bloom_str
-        g.inputs["Size"].default_value = 0.62 if CINEMATIC else lk.get("bloom_size", 0.55)
+        g.inputs["Size"].default_value = 0.56 if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
         L(cur, g.inputs["Image"])
         cur = g.outputs["Image"]
 
@@ -1241,8 +1289,8 @@ def build_compositor(lk):
         # Note: Vignette was moved out of Blender's CPU CompositorNodeBlur (158x230 / 237x345 kernel
         # cost ~30% of every frame!) into single-pass FFmpeg Step 7 where it costs ~0 ms.
         hs = N.new("CompositorNodeHueSat")
-        hs.inputs["Saturation"].default_value = 1.20
-        hs.inputs["Value"].default_value = 1.08
+        hs.inputs["Saturation"].default_value = 1.14 if IS_YU_SET else 1.20
+        hs.inputs["Value"].default_value = 1.06 if IS_YU_SET else 1.08
         L(cur, hs.inputs["Image"])
         cur = hs.outputs["Image"]
     else:
@@ -1530,9 +1578,14 @@ def _apply_dynamic_state(fr, t_now):
                         YU_UMB_ROOT.rotation_euler = (math.radians(er[0]), math.radians(er[1]), hyaw + math.radians(er[2]))
                 YU_UMB_OPEN.hide_render = not is_open
                 YU_UMB_OPEN.hide_viewport = not is_open
+                is_crooked = bool(uc.get("crooked", fr.get("umbrella_crooked", False)))
                 for ch in YU_UMB_OPEN.children_recursive:
-                    ch.hide_render = not is_open
-                    ch.hide_viewport = not is_open
+                    if ch.name == "yu_umb_crooked_rib":
+                        hide_ch = not (is_open and is_crooked)
+                    else:
+                        hide_ch = not is_open
+                    ch.hide_render = hide_ch
+                    ch.hide_viewport = hide_ch
                 YU_UMB_CLOSED.hide_render = is_open
                 YU_UMB_CLOSED.hide_viewport = is_open
                 for ch in YU_UMB_CLOSED.children_recursive:
@@ -1568,8 +1621,9 @@ def _apply_dynamic_state(fr, t_now):
             rno.hide_viewport = not rain_on
             if rain_on:
                 rno.location = (0.0, 0.0, -((t_now * 5.2) % 2.4))
-        # 5) Father tears at memorial
-        cry_on = bool(fr.get("cry", data.get("cry", False)))
+        # 5) 3D glowing tears ONLY at memorial (RULES.md: never in street/cafe!)
+        cry_req = bool(fr.get("tears", fr.get("cry", data.get("tears", data.get("cry", False)))))
+        cry_on = cry_req and (SET_NAME == "yu_memorial")
         f_vis = bool((fr.get("actors") or {}).get("father", {}).get("vis", True)) and ("father" in (fr.get("actors") or {}))
         for tro in FATHER_TEARS:
             tro.hide_render = not (cry_on and f_vis)
@@ -1577,6 +1631,13 @@ def _apply_dynamic_state(fr, t_now):
             if cry_on and f_vis:
                 drop = (t_now * 0.18) % 0.16
                 tro.location = (tro.location.x, tro.location.y, -0.02 - drop)
+        h_vis = bool((fr.get("actors") or {}).get(HERO_NAME or "hero", {}).get("vis", True)) and ((HERO_NAME or "hero") in (fr.get("actors") or {}))
+        for tro in HERO_TEARS:
+            tro.hide_render = not (cry_on and h_vis)
+            tro.hide_viewport = not (cry_on and h_vis)
+            if cry_on and h_vis:
+                drop = (t_now * 0.18) % 0.16
+                tro.location = (tro.location.x, tro.location.y, -0.04 - drop)
 
     breath_actors = set(fr.get("breath", data.get("breath", [])))
     for an, bob in BREATH_PUFFS.items():
@@ -1977,12 +2038,14 @@ def _render_one_segment(seg_bake_path, seg_out_target, seg_idx=None, vo_path_arg
         final_target = seg_out_target
 
     n_rend = max(1, scene.frame_end - scene.frame_start + 1)
+    t_ren0 = _t.perf_counter()
     bpy.ops.render.render(animation=True)
+    dt_ren = _t.perf_counter() - t_ren0
     dt = _t.perf_counter() - t_seg0
     if seg_idx is not None:
-        print(f"BATCH_SEG_DONE {seg_idx} {final_target} {n_rend} {dt:.2f}", flush=True)
+        print(f"BATCH_SEG_DONE {seg_idx} {final_target} {n_rend} {dt:.2f} RENDER_FRAME_SEC {dt_ren / n_rend:.3f}", flush=True)
     else:
-        print("RENDERED", scene.frame_start, scene.frame_end, "->", final_target, flush=True)
+        print("RENDERED", scene.frame_start, scene.frame_end, "->", final_target, f"RENDER_FRAME_SEC {dt_ren / n_rend:.3f}", flush=True)
 
 
 print(
