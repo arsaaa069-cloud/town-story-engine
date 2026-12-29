@@ -94,6 +94,60 @@ class TestStyleNotesAndAssets(unittest.TestCase):
         self.assertIn("style_test_01.png", all_src)
         self.assertIn("lookdev_grid.png", all_src)
 
+    def test_2d_blink_sprites_and_staggered_timer(self):
+        exprs = ("neutral", "happy", "angry", "shock", "worried", "sad")
+        for av_name in char_kit.SKIN_TONES:
+            fdir = os.path.join(ROOT, "assets", "avatars_classic", av_name, "faces")
+            for ex in exprs:
+                self.assertTrue(os.path.isfile(os.path.join(fdir, f"{ex}.png")), f"Missing {av_name}/faces/{ex}.png")
+                self.assertTrue(os.path.isfile(os.path.join(fdir, f"{ex}_blink.png")), f"Missing {av_name}/faces/{ex}_blink.png")
+
+        # Over a 10s window at 24fps, each actor blinks 2-4 times, each blink ~3-4 frames, and phases differ
+        for an in ("hero", "maya", "father"):
+            blinks = [f for f in range(240) if char_kit.should_blink_2d(an, f / 24.0, fps=24.0)]
+            self.assertGreaterEqual(len(blinks), 6)
+            self.assertLessEqual(len(blinks), 16)
+        h_seq = [char_kit.should_blink_2d("hero", f / 24.0, 24.0) for f in range(240)]
+        m_seq = [char_kit.should_blink_2d("maya", f / 24.0, 24.0) for f in range(240)]
+        self.assertNotEqual(h_seq, m_seq)
+
+        br_src = open(os.path.join(ROOT, "bounce", "render", "blender_render.py"), encoding="utf-8").read()
+        self.assertIn("char_kit.should_blink_2d", br_src)
+        self.assertIn('_blink', br_src)
+
+    def test_act2_fallback_beat009_and_segments_013_016(self):
+        import build_yu_plan
+        # When act2_start is None, normalize_timings infers it reliably before Beat 13
+        tm_raw = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "timings.json"), encoding="utf-8"))
+        tm_none = dict(tm_raw, act2_start=None)
+        norm = build_yu_plan.normalize_timings(tm_none)
+        self.assertGreater(norm["act2_start"], 60.0)
+
+        plan = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "plan.json"), encoding="utf-8"))
+        beats = plan["beats"]
+        # Beat 009 ("walking home from the cafe") -> yu_street / yu_rain, NO fry_drop
+        b9 = beats[9]
+        self.assertEqual(b9["set"], "yu_street")
+        self.assertEqual(b9["look"], "yu_rain")
+        self.assertIsNone(b9["dir"].get("fry_drop"))
+        self.assertTrue(b9["dir"].get("rain_vis"))
+
+        # Act 2 segments 013..016 -> yu_memorial + yu_night, sad hero, tears=True
+        for idx in (13, 14, 15, 16):
+            bd = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "segs", f"{idx:03d}", "bake.json"), encoding="utf-8"))
+            self.assertEqual(bd["set"], "yu_memorial", f"seg {idx:03d} expected yu_memorial")
+            self.assertEqual(bd["look"], "yu_night", f"seg {idx:03d} expected yu_night")
+            self.assertTrue(bd["frames"][0].get("tears"), f"seg {idx:03d} expected tears=True")
+            self.assertEqual(bd["frames"][0]["actors"]["hero"]["face"], "sad", f"seg {idx:03d} expected hero sad")
+
+        # 013 & 014 have closed umbrella; 014 has father hug; 015 has climax_pov_to_wide
+        self.assertEqual(beats[13]["dir"]["umbrella"]["mode"], "closed")
+        self.assertEqual(beats[14]["dir"]["umbrella"]["mode"], "closed")
+        self.assertIn("father", beats[14]["dir"]["actors"])
+        bd15 = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "segs", "015", "bake.json"), encoding="utf-8"))
+        self.assertEqual(bd15["frames"][0]["cam"].get("shot_type"), "pov_hands")
+        self.assertEqual(bd15["frames"][-1]["cam"].get("shot_type"), "extreme_wide")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

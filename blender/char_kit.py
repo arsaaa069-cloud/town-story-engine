@@ -381,7 +381,17 @@ def make_father_jacket_painter(skin_hex=SKIN_TONES["father"]):
     return paint
 
 
-def draw_cartoon_face(path, style="hero", expr="neutral"):
+def should_blink_2d(actor_name, t_now, fps=24.0, blink_frames=3.5):
+    """Return True during a short 3-4 frame natural blink every 2.8-4.5s (staggered per actor)."""
+    seed = sum((idx + 1) * ord(ch) for idx, ch in enumerate(str(actor_name or "actor")))
+    period = 2.85 + (seed % 16) * 0.105  # 2.85s .. 4.425s (strictly within 2.8-4.5s)
+    offset = ((seed * 37) % 41) * 0.09
+    u = (float(t_now) + offset) % period
+    dur = float(blink_frames) / max(1.0, float(fps))  # ~0.146s = 3-4 frames @ 24fps
+    return 0.0 <= u < dur
+
+
+def draw_cartoon_face(path, style="hero", expr="neutral", blink=False):
     """Draw razor-sharp, high-contrast reference-style 2D Roblox cartoon face decal (512x512 RGBA)."""
     sz = 512
     im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
@@ -402,6 +412,18 @@ def draw_cartoon_face(path, style="hero", expr="neutral"):
 
     for side, ex in ((-1, 184), (1, 328)):
         ey = 216 + dy
+        if blink:
+            # Clean closed-eye lash curve preserving character style & skin tone transparency
+            if style == "maya":
+                dr.arc([ex - 32, ey - 8, ex + 32, ey + 26], 15, 165, fill=ink, width=10)
+                tip_x = ex + side * 38
+                dr.line([(ex + side * 26, ey + 10), (tip_x, ey + 4)], fill=ink, width=7)
+            elif style == "father":
+                dr.arc([ex - 26, ey - 4, ex + 26, ey + 22], 15, 165, fill=ink, width=9)
+                dr.arc([ex - 28, ey + 14, ex + 28, ey + 48], 18, 162, fill=(142, 98, 76, 185), width=6)
+            else:
+                dr.arc([ex - 28, ey - 6, ex + 28, ey + 24], 15, 165, fill=ink, width=9)
+            continue
         if style == "maya":
             if expr == "sad":
                 dr.pieslice([ex - 32, ey - 18, ex + 32, ey + 38], 10, 170, fill=ink)

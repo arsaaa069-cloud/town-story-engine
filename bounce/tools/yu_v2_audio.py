@@ -421,6 +421,15 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
         enriched_lines.append({**sp, "w0": int(w0), "w1": int(w1)})
 
     pause_win = [pause_spans[0]["t0"], pause_spans[0]["t1"]] if pause_spans else None
+    act2_t = float(pause_spans[0]["t1"]) if pause_spans else 0.0
+    if act2_t <= 0.1 and enriched_lines:
+        for sp in enriched_lines:
+            low_t = str(sp.get("text", "")).lower()
+            if any(k in low_t for k in ("god, i miss", "i miss her", "funeral", "three years", "save me a seat, okay")):
+                act2_t = float(sp.get("t0", 0.0))
+                break
+        if act2_t <= 0.1 and len(enriched_lines) > 13:
+            act2_t = float(enriched_lines[13].get("t0", 0.0))
     timings = {
         "duration": round(len(y) / float(sr), 4),
         "words": words,
@@ -432,7 +441,7 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
         "segments": enriched_lines,
         "pauses": pause_spans,
         "pause_window": pause_win,
-        "act2_start": pause_spans[0]["t1"] if pause_spans else 0.0,
+        "act2_start": act2_t,
     }
     os.makedirs(os.path.dirname(os.path.abspath(out_timings)), exist_ok=True)
     with open(out_timings, "w", encoding="utf-8") as f:

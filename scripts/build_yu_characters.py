@@ -49,7 +49,8 @@ def build_all():
     hb_data["accessories"] = list(hb_data.get("accessories") or []) + char_kit.build_hero_underhat_bangs(hb_dir)
     char_kit.draw_cartoon_face(os.path.join(hb_dir, "face.png"), style="hero", expr="neutral")
     for ex in exprs:
-        char_kit.draw_cartoon_face(os.path.join(hb_dir, "faces", f"{ex}.png"), style="hero", expr=ex)
+        char_kit.draw_cartoon_face(os.path.join(hb_dir, "faces", f"{ex}.png"), style="hero", expr=ex, blink=False)
+        char_kit.draw_cartoon_face(os.path.join(hb_dir, "faces", f"{ex}_blink.png"), style="hero", expr=ex, blink=True)
     json.dump(hb_data, open(os.path.join(hb_dir, "avatar.json"), "w", encoding="utf-8"))
     json.dump(
         {
@@ -60,7 +61,7 @@ def build_all():
         open(os.path.join(ROOT, "avatars_classic", "hero_bucket_yu.json"), "w", encoding="utf-8"),
         indent=2,
     )
-    print("Built clean R6 hero_bucket_yu/ (unified skin #E6B88A + brown under-hat bangs + green-black-white sneakers)")
+    print("Built clean R6 hero_bucket_yu/ (unified skin #E6B88A + brown under-hat bangs + green-black-white sneakers + blink faces)")
 
     # 2) maya
     m_dir = os.path.join(BASE_AV, "maya")
@@ -79,7 +80,8 @@ def build_all():
     )
     char_kit.draw_cartoon_face(os.path.join(m_dir, "face.png"), style="maya", expr="neutral")
     for ex in exprs:
-        char_kit.draw_cartoon_face(os.path.join(m_dir, "faces", f"{ex}.png"), style="maya", expr=ex)
+        char_kit.draw_cartoon_face(os.path.join(m_dir, "faces", f"{ex}.png"), style="maya", expr=ex, blink=False)
+        char_kit.draw_cartoon_face(os.path.join(m_dir, "faces", f"{ex}_blink.png"), style="maya", expr=ex, blink=True)
     m_data["accessories"] = char_kit.build_maya_accessories(m_dir)
     old_hp = os.path.join(m_dir, "acc_maya_hp.png")
     if os.path.isfile(old_hp):
@@ -90,7 +92,7 @@ def build_all():
         open(os.path.join(ROOT, "avatars_classic", "maya.json"), "w", encoding="utf-8"),
         indent=2,
     )
-    print("Built clean R6 maya/ (unified skin #E8BA92 + removed shoulder headphone balls)")
+    print("Built clean R6 maya/ (unified skin #E8BA92 + removed shoulder headphone balls + blink faces)")
 
     # 3) father
     f_dir = os.path.join(BASE_AV, "father")
@@ -109,7 +111,8 @@ def build_all():
     )
     char_kit.draw_cartoon_face(os.path.join(f_dir, "face.png"), style="father", expr="neutral")
     for ex in exprs:
-        char_kit.draw_cartoon_face(os.path.join(f_dir, "faces", f"{ex}.png"), style="father", expr=ex)
+        char_kit.draw_cartoon_face(os.path.join(f_dir, "faces", f"{ex}.png"), style="father", expr=ex, blink=False)
+        char_kit.draw_cartoon_face(os.path.join(f_dir, "faces", f"{ex}_blink.png"), style="father", expr=ex, blink=True)
     f_data["accessories"] = char_kit.build_father_accessories(f_dir)
     json.dump(f_data, open(os.path.join(f_dir, "avatar.json"), "w", encoding="utf-8"))
     json.dump(

@@ -29,6 +29,7 @@ BOUNCE = os.path.dirname(HERE)
 ROOT = os.path.dirname(BOUNCE)
 sys.path.insert(0, os.path.join(ROOT, "blender"))
 sys.path.insert(0, HERE)
+import char_kit  # noqa: E402
 import rbx_import  # noqa: E402
 import sets as bsets  # noqa: E402  (bounce/render/sets.py)
 
@@ -1723,11 +1724,16 @@ def _apply_dynamic_state(fr, t_now):
         if YU_DOOR_HINGE is not None:
             d_open = max(0.0, min(1.0, float(fr.get("porch_door", data.get("porch_door", 0.0)))))
             YU_DOOR_HINGE.rotation_euler = (0.0, 0.0, float(YU_DOOR_HINGE.get("base_yaw", 0.0)) - math.radians(78.0 * d_open))
-        # 3) Falling/stolen cafe fry keyed to trigger_word
-        fry_t = float(fr.get("fry_drop", data.get("fry_drop", 0.0)))
+        # 3) Falling/stolen cafe fry keyed to trigger_word (hidden when not active!)
+        fry_raw = fr.get("fry_drop", data.get("fry_drop"))
+        fry_on = fry_raw is not None
+        fry_t = float(fry_raw or 0.0)
         for fro in DYN_FRY_DROP:
-            fro.location = (0.08 + fry_t * 0.25, -1.42 + fry_t * 0.18, 3.65 - fry_t * 1.18)
-            fro.rotation_euler = (math.radians(25.0 + fry_t * 95.0), math.radians(18.0 + fry_t * 45.0), 0.0)
+            fro.hide_render = not fry_on
+            fro.hide_viewport = not fry_on
+            if fry_on:
+                fro.location = (0.08 + fry_t * 0.25, -1.42 + fry_t * 0.18, 3.65 - fry_t * 1.18)
+                fro.rotation_euler = (math.radians(25.0 + fry_t * 95.0), math.radians(18.0 + fry_t * 45.0), 0.0)
         # 4) Rain drift & visibility
         rain_on = bool(fr.get("rain_vis", data.get("rain_vis", True)))
         for rno in DYN_RAIN_OBJS:
@@ -1820,7 +1826,11 @@ def _apply_frame(scn, *_):
             fn = st.get("face")
             if name in face_nodes:
                 node, orig = face_nodes[name]
-                node.image = (face_image(fn, avatar_dirs.get(name)) if fn else None) or orig
+                base_expr = str(fn or "neutral")
+                blink_img = None
+                if char_kit.should_blink_2d(name, t_now, fps=float(data.get("fps", 24))):
+                    blink_img = face_image(f"{base_expr}_blink", avatar_dirs.get(name))
+                node.image = blink_img or (face_image(fn, avatar_dirs.get(name)) if fn else None) or orig
     _apply_dynamic_state(fr, t_now)
     bsets.update_effects(scn.frame_current, data, fr)
     bsets.update_cutaways(cpos, fr["cam"].get("target"))

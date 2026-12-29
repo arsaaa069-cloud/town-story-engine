@@ -113,10 +113,41 @@ def normalize_timings(tm):
                 cursor = w1
             line_ranges.append([w0, w1])
 
+    line_spans = list(explicit_spans)
+    if len(line_spans) != n_lines:
+        line_spans = []
+        for li, r in enumerate(line_ranges):
+            if times and len(times) > 0:
+                w0 = min(max(0, int(r[0])), len(times) - 1)
+                w1 = min(max(w0 + 1, int(r[1])), len(times))
+                line_spans.append((float(times[w0][0]), float(times[w1 - 1][1])))
+            else:
+                line_spans.append((dur_total * (li / max(1, n_lines)), dur_total * ((li + 1) / max(1, n_lines))))
+
+    act2_raw = tm.get("act2_start")
+    act2_val = float(act2_raw) if (act2_raw is not None and float(act2_raw) > 0.1) else 0.0
+    if act2_val <= 0.1 and line_spans:
+        act2_kws = ("god, i miss", "i miss her", "funeral", "three years", "empty space", "save me a seat, okay", "broke down")
+        for li, lt in enumerate(line_texts):
+            low_lt = lt.lower()
+            if any(kw in low_lt for kw in act2_kws):
+                act2_val = float(line_spans[li][0])
+                break
+        if act2_val <= 0.1:
+            for li in range(1, len(line_spans)):
+                gap = float(line_spans[li][0]) - float(line_spans[li - 1][1])
+                if gap >= 0.90 and float(line_spans[li][0]) >= 40.0:
+                    act2_val = float(line_spans[li][0])
+                    break
+        if act2_val <= 0.1:
+            fallback_idx = min(13, len(line_spans) - 1)
+            act2_val = float(line_spans[fallback_idx][0])
+
     norm_tm = dict(tm)
     norm_tm["lines"] = line_texts
     norm_tm["line_ranges"] = line_ranges
     norm_tm["duration"] = dur_total
+    norm_tm["act2_start"] = round(act2_val, 3)
     norm_tm["_explicit_spans"] = explicit_spans
     return norm_tm
 
@@ -263,7 +294,7 @@ def _build_beats(tm, fps=FPS):
                 "fov2": 57.0,
             }]
 
-        elif (not in_act2) and (i == 4 or ("fries" in low_ln) or ("café" in low_ln) or ("cafe" in low_ln)):
+        elif (not in_act2) and (not any(k in low_ln for k in ("walking home", "walk home", "poured", "october"))) and (i == 4 or ("fries" in low_ln) or ("café" in low_ln) or ("cafe" in low_ln)):
             # Beat 4 (LOOKDEV #3): Warm evening cafe booth — stepped-back camera so BOTH outer arms fit with generous margin!
             set_name, look_name = "yu_cafe", "yu_cafe"
             d["rain_vis"] = False
@@ -294,11 +325,11 @@ def _build_beats(tm, fps=FPS):
             }]
 
         elif (not in_act2) and (i == 5 or ("headphones" in low_ln) or ("notebook" in low_ln) or ("soaked" in low_ln)):
-            # Beat 5: Cozy cafe medium knees-up close-up focused on Maya playfully teasing
+            # Beat 5: Cozy cafe medium knees-up close-up focused on Maya playfully stealing headphones & doodling
             set_name, look_name = "yu_cafe", "yu_cafe"
             d["rain_vis"] = False
             d["actors"] = {
-                "hero": {"loc": [-2.2, -1.9, 0.0], "yaw": -46.0, "face": "happy", "pose": "idle"},
+                "hero": {"loc": [-2.2, -1.9, 0.0], "yaw": -46.0, "face": "worried", "pose": "idle"},
                 "maya": {"loc": [2.15, -1.9, 0.0], "yaw": 34.0, "face": "happy", "pose": "point"},
             }
             d["cams"] = [director.knees_up_cam([2.15, -1.9, 0.0], yaw_deg=24.0, side_deg=-22.0, dist=8.2, fov=50.0, scale=0.96)]
@@ -346,7 +377,7 @@ def _build_beats(tm, fps=FPS):
             }]
 
         elif (not in_act2) and (i == 8 or ("slowpoke" in low_ln) or ("confess" in low_ln)):
-            # Beat 8: Warm sunset confession joke — single knees-up focus on Hero/Maya
+            # Beat 8: Warm sunset confession joke — medium two-shot
             set_name, look_name = "yu_street", "yu_sunset"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.0, 0.2, 3.15], "rot": [4, -4, 0], "crooked": False}
             d["actors"] = {
@@ -363,7 +394,7 @@ def _build_beats(tm, fps=FPS):
                 "fov2": 53.0,
             }]
 
-        # ===== STORM WALK BEFORE PAUSE =====
+        # ===== STORM WALK BEFORE PAUSE (Beats 9..12) =====
         elif not in_act2:
             set_name, look_name = "yu_street", "yu_rain"
             ambient = "rain"
@@ -394,23 +425,25 @@ def _build_beats(tm, fps=FPS):
                 "pos2": [cx - 0.5, cy + 15.0, 3.15], "target2": [cx, cy, 3.70], "fov": 58.0, "fov2": 55.0,
             }]
 
-        # ===== ACT 2: AFTER [PAUSE 1.2s] (CROOKED UMBRELLA, COOL RAIN, MEMORIAL TEARS) =====
-        elif i == n_lines - 1 or ("tell them" in low_ln) or ("remember how" in low_ln):
-            set_name, look_name = "yu_memorial", "yu_rain"
+        # ===== ACT 2: AFTER [PAUSE 1.2s] (yu_memorial + yu_night, sad, father hug, YU_UMB_CLOSED, tears, climax_pov_to_wide) =====
+        elif i == n_lines - 1 or ("save me a seat, okay" in low_ln) or ("tell them" in low_ln) or ("remember how" in low_ln):
+            # Beat 16: Final memorial frame ("Save me a seat, okay?") -> sad Hero w/ crooked open umbrella + loop
+            set_name, look_name = "yu_memorial", "yu_night"
             ambient = "rain"
             music_mode = "cut_hard"
             d["rain_vis"] = True
             d["tears"] = True
             d["cry"] = True
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.35, 0.15, 3.12], "rot": [5, -14, 0], "crooked": True}
-            d["actors"] = {"hero": {"loc": [0.0, -1.8, 0.06], "yaw": 175.0, "face": "sad", "pose": "idle"}}
+            d["actors"] = {"hero": {"loc": [0.0, -1.8, 0.06], "yaw": 12.0, "face": "sad", "pose": "idle"}}
             d["cams"] = [{
-                "u": 0.0, "pos": [0.2, 8.8, 3.6], "target": [0.0, -4.2, 2.9],
-                "pos2": [0.3, 10.6, 4.2], "target2": [0.0, -4.2, 2.8], "fov": 56.0, "fov2": 60.0,
+                "u": 0.0, "pos": [0.4, 9.6, 3.2], "target": [0.0, -3.2, 3.0],
+                "pos2": [0.8, 11.4, 3.6], "target2": [0.0, -3.2, 2.9], "fov": 56.0, "fov2": 60.0,
             }]
 
         elif any(k in low_ln for k in ("funeral", "hugged", "grave", "stone", "memorial", "dad", "father", "broke down")):
-            set_name, look_name = "yu_memorial", "yu_rain"
+            # Beat 14: Memorial hug w/ Father + closed crooked yellow umbrella + 3D glowing tears
+            set_name, look_name = "yu_memorial", "yu_night"
             ambient = "rain"
             music_mode = "piano_delay"
             d["rain_vis"] = True
@@ -442,19 +475,20 @@ def _build_beats(tm, fps=FPS):
                 "pos2": [4.8, 7.8, 3.55], "target2": [-0.2, -3.8, 2.80], "fov": 56.0, "fov2": 53.0,
             }]
 
-        elif any(k in low_ln for k in ("miss", "god", "idiot", "quiet", "empty")):
-            set_name, look_name = "yu_street", "yu_rain"
+        elif any(k in low_ln for k in ("miss", "god", "idiot", "quiet")):
+            # Beat 13: "God, I miss her..." at night memorial holding closed crooked yellow umbrella + 3D tears
+            set_name, look_name = "yu_memorial", "yu_night"
             ambient = "rain"
             music_mode = "cut_hard"
             d["rain_vis"] = True
-            d["porch_door"] = 0.25
-            d["porch_light"] = 0.40
+            d["tears"] = True
+            d["cry"] = True
             d["fx_state"] = "shock"
             d["trigger_word"] = "miss" if "miss" in low_ln else "idiot"
             d["umbrella"] = {"mode": "closed", "holder": "hero", "offset": [0.95, 0.82, 0.82], "rot": [-28, -14, 10], "crooked": True}
             d["actors"] = {
                 "hero": {
-                    "loc": [10.6, -6.5, 0.72], "yaw": -8.0, "face": "sad", "pose": "idle",
+                    "loc": [0.0, -2.1, 0.06], "yaw": -8.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Head": [math.radians(10), 0.0, 0.0],
                         "Right Arm": [math.radians(60), 0.0, math.radians(-14)],
@@ -464,20 +498,23 @@ def _build_beats(tm, fps=FPS):
                 },
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [12.4, 3.8, 3.9], "target": [10.6, -6.4, 3.85],
-                "pos2": [11.8, 2.8, 3.8], "target2": [10.6, -6.4, 3.85], "fov": 52.0, "fov2": 49.0,
+                "u": 0.0, "pos": [1.8, 7.6, 3.45], "target": [0.0, -2.3, 3.15],
+                "pos2": [1.4, 6.6, 3.35], "target2": [0.0, -2.3, 3.10], "fov": 52.0, "fov2": 49.0,
             }]
 
         else:
-            set_name, look_name = "yu_street", "yu_rain"
+            # Beat 15: Solitary 3-years-later rain walk w/ crooked open umbrella + climax_pov_to_wide + 3D tears
+            set_name, look_name = "yu_memorial", "yu_night"
             ambient = "rain"
             music_mode = "piano_delay"
             d["rain_vis"] = True
+            d["tears"] = True
+            d["cry"] = True
             d["trigger_word"] = "umbrella"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.35, 0.15, 3.12], "rot": [5, -14, 0], "crooked": True}
             d["actors"] = {
                 "hero": {
-                    "loc": [-0.35, -2.4, 0.0], "yaw": -6.0, "face": "sad", "pose": "walk",
+                    "loc": [-0.35, -2.4, 0.06], "yaw": -6.0, "face": "sad", "pose": "walk",
                     "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-16)]},
                 },
             }
@@ -510,8 +547,11 @@ def main():
     plan_p = os.path.join(clip_dir, "plan.json")
     segs_dir = os.path.join(clip_dir, "segs")
 
-    tm = json.load(open(timings_p, encoding="utf-8"))
-    tm = normalize_timings(tm)
+    raw_tm = json.load(open(timings_p, encoding="utf-8"))
+    tm = normalize_timings(raw_tm)
+    if (raw_tm.get("act2_start") is None or float(raw_tm.get("act2_start") or 0.0) <= 0.1) and tm.get("act2_start"):
+        raw_tm["act2_start"] = tm["act2_start"]
+        json.dump(raw_tm, open(timings_p, "w", encoding="utf-8"), indent=2, ensure_ascii=False)
     beats = _build_beats(tm, fps=fps)
     plan = {
         "clip": os.path.basename(clip_dir),
