@@ -1,0 +1,51 @@
+{
+  "use": "new year town square, midnight doors, gold door, frost door, fireworks, christmas tree, snowmen",
+  "look": "night",
+  "surface": "snow",
+  "ambience": [
+    "winter_wind",
+    27
+  ],
+  "stage": [
+    -7.8,
+    -7.2,
+    7.8,
+    5.5
+  ],
+  "lanes": [
+    [
+      -14.0,
+      2.8,
+      14.0,
+      2.8
+    ],
+    [
+      -14.0,
+      -5.2,
+      14.0,
+      -5.2
+    ]
+  ],
+  "spots": [
+    [
+      -6.5,
+      -4.5,
+      25
+    ],
+    [
+      6.5,
+      -4.5,
+      -25
+    ],
+    [
+      -5.2,
+      1.8,
+      12
+    ],
+    [
+      5.2,
+      1.8,
+      -12
+    ]
+  ]
+}

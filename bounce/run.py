@@ -12,8 +12,6 @@ curves.png.
 import argparse
 import glob
 import importlib.util
-import json
-import math
 import os
 import subprocess
 import sys
@@ -68,6 +66,9 @@ def main():
     out = args.out or os.path.join(HERE, "out", sc.name)
     os.makedirs(out, exist_ok=True)
     data = sc.bake(args.fps)
+    if getattr(sc, "director_meta", None):
+        import director
+        director.apply_to_bake(data, sc.director_meta)
     bake = os.path.join(out, "bake.json")
     anim.save(data, bake)
     import plot_curves

@@ -896,6 +896,19 @@ def build_beat(plan, i):
                 C.punch(c, at(sh["punch"]), sh.get("punch_amount", 0.13))
     else:
         _auto_shots(S, i, group, falls, walkers, reactions, dur)
+    if b.get("dir"):
+        S.director_meta = b["dir"]
+        # Ensure cast lookup includes all actors referenced inside dir
+        for _dn in list((b["dir"].get("actors") or {}).keys()):
+            if _dn not in S.actors and _dn in cast:
+                _ax = S.actor(_dn, avatar=cast[_dn], x=0.0, y=0.0, yaw=0.0)
+                _ax.visible = [(0.0, False)]
+        if b["dir"].get("grab_behind"):
+            for _dk in ("victim", "grabber"):
+                _dn = b["dir"]["grab_behind"].get(_dk)
+                if _dn and _dn not in S.actors and _dn in cast:
+                    _ax = S.actor(_dn, avatar=cast[_dn], x=0.0, y=0.0, yaw=0.0)
+                    _ax.visible = [(0.0, False)]
     return S
 
 
@@ -965,11 +978,14 @@ def _auto_shots(S, i, group, falls, walkers, reactions, dur):
 # ------------------------------------------------------------------ module interface for story_render / run.py
 
 def load(clip):
+    global FPS
     plan = Plan(clip)
+    fps = int(plan.p.get("fps", os.environ.get("STORY_FPS", FPS)))
+    FPS = fps
     segs = plan.segments()
 
     def build(index=None):
         i = int(os.environ.get("SEG", "0")) if index is None else index
         return build_beat(plan, i)
 
-    return FPS, segs, frames_of, build
+    return fps, segs, frames_of, build

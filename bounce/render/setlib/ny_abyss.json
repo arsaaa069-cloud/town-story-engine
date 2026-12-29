@@ -1,0 +1,23 @@
+{
+  "use": "falling abyss, vertical dark chasm, falling into frost door, rushing ice shards",
+  "look": "night",
+  "surface": "ice",
+  "ambience": [
+    "winter_wind",
+    27
+  ],
+  "stage": [
+    -4.5,
+    -4.5,
+    4.5,
+    4.5
+  ],
+  "lanes": [],
+  "spots": [
+    [
+      0,
+      0,
+      0
+    ]
+  ]
+}

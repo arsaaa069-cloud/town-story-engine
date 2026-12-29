@@ -23,6 +23,9 @@ PRESETS = {
                   sat=1.05, warm=0.04, shadow_cool=0.0, green_damp=0.3, green_warm=0.10),
     "vivid_v1": dict(clarity=0.45, clarity_sigma=0.022, contrast=0.42, black=0.025, gamma=1.0, vibrance=0.75,
                      sat=1.12, warm=0.05, shadow_cool=0.0, green_damp=0.3, green_warm=0.10),
+    # bright readable night preset: lifts shadows & midtones for phone screens while keeping cool moonlight blues
+    "night_vivid": dict(clarity=0.35, clarity_sigma=0.022, contrast=0.14, black=0.0, gamma=0.86, vibrance=0.58,
+                        sat=1.08, warm=0.04, shadow_cool=0.045, shadow_lift=0.022, green_damp=0.25, green_warm=0.06),
 }
 
 
@@ -35,10 +38,14 @@ def grade(rgb, p):
     blur = cv2.GaussianBlur(L, (0, 0), sig)
     Ln = np.clip(L + p["clarity"] * (L - blur) * (1 - np.abs(2 * L - 1)), 0, 1)
     x = x * ((Ln + 1e-4) / (L + 1e-4))[..., None]
-    # 2. contrast S-curve + black point
+    # 2. contrast S-curve + black point + optional shadow lift + gamma
     s = x * x * (3 - 2 * x)
     x = x + p["contrast"] * (s - x)
     x = (x - p["black"]) / (1 - p["black"])
+    sl = p.get("shadow_lift", 0.0)
+    if sl > 0.0:
+        xc = np.clip(x, 0, 1)
+        x = xc + sl * ((1.0 - xc) ** 2.2)
     x = np.clip(x, 0, 1) ** p.get("gamma", 1.0)          # gamma < 1 lifts the mids (brighter, no clipping)
     # 3. vibrance + saturation
     L = (x @ np.array([0.2126, 0.7152, 0.0722], np.float32))[..., None]

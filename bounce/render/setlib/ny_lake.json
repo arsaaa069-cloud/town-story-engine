@@ -1,0 +1,51 @@
+{
+  "use": "frozen lake, skating, ice cracks, wooden pier, lantern, pines, brother memory",
+  "look": "night",
+  "surface": "ice",
+  "ambience": [
+    "winter_wind",
+    27
+  ],
+  "stage": [
+    -10.0,
+    -4.0,
+    10.0,
+    6.0
+  ],
+  "lanes": [
+    [
+      -16.0,
+      2.5,
+      16.0,
+      2.5
+    ],
+    [
+      -16.0,
+      -2.5,
+      16.0,
+      -2.5
+    ]
+  ],
+  "spots": [
+    [
+      -6.5,
+      -2.2,
+      20
+    ],
+    [
+      6.5,
+      -2.2,
+      -20
+    ],
+    [
+      -4.5,
+      3.0,
+      12
+    ],
+    [
+      4.5,
+      3.0,
+      -12
+    ]
+  ]
+}

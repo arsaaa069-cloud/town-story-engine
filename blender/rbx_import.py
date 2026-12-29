@@ -45,7 +45,11 @@ def _tex_node(nt, path, interpolation="Linear"):
 
 
 def body_material(name, tex_path):
-    mat, nt, bsdf = _principled(name, 0.62)
+    mat, nt, bsdf = _principled(name, 0.86)
+    try:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.08
+    except Exception:
+        pass
     tex = _tex_node(nt, tex_path)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
@@ -53,7 +57,11 @@ def body_material(name, tex_path):
 
 def head_material(name, face_path, color):
     """Skin colour with the face decal alpha-blended on top (how Roblox draws faces)."""
-    mat, nt, bsdf = _principled(name, 0.62)
+    mat, nt, bsdf = _principled(name, 0.84)
+    try:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.10
+    except Exception:
+        pass
     color = lin(color)
     tex = _tex_node(nt, face_path, "Cubic")
     tex.extension = "CLIP"
@@ -68,7 +76,11 @@ def head_material(name, face_path, color):
 
 
 def accessory_material(name, tex_path, tint):
-    mat, nt, bsdf = _principled(name, 0.7)
+    mat, nt, bsdf = _principled(name, 0.86)
+    try:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.10
+    except Exception:
+        pass
     tint = lin(tint)
     if tex_path:
         tex = _tex_node(nt, tex_path)

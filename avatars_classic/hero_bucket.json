@@ -1,0 +1,20 @@
+{
+  "name": "hero_bucket",
+  "role": "main hero (green hoodie, black pants, striped green-white bucket hat)",
+  "height": 1.0,
+  "body_colors": {
+    "head": "#F7CE2F",
+    "torso": "#F7CE2F",
+    "left_arm": "#F7CE2F",
+    "right_arm": "#F7CE2F",
+    "left_leg": "#F7CE2F",
+    "right_leg": "#F7CE2F"
+  },
+  "face": "assets/avatars_classic/hero_bucket/face.png",
+  "accessories": [],
+  "custom_accessories": [
+    "acc_bucket_hat.png"
+  ],
+  "shirt": "assets/avatars_classic/hero_bucket/shirt_template.png",
+  "pants": "assets/avatars_classic/hero_bucket/pants_template.png"
+}

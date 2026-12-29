@@ -1,0 +1,51 @@
+{
+  "use": "edge of town square finale, hot cocoa stall, lanterns, snowman, trees, fireworks",
+  "look": "night",
+  "surface": "snow",
+  "ambience": [
+    "winter_wind",
+    27
+  ],
+  "stage": [
+    -7.2,
+    -6.2,
+    7.2,
+    5.5
+  ],
+  "lanes": [
+    [
+      -13.0,
+      3.0,
+      13.0,
+      3.0
+    ],
+    [
+      -13.0,
+      -4.6,
+      13.0,
+      -4.6
+    ]
+  ],
+  "spots": [
+    [
+      -5.8,
+      -3.5,
+      24
+    ],
+    [
+      5.8,
+      -3.5,
+      -24
+    ],
+    [
+      -4.5,
+      1.8,
+      12
+    ],
+    [
+      4.5,
+      1.8,
+      -12
+    ]
+  ]
+}

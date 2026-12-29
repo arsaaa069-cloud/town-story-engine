@@ -13,7 +13,6 @@ Flash effects (S.effect(t, "flash", color="#ffffff", half=3, peak=1.0)): one ful
 fade with a half-life of `half` 30-fps frames (slap f278: 170 -> 157 -> 147 -> 131 ...).
 """
 import glob
-import math
 import os
 import subprocess
 
@@ -42,8 +41,16 @@ STYLES = {
 # "word": one spoken word at a time, lowercase, rounded heavy (user reference "nobody", 2026-11-18):
 # Fredoka Bold, white, thick black stroke, soft drop shadow, pops in.
 WORD_FONTS = [(os.path.join(ROOT, "assets", "fonts", "Fredoka-var.ttf"), (700, 100))] + TITLE_FONTS
-STYLES["word"] = dict(fonts=WORD_FONTS, cap=34.0 / 540, base=0.61, pitch=56 / 960, stroke=5.0 / 540, track=0.0,
-                      wrap=0.9, color=(255, 255, 255), pop=True)
+STYLES["word"] = dict(fonts=WORD_FONTS, cap=34.0 / 540, base=0.58, pitch=56 / 960, stroke=5.0 / 540, track=0.0,
+                      wrap=0.72, color=(255, 255, 255), pop=True)
+# Keyword auto-highlight palette for single-word captions (gold / ice / danger)
+WORD_COLORS = {}
+for _w in ("gold", "warm", "warmth", "fireworks", "blessed", "perfect", "summer"):
+    WORD_COLORS[_w] = (255, 216, 77)     # #ffd84d
+for _w in ("frost", "ice", "frozen", "freezing", "snow", "winter", "winters", "cold"):
+    WORD_COLORS[_w] = (111, 227, 255)    # #6fe3ff
+for _w in ("never", "slips", "slipped", "dark", "sorry", "crossed", "crack", "midnight", "thirty"):
+    WORD_COLORS[_w] = (255, 90, 95)      # #ff5a5f
 _font_cache = {}
 
 
@@ -159,7 +166,8 @@ def _draw_caps(img, live, t, fps):
         items, lb = _layout(img, text, style, base, scale)
         if style == "title":
             last_title_base = lb
-        _render(img, items, st["color"])
+        col = WORD_COLORS.get(text.strip().lower(), st["color"]) if style == "word" else st["color"]
+        _render(img, items, col)
 
 
 def _flash_alpha(effects, t):

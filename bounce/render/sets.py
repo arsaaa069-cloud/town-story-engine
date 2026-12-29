@@ -43,15 +43,13 @@ LOOKS = {
         ambient=dict(color="#a7aef0", strength=0.62),
     ),
     "night": dict(
-        # measured on slap f10/f45: floor (88,196,72) = the plain baseplate colour fully lit, sky (3,12,22),
-        # pillars (92,87,140), far pines (15,32,39) = sunk into a dark teal haze. The "1.4-1.6x saturation" is
-        # saturated albedos against near-black, not a heavy grade: keep the grade mild.
-        exposure=0.0, sat=1.12, contrast=0.1, lift=(0.0, 0.0, 0.0),
-        bloom=0.6, bloom_threshold=0.9, bloom_size=0.6,
-        haze=dict(color="#0f2029", start=30.0, scale=50.0, max=0.85),
+        # Balanced readable winter night: soft blue moonlight without clipping white snow or glowing doors
+        exposure=0.0, sat=1.10, contrast=0.04, lift=(0.008, 0.012, 0.025),
+        bloom=0.22, bloom_threshold=1.4, bloom_size=0.45,
+        haze=dict(color="#152b42", start=38.0, scale=70.0, max=0.70),
         dof=((18.0, 1.5), (10.0, 6.5), (5.5, 10.0)),
-        sun=dict(energy=4.5, elev=50.0, az=35.0, color="#eef0ff", angle=2.0),
-        ambient=dict(color="#565cb0", strength=0.36),
+        sun=dict(energy=1.8, elev=42.0, az=28.0, color="#a8c4ff", angle=2.5),
+        ambient=dict(color="#4e6ac4", strength=0.42),
     ),
     "interior": dict(
         exposure=0.7, sat=0.85, contrast=-0.06, lift=(0.035, 0.012, 0.02),
@@ -91,6 +89,56 @@ LOOKS["dusk"] = dict(          # sunset: orange-pink sky, low warm sun, long sha
     clouds=[(0.5, "#d9879a"), (0.75, "#ffd2a8")])
 LOOKS["aerial"] = dict(LOOKS["day"], haze=None,
                        dof=((18.0, 0.0), (10.0, 0.0), (5.5, 0.0)))     # high aerials: no haze wash, no blur
+LOOKS["dramatic_night"] = dict(  # v2: dark cool ambient (no flat wash) + one strong contrasting side key light
+    exposure=0.10, sat=1.18, contrast=0.18, lift=(-0.01, 0.0, 0.015),
+    bloom=0.58, bloom_threshold=0.78, bloom_size=0.65,
+    haze=dict(color="#182b4d", start=22.0, scale=95.0, max=0.55),
+    dof=((16.0, 1.5), (10.0, 3.2), (5.5, 4.8)),
+    sun=dict(energy=0.0, elev=28.0, az=55.0, color="#9ec2ff", angle=4.0, shadow=False),
+    ambient=dict(color="#1b2d4f", strength=0.22),
+    side_key=dict(energy=1150.0, color="#ffd8a8", side=1.0, elev=28.0, az_offset=58.0, dist=7.5),
+    lights=0.65, night=True)
+LOOKS["dramatic_warm"] = dict(  # v2: muted cool shadows + warm golden directional side key
+    exposure=0.12, sat=1.22, contrast=0.16, lift=(0.0, 0.0, 0.01),
+    bloom=0.55, bloom_threshold=0.80, bloom_size=0.62,
+    haze=dict(color="#2a2438", start=26.0, scale=110.0, max=0.45),
+    dof=((16.0, 1.5), (10.0, 3.2), (5.5, 4.8)),
+    sun=dict(energy=0.0, elev=24.0, az=-60.0, color="#ffd39a", angle=3.5, shadow=False),
+    ambient=dict(color="#222a40", strength=0.24),
+    side_key=dict(energy=1350.0, color="#ffbe6e", side=-1.0, elev=26.0, az_offset=-56.0, dist=7.2),
+    lights=0.72, night=True)
+LOOKS["yu_day"] = dict(  # clean bright pastel morning daylight (screen1/screen2 vibe, NO rain!)
+    exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
+    bloom=0.14, bloom_threshold=0.98, bloom_size=0.45,
+    haze=dict(color="#dde4f0", start=36.0, scale=150.0, max=0.22),
+    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
+    sun=dict(energy=2.0, elev=44.0, az=132.0, color="#fff4dc", angle=9.0, shadow=True),
+    ambient=dict(color="#d4e0f2", strength=0.82),
+    lights=0.12, night=False, name="day")
+LOOKS["yu_sunset"] = dict(  # clean warm golden-hour evening (NO rain!)
+    exposure=0.0, sat=1.16, contrast=0.08, lift=(0.0, 0.0, 0.0),
+    bloom=0.20, bloom_threshold=0.95, bloom_size=0.48,
+    haze=dict(color="#f0dccb", start=32.0, scale=140.0, max=0.25),
+    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
+    sun=dict(energy=1.9, elev=22.0, az=122.0, color="#ffd09a", angle=10.0, shadow=True),
+    ambient=dict(color="#ebc8ac", strength=0.72),
+    lights=0.40, night=False, name="sunset")
+LOOKS["yu_cafe"] = dict(  # bright cozy honey-wood cafe interior matching screen3.jpg (zero blowout!)
+    exposure=0.0, sat=1.14, contrast=0.08, lift=(0.0, 0.0, 0.0),
+    bloom=0.15, bloom_threshold=0.98, bloom_size=0.45,
+    haze=dict(color="#e6d3bd", start=36.0, scale=160.0, max=0.14),
+    dof=((16.0, 1.8), (9.0, 4.0), (5.5, 6.5)),
+    sun=dict(energy=0.55, elev=36.0, az=145.0, color="#fff0d4", angle=14.0, shadow=False),
+    ambient=dict(color="#ebd3b5", strength=0.58),
+    lights=0.55, night=False, name="cafe")
+LOOKS["yu_overcast"] = dict(  # clean soft overcast cool pastel dusk for October rain & memorial (100% readable!)
+    exposure=0.0, sat=1.12, contrast=0.10, lift=(0.0, 0.0, 0.01),
+    bloom=0.16, bloom_threshold=0.96, bloom_size=0.48,
+    haze=dict(color="#b8c4d6", start=30.0, scale=130.0, max=0.30),
+    dof=((18.0, 2.6), (11.0, 6.2), (6.0, 9.5)),
+    sun=dict(energy=1.15, elev=38.0, az=135.0, color="#d8e4f5", angle=18.0, shadow=True),
+    ambient=dict(color="#b0c0d8", strength=0.78),
+    lights=0.48, night=False, name="overcast")
 SET_LOOK = {"baseplate": "day", "baseplate_night": "night", "driveway": "day", "interior": "interior",
             "school_hall": "hall", "school_hall_night": "hall_night", "cafeteria": "hall", "bedroom": "room",
             "park": "day", "school_front": "day"}
@@ -220,7 +268,6 @@ class Batch:
         for k in range(sides):
             a = rot + 2 * math.pi * k / sides
             vs.append((cx + r0 * math.cos(a), cy + r0 * math.sin(a), cz))
-        top = []
         if r1 > 1e-4:
             for k in range(sides):
                 a = rot + 2 * math.pi * k / sides
@@ -646,7 +693,7 @@ def sun(energy=2.75, elev=52, az=-38, color="#fff1dc", angle=2.0, shadow=True):
     s.rotation_mode = "QUATERNION"
     s.rotation_quaternion = d.to_track_quat("Z", "Y")
     try:
-        s.data.shadow_maximum_resolution = 0.02
+        s.data.shadow_maximum_resolution = 0.08
     except Exception:
         pass
     _link(s)

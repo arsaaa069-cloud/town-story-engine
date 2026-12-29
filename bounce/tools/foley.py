@@ -83,7 +83,11 @@ def segment(bake, base, set_name, prev_set=None):
     info = setinfo.get(set_name)
     amb = None
     if info.get("ambience"):
-        name, db = info["ambience"]
+        amb_spec = info["ambience"]
+        if isinstance(amb_spec, str):
+            name, db = amb_spec, 27
+        else:
+            name, db = amb_spec[0], amb_spec[1]
         amb = [round(base, 3), round(base + dur, 3), name, db]
     return fx, amb
 

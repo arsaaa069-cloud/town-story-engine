@@ -606,12 +606,70 @@ def finish_ribbon(k):
         k.box((0.45, 0.22, 0.45), (x * 1.1, 0.02, 4.3), "#111827" if x % 2 else "#ffffff", rough=0.6, bevel=0.0)
 
 
+def gold_door(k):
+    """Glowing Gold Door for New Year's Eve town square (warm golden arch, portal glow, snow trim)."""
+    for x in (-2.3, 2.3):
+        k.box((0.75, 0.95, 7.6), (x, 0, 3.8), "#d9a420", rough=0.32, bevel=0.06)
+        k.box((1.0, 1.15, 0.55), (x, 0, 0.28), "#b8860b", rough=0.4, bevel=0.05)
+        k.box((0.95, 1.1, 0.5), (x, 0, 7.55), "#f5c542", rough=0.3, bevel=0.05)
+    k.box((5.6, 1.15, 0.85), (0, 0, 7.9), "#d9a420", rough=0.3, bevel=0.06)
+    k.box((5.9, 1.25, 0.3), (0, 0, 8.4), "#f4f8ff", rough=0.6, bevel=0.06)   # snow cap
+    k.box((3.9, 0.35, 7.2), (0, -0.1, 3.6), "#f5b832", rough=0.2, emit=1.1, bevel=0.03)  # warm glowing portal
+    k.box((3.5, 0.4, 6.8), (0, -0.12, 3.6), "#ffd966", rough=0.18, emit=1.5, bevel=0.02)
+    k.sphere(0.24, (1.45, 0.25, 3.4), "#ffe899", rough=0.2, emit=0.9)
+
+
+def frost_door(k):
+    """Solid icy Frost Door with glowing cyan-blue core, icicles, and frost knob."""
+    for x in (-2.3, 2.3):
+        k.box((0.75, 0.95, 7.6), (x, 0, 3.8), "#5bbad5", rough=0.25, bevel=0.06)
+        k.box((1.0, 1.15, 0.55), (x, 0, 0.28), "#3a8fb7", rough=0.3, bevel=0.05)
+        k.box((0.95, 1.1, 0.5), (x, 0, 7.55), "#8be0f7", rough=0.22, bevel=0.05)
+    k.box((5.6, 1.15, 0.85), (0, 0, 7.9), "#5bbad5", rough=0.25, bevel=0.06)
+    k.box((5.9, 1.25, 0.32), (0, 0, 8.4), "#e8f6ff", rough=0.5, bevel=0.06)  # snow cap
+    for ix, ih in ((-1.7, 1.1), (-0.7, 0.7), (0.3, 1.25), (1.3, 0.85)):       # icicles
+        k.cyl(0.16, ih, (ix, 0.55, 7.5 - ih / 2), "#b8f2ff", r2=0.02, sides=6, rough=0.15, emit=0.5, bevel=0.0)
+    k.box((3.9, 0.45, 7.2), (0, -0.05, 3.6), "#1f6f9f", rough=0.2, emit=0.6, bevel=0.04)  # solid ice slab
+    k.box((3.4, 0.48, 6.7), (0, -0.05, 3.6), "#7ce0ff", rough=0.18, emit=1.1, bevel=0.03)
+    k.box((0.18, 0.54, 6.5), (-0.5, 0.0, 3.7), "#e0f7ff", rough=0.1, emit=1.4, bevel=0.0)  # frost crack
+    k.box((0.14, 0.54, 4.2), (0.9, 0.0, 2.8), "#e0f7ff", rough=0.1, emit=1.2, bevel=0.0)
+    k.sphere(0.24, (-1.45, 0.32, 3.4), "#d9f6ff", rough=0.15, emit=0.9)
+
+
+def red_rope(k):
+    """Velvet red rope stanchion barrier placed in front of the Frost Door."""
+    for x in (-2.6, 2.6):
+        k.cyl(0.42, 0.16, (x, 0, 0.08), "#c9971c", rough=0.35, bevel=0.02)
+        k.cyl(0.12, 2.6, (x, 0, 1.38), "#d4a428", rough=0.3, bevel=0.01)
+        k.sphere(0.2, (x, 0, 2.72), "#f5c542", rough=0.28)
+    for t in range(-6, 7):
+        x = t * 0.42
+        sag = 0.42 * (1.0 - (x / 2.6) ** 2)
+        k.sphere(0.13, (x, 0, 2.38 - sag), "#c81e28", rough=0.7)
+
+
+def ice_wall(k):
+    """Dark scratched glass/ice chamber wall with tally marks beneath the town square."""
+    k.box((14.0, 0.8, 10.5), (0, 0, 5.25), "#25587a", rough=0.22, emit=0.35, bevel=0.08)
+    k.box((13.4, 0.88, 9.8), (0, 0, 5.25), "#5cb8dc", rough=0.15, emit=0.55, bevel=0.05)
+    # Crossed-out name rows & tally scratches
+    for row in range(6):
+        z = 2.0 + row * 1.25
+        k.box((4.4, 0.94, 0.1), (-2.2, 0, z), "#e8f9ff", rough=0.2, emit=1.1, bevel=0.0)
+        k.box((4.6, 0.96, 0.07), (-2.2, 0, z), "#a8e6ff", rot=(0, 4, 0), rough=0.2, emit=0.9, bevel=0.0)
+        for col in range(10):
+            k.box((0.08, 0.95, 0.42), (1.0 + col * 0.38, 0, z), "#e8f9ff", rough=0.2, emit=1.0, bevel=0.0)
+    k.box((14.4, 1.0, 0.5), (0, 0, 10.5), "#dcf4ff", rough=0.5, bevel=0.08)
+    k.box((14.4, 1.0, 0.4), (0, 0, 0.2), "#193c54", rough=0.4, bevel=0.05)
+
+
 BUILDERS = {name: fn for name, fn in globals().items() if callable(fn) and name in (
     "controller mug knife soda toothbrush ticket remote remote_floor cookie pizza_slice homework homework_desk lamp "
     "lamp_broken mud cookie_jar plates_broken plate_stack tray pizza_box nest night_light console skateboard bike "
     "swing_set bleachers stairs marker pool_noodle oven_mitt mailbag microphone soccer_ball cereal_bowl wedding_arch "
     "rocking_chair shelf_photo sandbox slide jungle_gym exam_bed medical_cabinet maze_door maze_slab door_leaf "
-    "statue_broken puddle fallen_slab map_paper map_stack map_pile pizza_box_open finish_ribbon").split()}
+    "statue_broken puddle fallen_slab map_paper map_stack map_pile pizza_box_open finish_ribbon "
+    "gold_door frost_door red_rope ice_wall").split()}
 
 
 def build(name, parent=None):
