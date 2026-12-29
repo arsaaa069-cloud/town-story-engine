@@ -1222,17 +1222,32 @@ def face_image(fname, avatar_dir=None):
 
 # ------------------------------------------------------------------ compositor: Fog Glow + full-color grade + Vignette
 def build_compositor(lk):
-    ng = bpy.data.node_groups.new("bounce_comp", "CompositorNodeTree")
-    try:
-        ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
-    except Exception:
-        pass
+    mist_cfg = lk.get("mist") if IS_YU_SET else None
+    if mist_cfg:
+        try:
+            scene.view_layers[0].use_pass_mist = True
+        except Exception:
+            pass
+
+    use_scene_tree = hasattr(scene, "use_nodes") and hasattr(scene, "node_tree")
+    if use_scene_tree:
+        scene.use_nodes = True
+        ng = scene.node_tree
+        ng.nodes.clear()
+        out_node_type = "CompositorNodeComposite"
+    else:
+        ng = bpy.data.node_groups.new("bounce_comp", "CompositorNodeTree")
+        try:
+            ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        except Exception:
+            pass
+        out_node_type = "NodeGroupOutput"
+
     N, L = ng.nodes, ng.links.new
     rl = N.new("CompositorNodeRLayers")
     cur = rl.outputs["Image"]
 
     # Fast Mist Pass replacing slow Principled Volume / Volume Scatter on yu_* Shiro sets
-    mist_cfg = lk.get("mist") if IS_YU_SET else None
     if mist_cfg and "Mist" in rl.outputs:
         try:
             scene.view_layers[0].use_pass_mist = True
@@ -1272,15 +1287,33 @@ def build_compositor(lk):
     bloom_str = (0.32 if IS_YU_SET else 0.38) if CINEMATIC else lk.get("bloom", 0.0)
     if bloom_str > 0.0:
         g = N.new("CompositorNodeGlare")
-        g.inputs["Type"].default_value = "Fog Glow" if CINEMATIC else "Bloom"
-        try:
-            g.inputs["Quality"].default_value = "Low" if CINEMATIC_EEVEE else ("High" if final else "Medium")
-        except Exception:
-            pass
-        g.inputs["Threshold"].default_value = 0.85 if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
-        g.inputs["Smoothness"].default_value = 0.35
-        g.inputs["Strength"].default_value = bloom_str
-        g.inputs["Size"].default_value = 0.56 if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
+        thresh = 0.85 if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
+        size_f = 0.56 if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
+        qual_title = "Low" if CINEMATIC_EEVEE else ("High" if final else "Medium")
+        if "Type" in g.inputs:
+            # Blender 5.x socket-based CompositorNodeGlare
+            g.inputs["Type"].default_value = "Fog Glow" if CINEMATIC else "Bloom"
+            try:
+                g.inputs["Quality"].default_value = qual_title
+            except Exception:
+                pass
+            g.inputs["Threshold"].default_value = thresh
+            g.inputs["Smoothness"].default_value = 0.35
+            g.inputs["Strength"].default_value = bloom_str
+            g.inputs["Size"].default_value = size_f
+        else:
+            # Blender 4.x attribute-based CompositorNodeGlare
+            try:
+                g.glare_type = "FOG_GLOW" if CINEMATIC else "BLOOM"
+            except Exception:
+                g.glare_type = "FOG_GLOW"
+            try:
+                g.quality = qual_title.upper()
+            except Exception:
+                pass
+            g.threshold = float(thresh)
+            g.size = int(max(1, min(9, round(float(size_f) * 9.0))))
+            g.mix = max(-1.0, min(1.0, float(bloom_str) * 2.0 - 1.0))
         L(cur, g.inputs["Image"])
         cur = g.outputs["Image"]
 
@@ -1310,21 +1343,32 @@ def build_compositor(lk):
             cur = bc.outputs["Image"]
         lift = lk.get("lift") or (0, 0, 0)
         if any(abs(v) > 1e-4 for v in lift):
-            mx = N.new("ShaderNodeMix")
-            mx.data_type = "RGBA"
-            mx.blend_type = "ADD"
-            mx.inputs[0].default_value = 1.0
-            L(cur, mx.inputs[6])
-            mx.inputs[7].default_value = (lift[0], lift[1], lift[2], 1.0)
-            cur = mx.outputs[2]
+            try:
+                if use_scene_tree:
+                    raise RuntimeError("prefer CompositorNodeMixRGB in 4.x compositor")
+                mx = N.new("ShaderNodeMix")
+                mx.data_type = "RGBA"
+                mx.blend_type = "ADD"
+                mx.inputs[0].default_value = 1.0
+                L(cur, mx.inputs[6])
+                mx.inputs[7].default_value = (lift[0], lift[1], lift[2], 1.0)
+                cur = mx.outputs[2]
+            except Exception:
+                mx = N.new("CompositorNodeMixRGB")
+                mx.blend_type = "ADD"
+                mx.inputs["Fac"].default_value = 1.0
+                L(cur, mx.inputs[1])
+                mx.inputs[2].default_value = (lift[0], lift[1], lift[2], 1.0)
+                cur = mx.outputs["Image"]
         back = N.new("CompositorNodeConvertColorSpace")
         back.from_color_space, back.to_color_space = "sRGB", "Linear Rec.709"
         L(cur, back.inputs["Image"])
         cur = back.outputs["Image"]
 
-    out = N.new("NodeGroupOutput")
+    out = N.new(out_node_type)
     L(cur, out.inputs[0])
-    scene.compositing_node_group = ng
+    if not use_scene_tree:
+        scene.compositing_node_group = ng
     try:
         scene.render.use_compositing = True
     except Exception:
