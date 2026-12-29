@@ -360,12 +360,16 @@ def transcribe_vo_timings(vo_path, timeline_units, out_timings, model_size="smal
     else:
         y16 = y.astype(np.float32)
 
-    try:
-        wm = WhisperModel(model_size, device="cuda", compute_type="float16")
-    except Exception:
-        wm = WhisperModel(model_size, device="cpu", compute_type="int8")
+    def _run_whisper(device_name, compute_type):
+        wm = WhisperModel(model_size, device=device_name, compute_type=compute_type)
+        segs_iter, _ = wm.transcribe(y16, language="en", word_timestamps=True, vad_filter=False)
+        return list(segs_iter)
 
-    segs, _ = wm.transcribe(y16, language="en", word_timestamps=True, vad_filter=False)
+    try:
+        segs = _run_whisper("cuda", "float16")
+    except (RuntimeError, OSError, ValueError, Exception) as exc:
+        print(f"[ASR] CUDA failed ({exc}); switching faster-whisper to CPU int8...", flush=True)
+        segs = _run_whisper("cpu", "int8")
     words, times, word_speakers = [], [], []
     speech_spans = [u for u in timeline_units if u["kind"] == "speech"]
     pause_spans = [u for u in timeline_units if u["kind"] == "pause"]
