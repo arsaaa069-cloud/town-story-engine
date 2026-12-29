@@ -262,16 +262,43 @@ def _pose_actor_dict(loc, yaw_deg, joints=None, face="neutral", vis=True, scale=
     return d
 
 
+def _idle_joints(t, phase=0.0):
+    """Relaxed, non-stiff idle pose: slight shoulder flare (y=outward raise), bent/forward arm swing, gentle head/torso tilt."""
+    b = math.sin(t * 2.1 + phase)
+    sw = math.sin(t * 1.45 + phase * 1.3)
+    return {
+        "Torso": [math.radians(-3.0 + 1.4 * b), math.radians(2.2), math.radians(3.5 * sw)],
+        "Head": [math.radians(2.5 + 1.6 * b), math.radians(3.2 * math.cos(t * 1.1 + phase)), math.radians(4.5 * sw)],
+        "Left Arm": [math.radians(12.0 + 3.0 * sw), math.radians(9.0 + 1.5 * b), math.radians(-6.0)],
+        "Right Arm": [math.radians(14.0 - 3.0 * sw), math.radians(-9.0 - 1.5 * b), math.radians(6.0)],
+        "Left Leg": [math.radians(3.5), math.radians(2.5), 0.0],
+        "Right Leg": [math.radians(-3.5), math.radians(-2.5), 0.0],
+    }
+
+
+def _point_joints(t, phase=0.0):
+    """Expressive conversation / pointing pose: gesturing right arm, relaxed outward left arm, angled torso & head."""
+    g = math.sin(t * 3.8 + phase)
+    return {
+        "Torso": [math.radians(-5.0), math.radians(2.5), math.radians(-9.0)],
+        "Head": [math.radians(-3.0 + 2.0 * g), math.radians(4.0), math.radians(7.0)],
+        "Left Arm": [math.radians(15.0 + 3.0 * g), math.radians(10.0), math.radians(-7.0)],
+        "Right Arm": [math.radians(78.0 + 7.0 * g), math.radians(-14.0), math.radians(10.0)],
+        "Left Leg": [math.radians(4.0), math.radians(2.5), 0.0],
+        "Right Leg": [math.radians(-4.0), math.radians(-2.5), 0.0],
+    }
+
+
 def _walk_joints(t, speed=1.0, amp=0.55):
     ph = t * 6.5 * speed
     s = math.sin(ph) * amp
     return {
-        "Torso": [0.08, 0.0, 0.0],
-        "Head": [-0.04, 0.0, 0.0],
-        "Left Arm": [-s * 0.85, 0.0, 0.0],
-        "Right Arm": [s * 0.85, 0.0, 0.0],
-        "Left Leg": [s, 0.0, 0.0],
-        "Right Leg": [-s, 0.0, 0.0],
+        "Torso": [0.08, math.radians(2.0 * math.cos(ph)), s * 0.14],
+        "Head": [-0.04, math.radians(2.0 * math.sin(ph * 0.5)), 0.0],
+        "Left Arm": [-s * 0.85, math.radians(8.0), math.radians(-5.0)],
+        "Right Arm": [s * 0.85, math.radians(-8.0), math.radians(5.0)],
+        "Left Leg": [s, math.radians(1.5), 0.0],
+        "Right Leg": [-s, math.radians(-1.5), 0.0],
     }
 
 
@@ -280,21 +307,21 @@ def _cheer_joints(t, phase=0.0):
     return {
         "Torso": [-0.05, 0.0, 0.0],
         "Head": [-0.08, 0.0, 0.08 * math.sin(t * 4.0 + phase)],
-        "Left Arm": [math.radians(148 + 18 * bounce), 0.0, math.radians(-14)],
-        "Right Arm": [math.radians(148 - 18 * bounce), 0.0, math.radians(14)],
-        "Left Leg": [0.0, 0.0, 0.0],
-        "Right Leg": [0.0, 0.0, 0.0],
+        "Left Arm": [math.radians(148 + 18 * bounce), math.radians(14), math.radians(-8)],
+        "Right Arm": [math.radians(148 - 18 * bounce), math.radians(-14), math.radians(8)],
+        "Left Leg": [math.radians(3.0), math.radians(2.5), 0.0],
+        "Right Leg": [math.radians(-3.0), math.radians(-2.5), 0.0],
     }
 
 
 def _wave_joints(t, phase=0.0):
     return {
-        "Torso": [0.0, 0.0, 0.0],
-        "Head": [-0.04, 0.0, 0.06 * math.sin(t * 3.0 + phase)],
-        "Left Arm": [0.0, 0.0, math.radians(-6)],
-        "Right Arm": [math.radians(142), 0.0, math.radians(24 + 22 * math.sin(t * 9.0 + phase))],
-        "Left Leg": [0.0, 0.0, 0.0],
-        "Right Leg": [0.0, 0.0, 0.0],
+        "Torso": [math.radians(-4.0), math.radians(-3.0), math.radians(5.0)],
+        "Head": [-0.04, math.radians(4.0), 0.06 * math.sin(t * 3.0 + phase)],
+        "Left Arm": [math.radians(12.0), math.radians(8.5), math.radians(-6.0)],
+        "Right Arm": [math.radians(138.0), math.radians(-22.0 - 16.0 * math.sin(t * 9.0 + phase)), math.radians(10.0)],
+        "Left Leg": [math.radians(3.0), math.radians(2.0), 0.0],
+        "Right Leg": [math.radians(-3.0), math.radians(-2.0), 0.0],
     }
 
 
@@ -302,10 +329,10 @@ def _cocoa_hold_joints(t):
     return {
         "Torso": [-0.05, 0.0, 0.0],
         "Head": [0.06, 0.0, 0.04 * math.sin(t * 1.6)],
-        "Left Arm": [math.radians(16), 0.0, math.radians(-8)],
-        "Right Arm": [math.radians(78 + 4 * math.sin(t * 2.0)), 0.0, math.radians(-10)],
-        "Left Leg": [0.0, 0.0, 0.0],
-        "Right Leg": [0.0, 0.0, 0.0],
+        "Left Arm": [math.radians(16), math.radians(8), math.radians(-6)],
+        "Right Arm": [math.radians(78 + 4 * math.sin(t * 2.0)), math.radians(-10), math.radians(6)],
+        "Left Leg": [math.radians(3.0), math.radians(2.0), 0.0],
+        "Right Leg": [math.radians(-3.0), math.radians(-2.0), 0.0],
     }
 
 
@@ -395,7 +422,11 @@ def _apply_actor_spec(name, spec, u, t, scales):
     joints = None
     lock_pos = bool(spec.get("lock_pos", False))
 
-    if pose == "walk":
+    if pose == "idle":
+        joints = _idle_joints(t, phase=ph)
+    elif pose == "point":
+        joints = _point_joints(t, phase=ph)
+    elif pose == "walk":
         joints = _walk_joints(t + ph, speed=float(spec.get("speed", 1.0)), amp=0.55)
         loc[2] += abs(math.sin((t + ph) * 6.5)) * 0.14
     elif pose == "cheer":
@@ -605,6 +636,11 @@ def _apply_actor_spec(name, spec, u, t, scales):
         lock_pos = True
     elif pose == "custom" and spec.get("joints"):
         joints = spec["joints"]
+
+    if spec.get("joints") and pose != "custom":
+        joints = dict(joints or _idle_joints(t, phase=ph))
+        for jk, jv in spec["joints"].items():
+            joints[jk] = [float(x) for x in jv]
 
     out_a = _pose_actor_dict(loc, yaw, joints=joints, face=face, vis=True, scale=sc, lock_pos=lock_pos)
     if pose in ("sit_hug", "slip_fall", "fall_back", "climb_out"):

@@ -29,9 +29,32 @@ def _b64_uri(path):
     return ""
 
 
-def _build_gallery_html(faces_dir, umbrella_render=""):
-    hero_uri = _b64_uri(os.path.join(faces_dir, "hero_neutral.png"))
-    maya_uri = _b64_uri(os.path.join(faces_dir, "maya_happy.png"))
+def _face_badge_uri(avatars_root, av_name, expr, bg_hex):
+    root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    anime_p = os.path.join(root_dir, "assets", "anime_faces", f"{expr}.png")
+    face_p = anime_p if os.path.isfile(anime_p) else os.path.join(avatars_root, av_name, "faces", f"{expr}.png")
+    if not os.path.isfile(face_p):
+        return ""
+    try:
+        import io
+        from PIL import Image
+        h = bg_hex.lstrip("#")
+        rgb = tuple(int(h[i:i + 2], 16) for i in (0, 2, 4))
+        base = Image.new("RGBA", (512, 512), rgb + (255,))
+        fg = Image.open(face_p).convert("RGBA").resize((512, 512), Image.LANCZOS)
+        out = Image.alpha_composite(base, fg).convert("RGB")
+        buf = io.BytesIO()
+        out.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    except Exception:
+        return _b64_uri(face_p)
+
+
+def _build_gallery_html(avatars_root="", umbrella_render=""):
+    root_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    av_root = avatars_root or os.path.join(root_dir, "assets", "avatars_classic")
+    hero_uri = _face_badge_uri(av_root, "hero_bucket_yu", "neutral", "#E6B88A")
+    maya_uri = _face_badge_uri(av_root, "maya", "happy", "#E8BA92")
     bg_uri = _b64_uri(umbrella_render)
 
     heart_svg = (
@@ -161,6 +184,7 @@ def main():
     import shutil
     ap = argparse.ArgumentParser()
     ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--avatars-root", default="")
     ap.add_argument("--faces-dir", default="")
     ap.add_argument("--umbrella-render", default="")
     ap.add_argument("--sfx-dir", default="")
@@ -181,7 +205,7 @@ def main():
                 shutil.copy2(cp, dst)
 
     if args.force or not _valid_file(gal_p, 1024):
-        render_html_rgba(_build_gallery_html(args.faces_dir, args.umbrella_render), gal_p)
+        render_html_rgba(_build_gallery_html(args.avatars_root, args.umbrella_render), gal_p)
         print(f"[overlay] rendered -> {gal_p}", flush=True)
     else:
         print(f"[overlay cache hit] -> {gal_p}", flush=True)

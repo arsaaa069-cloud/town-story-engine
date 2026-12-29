@@ -1,7 +1,7 @@
 """Yellow_umbrella_v2 3-voice F5-TTS + Whisper + dual-music & multi-layer SFX pipeline.
 
 Priority rules:
-- Reads script.txt, storyboard.md, RULES.md, faces_manifest.md, and audio/* directly
+- Reads script.txt, storyboard.md, RULES.md, and audio/* directly
   from Drive project dir (default: /content/drive/MyDrive/Yellow_umbrella_v2) without
   overwriting Drive sources with repo copies.
 - Cleans ref_voice.wav / ref_maya.wav / ref_father.wav to 24 kHz mono WAV, trimming
@@ -62,7 +62,7 @@ def sync_from_drive(drive_dir, clip_dir):
     copied = []
     if not drive_dir or not os.path.isdir(drive_dir):
         return copied
-    for fn in ("script.txt", "storyboard.md", "RULES.md", "faces_manifest.md"):
+    for fn in ("script.txt", "storyboard.md", "RULES.md"):
         src = os.path.join(drive_dir, fn)
         if os.path.isfile(src):
             dst = os.path.join(clip_dir, fn)

@@ -67,6 +67,7 @@ QUALITY = opt("--quality", "auto")
 if QUALITY == "auto":
     QUALITY = "final" if (RES[0] >= 1080 or SAMPLES >= 32) else "preview"
 FACES = os.path.join(ROOT, "assets", "generated", "faces")
+ANIME_FACES = os.path.join(ROOT, "assets", "anime_faces")
 
 data = json.load(open(bake_path, encoding="utf-8"))
 frames = data["frames"]
@@ -78,7 +79,7 @@ IS_NY_SET = str(SET_NAME).startswith("ny_")
 IS_YU_SET = str(SET_NAME).startswith("yu_")
 IS_CINE_SET = IS_NY_SET or IS_YU_SET
 CINEMATIC = IS_NY_SET or IS_YU_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
-FACE_3D = IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on"))
+FACE_3D = False if IS_YU_SET else (IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on")))
 LIVING_ANIM = IS_CINE_SET or (os.environ.get("LIVING_ANIM", "0").strip().lower() in ("1", "true", "yes", "on"))
 if BATCH_MODE:
     ALL_ACTORS = {}
@@ -1265,11 +1266,28 @@ face_imgs = {}
 
 
 def face_image(fname, avatar_dir=None):
-    key = (avatar_dir or "", fname)
+    if not fname:
+        return None
+    norm_av = os.path.normpath(avatar_dir).replace("\\", "/") if avatar_dir else ""
+    if "/clips/" in norm_av:
+        norm_av = ""
+        avatar_dir = None
+    av_base = os.path.basename(norm_av) if norm_av else ""
+    use_anime = IS_YU_SET or (av_base in ("hero_bucket_yu", "maya", "father"))
+    key = (av_base if use_anime else (avatar_dir or ""), fname)
     if key not in face_imgs:
-        p = os.path.join(avatar_dir, "faces", fname + ".png") if avatar_dir else ""
-        if not (p and os.path.exists(p)):
-            p = os.path.join(FACES, fname + ".png")
+        p = ""
+        if use_anime and os.path.isdir(ANIME_FACES):
+            stem = "blink" if str(fname).endswith("_blink") else str(fname)
+            cand = os.path.join(ANIME_FACES, stem + ".png")
+            if os.path.exists(cand):
+                p = cand
+        if not p and avatar_dir:
+            cand = os.path.join(avatar_dir, "faces", str(fname) + ".png")
+            if os.path.exists(cand):
+                p = cand
+        if not p:
+            p = os.path.join(FACES, str(fname) + ".png")
         face_imgs[key] = bpy.data.images.load(p, check_existing=True) if os.path.exists(p) else None
     return face_imgs[key]
 
@@ -1829,7 +1847,7 @@ def _apply_frame(scn, *_):
                 base_expr = str(fn or "neutral")
                 blink_img = None
                 if char_kit.should_blink_2d(name, t_now, fps=float(data.get("fps", 24))):
-                    blink_img = face_image(f"{base_expr}_blink", avatar_dirs.get(name))
+                    blink_img = face_image("blink", avatar_dirs.get(name)) or face_image(f"{base_expr}_blink", avatar_dirs.get(name))
                 node.image = blink_img or (face_image(fn, avatar_dirs.get(name)) if fn else None) or orig
     _apply_dynamic_state(fr, t_now)
     bsets.update_effects(scn.frame_current, data, fr)
@@ -2027,9 +2045,9 @@ def _keyframe_segment():
                     elif part in ("Left Arm", "Right Arm"):
                         sgn = 1.0 if part == "Left Arm" else -1.0
                         ex += math.radians(2.6 * math.sin(t_sec * 1.85 + ph + (0.6 if sgn > 0 else 2.2)))
-                        ez += math.radians(sgn * 1.8 * math.sin(t_sec * 1.2 + ph))
+                        ey += math.radians(sgn * 1.8 * math.sin(t_sec * 1.2 + ph))
                         if _COLD_SET:
-                            ez += math.radians(sgn * (-7.0))
+                            ey += math.radians(sgn * (-5.0))
                             ex += math.radians(1.5 * math.sin(t_sec * 28.0 + ph))
                 j.rotation_euler = (ex, ey, ez)
                 j.keyframe_insert("rotation_euler", frame=f)

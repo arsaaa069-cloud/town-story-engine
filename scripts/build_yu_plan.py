@@ -309,8 +309,9 @@ def _build_beats(tm, fps=FPS):
                 "maya": {
                     "loc": [2.15, -1.9, 0.0], "yaw": 54.0, "face": "happy", "pose": "idle",
                     "joints": {
-                        "Right Arm": [math.radians(82), 0.0, math.radians(-16)],
-                        "Left Arm": [math.radians(20), 0.0, math.radians(12)],
+                        "Torso": [math.radians(-6), math.radians(-2), math.radians(8)],
+                        "Right Arm": [math.radians(82), math.radians(-16), math.radians(10)],
+                        "Left Arm": [math.radians(22), math.radians(10), math.radians(-6)],
                     },
                 },
             }
@@ -341,7 +342,10 @@ def _build_beats(tm, fps=FPS):
             d["actors"] = {
                 "hero": {
                     "loc": [-2.1, -2.4, 0.0], "yaw": -10.0, "face": "happy", "pose": "idle",
-                    "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
+                    "joints": {
+                        "Right Arm": [math.radians(82), math.radians(-10), math.radians(6)],
+                        "Left Arm": [math.radians(16), math.radians(10), math.radians(-6)],
+                    },
                 },
                 "maya": {"loc": [2.1, -2.5, 0.0], "yaw": 14.0, "face": "happy", "pose": "wave"},
             }
@@ -362,7 +366,7 @@ def _build_beats(tm, fps=FPS):
             d["actors"] = {
                 "hero": {
                     "loc": [-2.05, -2.3, 0.0], "yaw": -8.0, "face": "happy", "pose": "walk",
-                    "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
+                    "joints": {"Right Arm": [math.radians(82), math.radians(-10), math.radians(6)]},
                 },
                 "maya": {"loc": [2.15, -2.6, 0.0], "yaw": 12.0, "face": "happy", "pose": "walk"},
             }
@@ -381,8 +385,11 @@ def _build_beats(tm, fps=FPS):
             set_name, look_name = "yu_street", "yu_sunset"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.0, 0.2, 3.15], "rot": [4, -4, 0], "crooked": False}
             d["actors"] = {
-                "hero": {"loc": [-2.1, -2.3, 0.0], "yaw": -16.0, "face": "happy", "pose": "idle"},
-                "maya": {"loc": [2.1, -2.5, 0.0], "yaw": 20.0, "face": "happy", "pose": "idle"},
+                "hero": {
+                    "loc": [-2.1, -2.3, 0.0], "yaw": -16.0, "face": "happy", "pose": "idle",
+                    "joints": {"Right Arm": [math.radians(78), math.radians(-10), math.radians(6)]},
+                },
+                "maya": {"loc": [2.1, -2.5, 0.0], "yaw": 20.0, "face": "happy", "pose": "point"},
             }
             d["cams"] = [{
                 "u": 0.0,
@@ -406,7 +413,7 @@ def _build_beats(tm, fps=FPS):
                 "hero": {
                     "loc": [7.5 if near_porch else -2.1, -2.2 if near_porch else -2.4, 0.0],
                     "yaw": -12.0, "face": "happy", "pose": "idle" if near_porch else "walk",
-                    "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
+                    "joints": {"Right Arm": [math.radians(82), math.radians(-10), math.radians(6)]},
                 },
                 "maya": {
                     "loc": [12.4 if near_porch else 2.2, -6.5 if near_porch else -2.7, 0.72 if near_porch else 0.0],
@@ -435,7 +442,12 @@ def _build_beats(tm, fps=FPS):
             d["tears"] = True
             d["cry"] = True
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.35, 0.15, 3.12], "rot": [5, -14, 0], "crooked": True}
-            d["actors"] = {"hero": {"loc": [0.0, -1.8, 0.06], "yaw": 12.0, "face": "sad", "pose": "idle"}}
+            d["actors"] = {
+                "hero": {
+                    "loc": [0.0, -1.8, 0.06], "yaw": 12.0, "face": "sad", "pose": "idle",
+                    "joints": {"Right Arm": [math.radians(80), math.radians(-10), math.radians(6)]},
+                }
+            }
             d["cams"] = [{
                 "u": 0.0, "pos": [0.4, 9.6, 3.2], "target": [0.0, -3.2, 3.0],
                 "pos2": [0.8, 11.4, 3.6], "target2": [0.0, -3.2, 2.9], "fov": 56.0, "fov2": 60.0,
@@ -455,18 +467,18 @@ def _build_beats(tm, fps=FPS):
                     "loc": [-1.25, -2.55, 0.06], "yaw": -84.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Torso": [math.radians(-10), 0.0, 0.0],
-                        "Head": [math.radians(12), 0.0, 0.0],
-                        "Left Arm": [math.radians(78), 0.0, math.radians(24)],
-                        "Right Arm": [math.radians(78), 0.0, math.radians(-24)],
+                        "Head": [math.radians(12), math.radians(4), 0.0],
+                        "Left Arm": [math.radians(78), math.radians(-14), math.radians(14)],
+                        "Right Arm": [math.radians(78), math.radians(14), math.radians(-14)],
                     },
                 },
                 "hero": {
                     "loc": [1.25, -2.55, 0.06], "yaw": 88.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Torso": [math.radians(-8), 0.0, 0.0],
-                        "Head": [math.radians(10), 0.0, 0.0],
-                        "Left Arm": [math.radians(82), 0.0, math.radians(26)],
-                        "Right Arm": [math.radians(82), 0.0, math.radians(-26)],
+                        "Head": [math.radians(10), math.radians(-4), 0.0],
+                        "Left Arm": [math.radians(82), math.radians(-14), math.radians(14)],
+                        "Right Arm": [math.radians(82), math.radians(14), math.radians(-14)],
                     },
                 },
             }
@@ -490,9 +502,9 @@ def _build_beats(tm, fps=FPS):
                 "hero": {
                     "loc": [0.0, -2.1, 0.06], "yaw": -8.0, "face": "sad", "pose": "idle",
                     "joints": {
-                        "Head": [math.radians(10), 0.0, 0.0],
-                        "Right Arm": [math.radians(60), 0.0, math.radians(-14)],
-                        "Left Arm": [math.radians(8), 0.0, math.radians(6)],
+                        "Head": [math.radians(10), math.radians(4), 0.0],
+                        "Right Arm": [math.radians(60), math.radians(-14), math.radians(8)],
+                        "Left Arm": [math.radians(14), math.radians(9), math.radians(-6)],
                     },
                     "react_3step": director.react_3step(0.05, "sad", "sad", (0.0, -0.35), 0.0, 10.0, face_first=True),
                 },
@@ -515,7 +527,7 @@ def _build_beats(tm, fps=FPS):
             d["actors"] = {
                 "hero": {
                     "loc": [-0.35, -2.4, 0.06], "yaw": -6.0, "face": "sad", "pose": "walk",
-                    "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-16)]},
+                    "joints": {"Right Arm": [math.radians(82), math.radians(-12), math.radians(6)]},
                 },
             }
             d["climax_pov_to_wide"] = {"actor": "hero", "split_u": 0.42, "pov_look_down": 1.65, "wide_dist": 24.0, "wide_elev": 8.5, "wide_fov": 62.0}

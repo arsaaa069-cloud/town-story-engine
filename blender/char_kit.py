@@ -11,7 +11,10 @@ import math
 import os
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+try:
+    from PIL import Image, ImageDraw, ImageFilter
+except ImportError:
+    Image = ImageDraw = ImageFilter = None
 
 ATLAS_W, ATLAS_H = 2048, 1024
 
@@ -69,10 +72,13 @@ def make_rounded_cylinder_head(radius=0.595, height=1.20, segs_u=24, bevel_rings
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
             verts.append([round(vx, 5), round(py, 5), round(vz, 5)])
             normals.append([round(nx / ln, 4), round(ny / ln, 4), round(nz / ln, 4)])
-            # Cylindrical front-centered UV so face decal sits cleanly on -Z front
-            u = 0.5 + (vx / (2.0 * radius)) * 0.85
-            v = 0.5 - (py / height) * 0.95
-            uvs.append([round(max(0.0, min(1.0, u)), 5), round(max(0.0, min(1.0, v)), 5)])
+            # Front-centered unmirrored UV on -Z front; back hemisphere maps to transparent corner (0, 0)
+            if vz < -0.05:
+                u = 0.5 - (vx / (2.0 * radius)) * 0.85
+                v = 0.5 - (py / height) * 0.95
+                uvs.append([round(max(0.0, min(1.0, u)), 5), round(max(0.0, min(1.0, v)), 5)])
+            else:
+                uvs.append([0.0, 0.0])
 
     stride = segs_u + 1
     for ri in range(n_rings - 1):
@@ -392,110 +398,152 @@ def should_blink_2d(actor_name, t_now, fps=24.0, blink_frames=3.5):
 
 
 def draw_cartoon_face(path, style="hero", expr="neutral", blink=False):
-    """Draw razor-sharp, high-contrast reference-style 2D Roblox cartoon face decal (512x512 RGBA)."""
-    sz = 512
+    """Draw large, high-contrast Shiro-style 2D Roblox cartoon face decal (512x512 RGBA via 2x SSAA)."""
+    ss = 2
+    sz = 512 * ss
     im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
-    dy = 46 if style == "hero" else 14
-    ink = (22, 16, 16, 255)
+    ink = (18, 14, 16, 255)
+    white = (255, 255, 255, 255)
+
+    # Vertical framing inside Roblox Head front UV box (PIL y=128..384 @512 -> 256..768 @1024):
+    # Hero wears bucket hat + bangs above ~y=165 (@512); Father wears mustache around y=298..336 (@512).
+    if style == "hero":
+        ex_off, ey, rx, ry = 66 * ss, 244 * ss, 44 * ss, 54 * ss
+        by = 176 * ss
+        my = 340 * ss
+    elif style == "maya":
+        ex_off, ey, rx, ry = 66 * ss, 234 * ss, 46 * ss, 57 * ss
+        by = 162 * ss
+        my = 334 * ss
+    else:  # father
+        ex_off, ey, rx, ry = 66 * ss, 224 * ss, 42 * ss, 48 * ss
+        by = 158 * ss
+        my = 358 * ss
+
+    cx = sz // 2
+    ex_l, ex_r = cx - ex_off, cx + ex_off
 
     if style == "maya":
         bl = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
         bd = ImageDraw.Draw(bl)
-        bd.ellipse([96, 246 + dy, 192, 294 + dy], fill=(242, 132, 146, 128))
-        bd.ellipse([320, 246 + dy, 416, 294 + dy], fill=(242, 132, 146, 128))
-        bl = bl.filter(ImageFilter.GaussianBlur(radius=14))
+        bd.ellipse([ex_l - 64 * ss, ey + 42 * ss, ex_l + 26 * ss, ey + 86 * ss], fill=(246, 134, 150, 128))
+        bd.ellipse([ex_r - 26 * ss, ey + 42 * ss, ex_r + 64 * ss, ey + 86 * ss], fill=(246, 134, 150, 128))
+        bl = bl.filter(ImageFilter.GaussianBlur(radius=14 * ss))
         im = Image.alpha_composite(im, bl)
 
     dr = ImageDraw.Draw(im)
-    lw_brow = 11 if style != "father" else 17
-    brow_col = (56, 32, 20, 255) if style == "maya" else ((48, 36, 30, 255) if style == "father" else ink)
+    eye_outline_w = 8 * ss
+    lw_brow = (10 if style != "father" else 13) * ss
+    brow_col = (62, 34, 20, 255) if style == "maya" else ((44, 32, 26, 255) if style == "father" else ink)
 
-    for side, ex in ((-1, 184), (1, 328)):
-        ey = 216 + dy
+    for side, ex in ((-1, ex_l), (1, ex_r)):
         if blink:
-            # Clean closed-eye lash curve preserving character style & skin tone transparency
+            # Clean closed-eye lash curve spanning full eye width
             if style == "maya":
-                dr.arc([ex - 32, ey - 8, ex + 32, ey + 26], 15, 165, fill=ink, width=10)
-                tip_x = ex + side * 38
-                dr.line([(ex + side * 26, ey + 10), (tip_x, ey + 4)], fill=ink, width=7)
+                dr.arc([ex - rx + 4 * ss, ey - 10 * ss, ex + rx - 4 * ss, ey + 34 * ss], 12, 168, fill=ink, width=10 * ss)
+                dr.line([(ex + side * (rx - 6 * ss), ey + 14 * ss), (ex + side * (rx + 14 * ss), ey + 2 * ss)], fill=ink, width=7 * ss)
             elif style == "father":
-                dr.arc([ex - 26, ey - 4, ex + 26, ey + 22], 15, 165, fill=ink, width=9)
-                dr.arc([ex - 28, ey + 14, ex + 28, ey + 48], 18, 162, fill=(142, 98, 76, 185), width=6)
+                dr.arc([ex - rx + 4 * ss, ey - 6 * ss, ex + rx - 4 * ss, ey + 28 * ss], 14, 166, fill=ink, width=10 * ss)
+                dr.arc([ex - rx + 8 * ss, ey + 18 * ss, ex + rx - 8 * ss, ey + 46 * ss], 18, 162, fill=(142, 98, 76, 175), width=5 * ss)
             else:
-                dr.arc([ex - 28, ey - 6, ex + 28, ey + 24], 15, 165, fill=ink, width=9)
+                dr.arc([ex - rx + 4 * ss, ey - 8 * ss, ex + rx - 4 * ss, ey + 32 * ss], 14, 166, fill=ink, width=10 * ss)
             continue
+
+        # Big bright white cartoon sclera oval with bold black outline (Shiro IMG_1146 style)
+        cur_rx = int(rx * (1.06 if expr == "shock" else 1.0))
+        cur_ry = int(ry * (1.10 if expr == "shock" else (0.94 if expr in ("angry", "sad", "worried") else 1.0)))
+        bbox = [ex - cur_rx, ey - cur_ry, ex + cur_rx, ey + cur_ry]
+        dr.ellipse(bbox, fill=white, outline=ink, width=eye_outline_w)
+
+        # Pupil size & placement inside white sclera
+        if expr == "shock":
+            prx, pry = int(cur_rx * 0.42), int(cur_ry * 0.40)
+            px = ex - side * int(4 * ss)
+            py = ey + int(4 * ss)
+        elif expr == "angry":
+            prx, pry = int(cur_rx * 0.50), int(cur_ry * 0.50)
+            px = ex - side * int(6 * ss)
+            py = ey + int(6 * ss)
+        elif expr in ("sad", "worried"):
+            prx, pry = int(cur_rx * 0.54), int(cur_ry * 0.54)
+            px = ex - side * int(4 * ss)
+            py = ey + int(10 * ss)
+        else:  # happy / neutral
+            prx, pry = int(cur_rx * 0.56), int(cur_ry * 0.56)
+            px = ex - side * int(6 * ss)
+            py = ey + int(6 * ss)
+
+        dr.ellipse([px - prx, py - pry, px + prx, py + pry], fill=ink)
+        # Crisp white specular catchlight (upper-left) + tiny secondary sparkle
+        hr1 = max(6 * ss, int(prx * 0.40))
+        hx1 = px - int(prx * 0.34)
+        hy1 = py - int(pry * 0.36)
+        dr.ellipse([hx1 - hr1, hy1 - hr1, hx1 + hr1, hy1 + hr1], fill=white)
+        hr2 = max(3 * ss, int(prx * 0.18))
+        hx2 = px + int(prx * 0.34)
+        hy2 = py + int(pry * 0.32)
+        dr.ellipse([hx2 - hr2, hy2 - hr2, hx2 + hr2, hy2 + hr2], fill=(255, 255, 255, 235))
+
+        # Character-specific upper eyelid / lash accent & tears
         if style == "maya":
-            if expr == "sad":
-                dr.pieslice([ex - 32, ey - 18, ex + 32, ey + 38], 10, 170, fill=ink)
-                dr.arc([ex - 38, ey - 24, ex + 38, ey + 28], 195, 345, fill=ink, width=9)
-                dr.ellipse([ex - 14, ey + 2, ex - 2, ey + 14], fill=(255, 255, 255, 255))
-            else:
-                dr.ellipse([ex - 30, ey - 32, ex + 30, ey + 34], fill=ink)
-                dr.ellipse([ex - 16, ey - 22, ex + 2, ey - 4], fill=(255, 255, 255, 255))
-                dr.ellipse([ex + 6, ey + 8, ex + 16, ey + 18], fill=(255, 255, 255, 220))
-                dr.arc([ex - 36, ey - 36, ex + 36, ey + 18], 192, 348, fill=ink, width=9)
-                tip_x = ex + side * 38
-                dr.line([(ex + side * 26, ey - 16), (tip_x, ey - 24)], fill=ink, width=7)
-        elif style == "hero":
-            if expr == "sad":
-                dr.ellipse([ex - 26, ey - 22, ex + 26, ey + 32], fill=ink)
-                dr.ellipse([ex - 14, ey - 12, ex + 2, ey + 4], fill=(255, 255, 255, 255))
-                tx0, tx1 = sorted((ex + side * 12, ex + side * 24))
-                dr.ellipse([tx0, ey + 24, tx1, ey + 38], fill=(165, 222, 255, 240))
-            elif expr == "shock":
-                dr.ellipse([ex - 32, ey - 36, ex + 32, ey + 36], fill=(255, 255, 255, 255), outline=ink, width=7)
-                dr.ellipse([ex - 13, ey - 16, ex + 13, ey + 14], fill=ink)
-                dr.ellipse([ex - 7, ey - 10, ex + 1, ey - 2], fill=(255, 255, 255, 255))
-            else:
-                dr.ellipse([ex - 26, ey - 30, ex + 26, ey + 30], fill=ink)
-                dr.ellipse([ex - 14, ey - 20, ex + 2, ey - 4], fill=(255, 255, 255, 255))
-                dr.ellipse([ex + 6, ey + 8, ex + 14, ey + 16], fill=(255, 255, 255, 210))
-        else:
-            dr.ellipse([ex - 22, ey - 22, ex + 22, ey + 26], fill=ink)
-            dr.ellipse([ex - 10, ey - 14, ex + 2, ey - 2], fill=(255, 255, 255, 235))
-            dr.arc([ex - 28, ey + 14, ex + 28, ey + 48], 18, 162, fill=(142, 98, 76, 185), width=6)
+            dr.arc([ex - cur_rx - 2 * ss, ey - cur_ry - 2 * ss, ex + cur_rx + 2 * ss, ey + cur_ry - 16 * ss],
+                   195, 345, fill=ink, width=9 * ss)
+            dr.line([(ex + side * (cur_rx - 2 * ss), ey - cur_ry + 22 * ss),
+                     (ex + side * (cur_rx + 15 * ss), ey - cur_ry + 10 * ss)], fill=ink, width=7 * ss)
+        elif style == "father":
+            dr.arc([ex - cur_rx + 6 * ss, ey + cur_ry - 10 * ss, ex + cur_rx - 6 * ss, ey + cur_ry + 18 * ss],
+                   20, 160, fill=(142, 98, 76, 175), width=5 * ss)
 
-    by = 160 + dy
+        if expr == "sad":
+            # Subtle watery shine + small tear bead at outer lower eye corner
+            tx0, tx1 = sorted((ex + side * (cur_rx - 4 * ss), ex + side * (cur_rx + 14 * ss)))
+            dr.ellipse([tx0, ey + cur_ry - 12 * ss, tx1, ey + cur_ry + 12 * ss], fill=(138, 214, 255, 235), outline=(64, 138, 196, 220), width=2 * ss)
+
+    # Expressive Eyebrows cleanly above the big eyes
+    bw = 42 * ss
     if expr == "sad":
-        dr.line([(146, by + 18), (218, by - 14)], fill=brow_col, width=lw_brow)
-        dr.line([(294, by - 14), (366, by + 18)], fill=brow_col, width=lw_brow)
+        dr.line([(ex_l - bw, by + 16 * ss), (ex_l + bw - 4 * ss, by - 14 * ss)], fill=brow_col, width=lw_brow)
+        dr.line([(ex_r - bw + 4 * ss, by - 14 * ss), (ex_r + bw, by + 16 * ss)], fill=brow_col, width=lw_brow)
     elif expr == "worried":
-        dr.line([(148, by + 12), (218, by - 8)], fill=brow_col, width=lw_brow)
-        dr.line([(294, by - 8), (364, by + 12)], fill=brow_col, width=lw_brow)
+        dr.line([(ex_l - bw, by + 12 * ss), (ex_l + bw - 4 * ss, by - 10 * ss)], fill=brow_col, width=lw_brow)
+        dr.line([(ex_r - bw + 4 * ss, by - 10 * ss), (ex_r + bw, by + 12 * ss)], fill=brow_col, width=lw_brow)
     elif expr == "angry":
-        dr.line([(144, by - 12), (222, by + 16)], fill=brow_col, width=lw_brow + 2)
-        dr.line([(290, by + 16), (368, by - 12)], fill=brow_col, width=lw_brow + 2)
+        dr.line([(ex_l - bw, by - 10 * ss), (ex_l + bw + 4 * ss, by + 22 * ss)], fill=brow_col, width=lw_brow + 2 * ss)
+        dr.line([(ex_r - bw - 4 * ss, by + 22 * ss), (ex_r + bw, by - 10 * ss)], fill=brow_col, width=lw_brow + 2 * ss)
     elif expr == "shock":
-        dr.arc([146, by - 36, 222, by + 12], 195, 345, fill=brow_col, width=lw_brow)
-        dr.arc([290, by - 36, 366, by + 12], 195, 345, fill=brow_col, width=lw_brow)
+        dr.arc([ex_l - bw, by - 30 * ss, ex_l + bw, by + 14 * ss], 195, 345, fill=brow_col, width=lw_brow)
+        dr.arc([ex_r - bw, by - 30 * ss, ex_r + bw, by + 14 * ss], 195, 345, fill=brow_col, width=lw_brow)
     elif expr == "happy":
-        dr.arc([148, by - 18, 220, by + 20], 195, 345, fill=brow_col, width=lw_brow)
-        dr.arc([292, by - 18, 364, by + 20], 195, 345, fill=brow_col, width=lw_brow)
-    else:
-        dr.arc([148, by - 10, 220, by + 18], 195, 345, fill=brow_col, width=lw_brow)
-        dr.arc([292, by - 10, 364, by + 18], 195, 345, fill=brow_col, width=lw_brow)
+        dr.arc([ex_l - bw, by - 16 * ss, ex_l + bw, by + 20 * ss], 195, 345, fill=brow_col, width=lw_brow)
+        dr.arc([ex_r - bw, by - 16 * ss, ex_r + bw, by + 20 * ss], 195, 345, fill=brow_col, width=lw_brow)
+    else:  # neutral
+        dr.arc([ex_l - bw, by - 8 * ss, ex_l + bw, by + 18 * ss], 195, 345, fill=brow_col, width=lw_brow)
+        dr.arc([ex_r - bw, by - 8 * ss, ex_r + bw, by + 18 * ss], 195, 345, fill=brow_col, width=lw_brow)
 
-    my = 294 + dy
-    if style == "father":
-        my = 316 + dy
+    # Expressive Cartoon Mouths
     if expr == "happy":
-        dr.pieslice([204, my - 22, 308, my + 48], 5, 175, fill=(78, 24, 30, 255), outline=ink, width=8)
-        dr.pieslice([222, my + 12, 290, my + 42], 10, 170, fill=(230, 112, 122, 255))
-        dr.line([(212, my + 12), (300, my + 12)], fill=(252, 252, 252, 255), width=10)
+        dr.pieslice([cx - 54 * ss, my - 26 * ss, cx + 54 * ss, my + 42 * ss], 4, 176, fill=(78, 22, 30, 255), outline=ink, width=7 * ss)
+        dr.pieslice([cx - 34 * ss, my + 8 * ss, cx + 34 * ss, my + 38 * ss], 8, 172, fill=(242, 114, 130, 255))
+        dr.line([(cx - 46 * ss, my + 8 * ss), (cx + 46 * ss, my + 8 * ss)], fill=white, width=9 * ss)
+        dr.arc([cx - 54 * ss, my - 26 * ss, cx + 54 * ss, my + 42 * ss], 4, 176, fill=ink, width=7 * ss)
+        dr.line([(cx - 52 * ss, my + 6 * ss), (cx + 52 * ss, my + 6 * ss)], fill=ink, width=6 * ss)
     elif expr == "shock":
-        dr.ellipse([222, my - 18, 290, my + 44], fill=(82, 24, 30, 255), outline=ink, width=9)
-        dr.pieslice([234, my + 12, 278, my + 38], 10, 170, fill=(232, 112, 122, 255))
+        dr.ellipse([cx - 38 * ss, my - 24 * ss, cx + 38 * ss, my + 42 * ss], fill=(82, 22, 30, 255), outline=ink, width=8 * ss)
+        dr.pieslice([cx - 26 * ss, my + 8 * ss, cx + 26 * ss, my + 38 * ss], 8, 172, fill=(242, 114, 130, 255))
+        dr.ellipse([cx - 38 * ss, my - 24 * ss, cx + 38 * ss, my + 42 * ss], outline=ink, width=8 * ss)
     elif expr == "angry":
-        dr.rectangle([216, my - 4, 296, my + 24], fill=(250, 250, 250, 255), outline=ink, width=8)
-        dr.line([(218, my + 10), (294, my + 10)], fill=ink, width=5)
+        dr.rounded_rectangle([cx - 46 * ss, my - 10 * ss, cx + 46 * ss, my + 24 * ss], radius=10 * ss, fill=white, outline=ink, width=7 * ss)
+        dr.line([(cx - 42 * ss, my + 7 * ss), (cx + 42 * ss, my + 7 * ss)], fill=ink, width=5 * ss)
+        for tx in (-22, 0, 22):
+            dr.line([(cx + tx * ss, my - 7 * ss), (cx + tx * ss, my + 21 * ss)], fill=ink, width=4 * ss)
     elif expr == "sad":
-        dr.arc([212, my - 2, 300, my + 46], 195, 345, fill=ink, width=10)
+        dr.arc([cx - 46 * ss, my - 4 * ss, cx + 46 * ss, my + 44 * ss], 195, 345, fill=ink, width=9 * ss)
     elif expr == "worried":
-        dr.arc([220, my - 4, 292, my + 32], 195, 345, fill=ink, width=9)
-    else:
-        dr.arc([212, my - 22, 300, my + 34], 15, 165, fill=ink, width=10)
+        dr.arc([cx - 38 * ss, my - 4 * ss, cx + 38 * ss, my + 32 * ss], 195, 345, fill=ink, width=9 * ss)
+    else:  # neutral
+        dr.arc([cx - 44 * ss, my - 24 * ss, cx + 44 * ss, my + 28 * ss], 15, 165, fill=ink, width=9 * ss)
 
-    im.save(path)
+    im.resize((512, 512), Image.LANCZOS).save(path)
 
 
 class MeshBuilder:
@@ -607,13 +655,13 @@ def build_hero_underhat_bangs(out_dir):
     solid_tex(hair_tex, "#4b2c1a", "#6e4228", stripe="wave")
     hb = MeshBuilder()
 
-    # Front forehead bangs peeking out neatly under bucket hat brim (y=0.39 down to 0.16, above brows)
+    # Front forehead bangs peeking out neatly under bucket hat brim (y=0.40 down to 0.24, cleanly above brows)
     bang_specs = [
-        (-0.34, 0.39, -0.51, -0.38, 0.18, -0.60, 0.13),
-        (-0.14, 0.40, -0.56, -0.17, 0.16, -0.63, 0.14),
-        (0.05,  0.40, -0.56,  0.03, 0.18, -0.63, 0.14),
-        (0.24,  0.40, -0.54,  0.27, 0.17, -0.62, 0.13),
-        (0.41,  0.38, -0.47,  0.46, 0.19, -0.56, 0.11),
+        (-0.34, 0.40, -0.51, -0.38, 0.25, -0.59, 0.12),
+        (-0.14, 0.41, -0.56, -0.17, 0.24, -0.62, 0.13),
+        (0.05,  0.41, -0.56,  0.03, 0.25, -0.62, 0.13),
+        (0.24,  0.41, -0.54,  0.27, 0.24, -0.61, 0.12),
+        (0.41,  0.39, -0.47,  0.46, 0.26, -0.55, 0.10),
     ]
     for x0, y0, z0, x1, y1, z1, r0 in bang_specs:
         xm = 0.5 * (x0 + x1)
@@ -621,7 +669,7 @@ def build_hero_underhat_bangs(out_dir):
         zm = min(z0, z1) - 0.02
         hb.add_tube(
             [(x0, y0, z0), (xm, ym, zm), (x1, y1, z1)],
-            [(r0 * 0.9, 0.075), (r0, 0.085), (0.045, 0.04)],
+            [(r0 * 0.9, 0.070), (r0, 0.078), (0.040, 0.036)],
             seg_c=9,
         )
 
@@ -697,9 +745,9 @@ def build_father_accessories(out_dir):
     mb = MeshBuilder()
     for sgn in (-1.0, 1.0):
         mb.add_tube([
-            (sgn * 0.02, -0.04, -0.60), (sgn * 0.18, -0.06, -0.59),
-            (sgn * 0.34, -0.13, -0.51), (sgn * 0.42, -0.20, -0.43),
-        ], [(0.085, 0.06), (0.10, 0.068), (0.08, 0.056), (0.045, 0.036)], seg_c=9)
+            (sgn * 0.02, -0.10, -0.60), (sgn * 0.16, -0.12, -0.59),
+            (sgn * 0.31, -0.16, -0.52), (sgn * 0.39, -0.21, -0.44),
+        ], [(0.068, 0.048), (0.078, 0.052), (0.065, 0.044), (0.036, 0.028)], seg_c=9)
 
     return [
         bb.build_dict("father_beanie", "Accessory (Knit Beanie)", "Head", "acc_father_beanie.png"),

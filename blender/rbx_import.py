@@ -241,7 +241,19 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
             mat = body_mat_for(p["texture"])
         else:
             head_col = p["color"]
-            mat = head_material(name + "_head", os.path.join(avatar_dir, p["texture"]), head_col,
+            _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            _anime_neutral = os.path.join(_root_dir, "assets", "anime_faces", "neutral.png")
+            _av_base = os.path.basename(os.path.normpath(avatar_dir))
+            if (_av_base in ("hero_bucket_yu", "maya", "father")) and os.path.isfile(_anime_neutral):
+                _face_p = _anime_neutral
+            else:
+                _cand = os.path.join(avatar_dir, p["texture"])
+                _norm_cand = os.path.normpath(_cand).replace("\\", "/")
+                if "/clips/" in _norm_cand and os.path.isfile(_anime_neutral):
+                    _face_p = _anime_neutral
+                else:
+                    _face_p = _cand
+            mat = head_material(name + "_head", _face_p, head_col,
                                 shiro=shiro, sat_boost=sat_boost)
         joint = _empty("%s_%s_joint" % (name, pname), col)
         ob = make_mesh("%s_%s" % (name, pname), p, mat, col)

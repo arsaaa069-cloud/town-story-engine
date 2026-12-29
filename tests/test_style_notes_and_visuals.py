@@ -113,7 +113,14 @@ class TestStyleNotesAndAssets(unittest.TestCase):
 
         br_src = open(os.path.join(ROOT, "bounce", "render", "blender_render.py"), encoding="utf-8").read()
         self.assertIn("char_kit.should_blink_2d", br_src)
-        self.assertIn('_blink', br_src)
+        self.assertIn("ANIME_FACES", br_src)
+        self.assertIn('face_image("blink"', br_src)
+        self.assertIn('FACE_3D = False if IS_YU_SET', br_src)
+        self.assertIn('"/clips/"', br_src)
+
+        rbx_src = open(os.path.join(ROOT, "blender", "rbx_import.py"), encoding="utf-8").read()
+        self.assertIn("anime_faces", rbx_src)
+        self.assertIn('"/clips/"', rbx_src)
 
     def test_act2_fallback_beat009_and_segments_013_016(self):
         import build_yu_plan
@@ -147,6 +154,46 @@ class TestStyleNotesAndAssets(unittest.TestCase):
         bd15 = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "segs", "015", "bake.json"), encoding="utf-8"))
         self.assertEqual(bd15["frames"][0]["cam"].get("shot_type"), "pov_hands")
         self.assertEqual(bd15["frames"][-1]["cam"].get("shot_type"), "extreme_wide")
+
+    def test_no_faces_manifest_and_anime_faces_clean_uvs_and_lively_poses(self):
+        # 1) Colab notebook & yu_v2_audio no longer load faces_manifest.md or Roblox ID faces
+        nb_src = "\n".join("".join(c.get("source", [])) for c in json.load(open(os.path.join(ROOT, "colab_yellow_umbrella_v2.ipynb"), encoding="utf-8"))["cells"])
+        self.assertNotIn("faces_manifest.md", nb_src)
+        self.assertNotIn("faces-manifest", nb_src)
+        self.assertIn("anime_faces", nb_src)
+        audio_src = open(os.path.join(ROOT, "bounce", "tools", "yu_v2_audio.py"), encoding="utf-8").read()
+        self.assertNotIn("faces_manifest.md", audio_src)
+
+        # 2) All 7 transparent anime face PNGs exist in assets/anime_faces/ with alpha=0 corners & colorful open eyes
+        anime_dir = os.path.join(ROOT, "assets", "anime_faces")
+        for ex in ("happy", "sad", "angry", "shock", "worried", "neutral", "blink"):
+            fp = os.path.join(anime_dir, f"{ex}.png")
+            self.assertTrue(os.path.isfile(fp), f"Missing {fp}")
+            im = Image.open(fp).convert("RGBA")
+            arr = np.asarray(im)
+            self.assertEqual(int(arr[0, 0, 3]), 0, f"{ex}.png background is not transparent")
+            self.assertEqual(int(arr[-1, -1, 3]), 0, f"{ex}.png corner is not transparent")
+            if ex != "blink":
+                # Vibrant anime blue iris pixels present (B clearly exceeds R, opaque)
+                blue_px = int(((arr[:, :, 3] > 200) & (arr[:, :, 2] > arr[:, :, 0] + 40)).sum())
+                self.assertGreater(blue_px, 400, f"{ex}.png lacks anime iris color ({blue_px})")
+
+        # 3) Head UVs clean (no seam mixing, unmirrored) for hero_bucket_yu, maya, father
+        for av_name in char_kit.SKIN_TONES:
+            av = json.load(open(os.path.join(ROOT, "assets", "avatars_classic", av_name, "avatar.json"), encoding="utf-8"))
+            hd = av["parts"]["Head"]
+            uvs, fs = hd["uvs"], hd["faces"]
+            for a, b, c in fs:
+                tu = (uvs[a], uvs[b], uvs[c])
+                self.assertFalse(any(u != [0.0, 0.0] for u in tu) and any(u == [0.0, 0.0] for u in tu))
+
+        # 4) Baked seg000 & seg004 actors are never stiff all-zero soldiers
+        for seg_idx in ("000", "004"):
+            bd = json.load(open(os.path.join(ROOT, "bounce", "clips", "yellow_umbrella", "segs", seg_idx, "bake.json"), encoding="utf-8"))
+            for aname, ast in bd["frames"][0]["actors"].items():
+                la = ast["joints"]["Left Arm"]
+                ra = ast["joints"]["Right Arm"]
+                self.assertGreater(sum(abs(v) for v in la) + sum(abs(v) for v in ra), 0.15, f"seg {seg_idx} {aname} arms too stiff")
 
 
 if __name__ == "__main__":
