@@ -465,8 +465,9 @@ def validate_rules_and_assets(avatar_data, avatar_name, use_2d_face=True, rules_
         if ("maya" in an) and use_2d_face and (aid == MAYA_3D_BROW_ID or "eyebrow" in aname or "3d_brow" in aname):
             notes.append(f"stripped Maya 3D brow {aid or a.get('name')} to prevent double eyebrows over 2D face")
             continue
-        # Rule 2: Hero bucket hat must not collide with an extra hair accessory
-        if ("hero" in an) and has_bucket_hat and ("hair" in aname) and ("bucket" not in aname):
+        # Rule 2: Hero bucket hat must not collide with an un-fitted catalog hair accessory (allow fitted under-hat bangs)
+        is_fitted_bangs = (aid == "hero_bangs") or ("bangs" in aname) or ("under hat" in aname) or ("under_hat" in aname)
+        if ("hero" in an) and has_bucket_hat and ("hair" in aname) and ("bucket" not in aname) and (not is_fitted_bangs):
             notes.append(f"stripped Hero colliding hair accessory '{a.get('name')}' under bucket hat")
             continue
         filtered.append(a)

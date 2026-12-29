@@ -1,4 +1,12 @@
-"""Assemble Engine v2 plan.json and bake all segments for `yellow_umbrella` / `Yellow_umbrella_v2`."""
+"""Assemble Engine v2 plan.json and bake all segments for `yellow_umbrella` / `Yellow_umbrella_v2`.
+
+Camera & pose rules (STYLE_NOTES.md):
+  - Minimum 3.9-4.2 studs center separation when R6 actors stand side-by-side (zero arm clipping).
+  - 9:16 vertical sensor_fit FOV math: wide/two-shots give >= 10.2 studs horizontal span (no arm cropping)
+    and generous sky/house headroom (no canopy beam cutting across Hero's bucket hat).
+  - Alternate varied shot types: low_angle establishing, medium two-shot, over-the-shoulder (OTS),
+    knees_up single/duo, warm cafe booth, porch wide, and climax POV -> wide.
+"""
 import argparse
 import json
 import math
@@ -37,7 +45,6 @@ def normalize_timings(tm):
     raw_lines = tm.get("lines")
     speech_dicts = list(tm.get("speech_lines") or tm.get("segments") or tm.get("units") or [])
 
-    # 1) Extract text lines and optional explicit [t0, t1] spans
     line_texts = []
     explicit_spans = []
     if isinstance(raw_lines, list) and raw_lines and isinstance(raw_lines[0], dict):
@@ -61,7 +68,6 @@ def normalize_timings(tm):
             if "t0" in sp and "t1" in sp:
                 explicit_spans.append((float(sp["t0"]), float(sp["t1"])))
     elif words:
-        # Rebuild lines from sentence punctuation in words
         cur = []
         s_t0 = float(times[0][0]) if times else 0.0
         for wi, w in enumerate(words):
@@ -78,7 +84,6 @@ def normalize_timings(tm):
         line_texts = ["Save me a seat."]
         explicit_spans = [(0.0, dur_total)]
 
-    # 2) Recover `line_ranges` if missing or mismatched
     raw_lr = tm.get("line_ranges")
     n_lines = len(line_texts)
     n_words = len(words)
@@ -91,11 +96,9 @@ def normalize_timings(tm):
             if hits:
                 line_ranges.append([hits[0], hits[-1] + 1])
             else:
-                # Nearest word by start time
                 best_i = min(range(len(times)), key=lambda wi: abs(float(times[wi][0]) - t0_l))
                 line_ranges.append([best_i, min(len(times), best_i + 1)])
     else:
-        # Proportional word-count matching across words
         line_ranges = []
         cursor = 0
         counts = [max(1, len(re.findall(r"\S+", lt))) for lt in line_texts]
@@ -129,7 +132,7 @@ def _base_beat_frames(t0, t1, set_name, look_name, fps=FPS):
         "actor_scales": {"hero": 1.0, "maya": 0.96, "father": 1.18},
         "frames": [
             {
-                "cam": {"pos": [0.0, 10.0, 3.4], "target": [0.0, 0.0, 2.8], "fov": 48.0, "roll": 0.0, "sx": 0.0, "sy": 0.0},
+                "cam": {"pos": [0.0, 14.0, 3.2], "target": [0.0, 0.0, 3.4], "fov": 56.0, "roll": 0.0, "sx": 0.0, "sy": 0.0},
                 "actors": {},
             }
             for _ in range(n)
@@ -145,7 +148,6 @@ def _build_beats(tm, fps=FPS):
     explicit_spans = tm.get("_explicit_spans") or []
     dur_total = float(tm["duration"])
     act2_start = float(tm.get("act2_start") or 0.0)
-    pause_win = tm.get("pause_window")
 
     beats = []
     n_lines = len(lines)
@@ -180,62 +182,89 @@ def _build_beats(tm, fps=FPS):
         }
         in_act2 = (act2_start > 0.1 and t0 >= act2_start - 0.1)
         low_ln = ln.lower()
+
         if i == 0 and not in_act2:
-            # Hook at bright morning bus stop — NO umbrella yet!
+            # Beat 0: 3/4 diagonal low-angle morning street establishing shot (cobblestone foreground + houses receding + sky!)
             set_name, look_name = "yu_street", "yu_day"
             d["actors"] = {
-                "hero": {"loc": [-7.9, -4.4, 0.0], "yaw": -20.0, "face": "worried", "pose": "idle"},
                 "maya": {
-                    "loc": [-5.8, -4.5, 0.0], "yaw": 24.0, "face": "happy", "pose": "point",
-                    "react_3step": director.react_3step(0.10, "happy", "angry", (0.35, 0.0), 18.0, 2.0, face_first=True),
+                    "loc": [-9.2, -3.2, 0.0], "yaw": -28.0, "face": "happy", "pose": "point",
+                    "react_3step": director.react_3step(0.12, "happy", "angry", (0.35, 0.0), 18.0, 2.0, face_first=True),
                 },
+                "hero": {"loc": [-4.2, -2.7, 0.0], "yaw": 12.0, "face": "worried", "pose": "idle"},
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [-4.6, 5.2, 4.0], "target": [-6.85, -4.45, 3.3],
-                "pos2": [-5.4, 3.6, 3.75], "target2": [-6.85, -4.45, 3.35], "fov": 50.0, "fov2": 46.0, "ease": "out",
+                "u": 0.0,
+                "pos": [0.8, 10.2, 2.25],
+                "target": [-6.9, -3.0, 3.65],
+                "pos2": [0.0, 9.4, 2.35],
+                "target2": [-6.9, -3.0, 3.70],
+                "fov": 60.0,
+                "fov2": 57.0,
+                "ease": "out",
             }]
 
         elif (not in_act2) and (i == 1) and ("october" not in low_ln):
-            # LOOKDEV #1: Bright morning bus stop, NO rain, NO umbrella, Maya happily smiling!
+            # Beat 1 (LOOKDEV #1): Dynamic diagonal low-angle street walk (cobblestone + houses + trees + blue sky)
             set_name, look_name = "yu_street", "yu_day"
             d["actors"] = {
-                "hero": {"loc": [-8.1, -4.5, 0.0], "yaw": -16.0, "face": "happy", "pose": "idle"},
-                "maya": {"loc": [-5.7, -4.55, 0.0], "yaw": 18.0, "face": "happy", "pose": "walk"},
+                "maya": {"loc": [-9.1, -3.7, 0.0], "yaw": -20.0, "face": "happy", "pose": "walk"},
+                "hero": {"loc": [-4.2, -2.6, 0.0], "yaw": 8.0, "face": "happy", "pose": "walk"},
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [-6.6, 5.6, 3.9], "target": [-6.9, -4.5, 3.1],
-                "pos2": [-6.6, 4.8, 3.8], "target2": [-6.9, -4.5, 3.15], "fov": 52.0, "fov2": 48.0,
+                "u": 0.0,
+                "pos": [2.0, 10.2, 2.15],
+                "target": [-6.8, -3.2, 3.55],
+                "pos2": [0.8, 9.4, 2.30],
+                "target2": [-6.8, -3.2, 3.60],
+                "fov": 60.0,
+                "fov2": 57.0,
+                "ease": "smooth",
             }]
 
         elif (not in_act2) and (i == 2 or "twenty minutes" in low_ln):
-            # Warm sunset walk home & porch stand (20 minutes, NO rain, NO umbrella)
+            # Beat 2: Warm sunset walk & porch chat (Over-the-shoulder angle from Hero side looking toward Maya on porch!)
             set_name, look_name = "yu_street", "yu_sunset"
             d["porch_door"] = 0.0
             d["actors"] = {
-                "hero": {"loc": [8.3, -1.6, 0.0], "yaw": -28.0, "face": "happy", "pose": "idle"},
-                "maya": {"loc": [11.6, -4.1, 0.72], "yaw": 26.0, "face": "happy", "pose": "idle"},
+                "hero": {"loc": [7.5, -2.4, 0.0], "yaw": -146.0, "face": "happy", "pose": "idle"},
+                "maya": {"loc": [12.4, -6.5, 0.72], "yaw": 34.0, "face": "happy", "pose": "idle"},
             }
-            d["cams"] = [director.knees_up_cam([10.0, -2.8, 0.35], yaw_deg=0.0, side_deg=-18.0, dist=8.2, fov=50.0)]
+            d["cams"] = [{
+                "u": 0.0,
+                "pos": [4.2, 4.4, 3.7],
+                "target": [11.0, -5.6, 3.5],
+                "pos2": [4.8, 3.8, 3.6],
+                "target2": [11.0, -5.6, 3.55],
+                "fov": 54.0,
+                "fov2": 51.0,
+                "ease": "smooth",
+            }]
 
         elif (not in_act2) and (i == 3 or "nine o'clock" in low_ln or "porch" in low_ln):
-            # LOOKDEV #2: Porch goodbye, warm sunset, NO umbrella blocking Father flicking doorway light!
+            # Beat 3 (LOOKDEV #2): Porch goodbye — Father clearly visible under high eave (z=8.4), Maya beside doorway, Hero on cobblestone
             set_name, look_name = "yu_street", "yu_sunset"
             d["porch_door"] = 0.88
             d["porch_light"] = "blink_on_trigger"
             d["trigger_word"] = "flicking" if "flicking" in low_ln else "nine"
             foley = [{"name": "switch", "at_word": d["trigger_word"], "gain": 0.85}]
             d["actors"] = {
-                "father": {"loc": [10.2, -5.75, 0.72], "yaw": 0.0, "face": "angry", "pose": "point"},
-                "maya": {"loc": [12.1, -4.05, 0.72], "yaw": 34.0, "face": "happy", "pose": "idle"},
-                "hero": {"loc": [7.8, -1.35, 0.0], "yaw": -28.0, "face": "shock", "pose": "idle"},
+                "father": {"loc": [10.6, -8.3, 0.72], "yaw": 0.0, "face": "angry", "pose": "point"},
+                "maya": {"loc": [13.5, -6.4, 0.72], "yaw": 24.0, "face": "happy", "pose": "idle"},
+                "hero": {"loc": [7.5, -2.0, 0.0], "yaw": -18.0, "face": "shock", "pose": "idle"},
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [9.0, 8.6, 4.1], "target": [10.0, -4.1, 3.35],
-                "pos2": [9.3, 7.6, 3.95], "target2": [10.0, -4.2, 3.45], "fov": 56.0, "fov2": 52.0,
+                "u": 0.0,
+                "pos": [10.4, 12.6, 2.55],
+                "target": [10.5, -5.5, 4.10],
+                "pos2": [10.5, 11.4, 2.65],
+                "target2": [10.5, -5.5, 4.15],
+                "fov": 60.0,
+                "fov2": 57.0,
             }]
 
         elif (not in_act2) and (i == 4 or ("fries" in low_ln) or ("café" in low_ln) or ("cafe" in low_ln)):
-            # LOOKDEV #3: Warm evening cafe, stealing fries + trigger_word drop!
+            # Beat 4 (LOOKDEV #3): Warm evening cafe booth — stepped-back camera so BOTH outer arms fit with generous margin!
             set_name, look_name = "yu_cafe", "yu_cafe"
             d["rain_vis"] = False
             d["trigger_word"] = "fries"
@@ -243,77 +272,100 @@ def _build_beats(tm, fps=FPS):
             foley = [{"name": "pop", "at_word": "fries", "gain": 0.7}]
             d["actors"] = {
                 "hero": {
-                    "loc": [-1.88, -1.9, 0.0], "yaw": -46.0, "face": "shock", "pose": "idle",
+                    "loc": [-2.15, -1.9, 0.0], "yaw": -54.0, "face": "shock", "pose": "idle",
                     "react_3step": director.react_3step(0.08, "happy", "shock", (0.4, 0.0), 16.0, 4.0, face_first=True),
                 },
                 "maya": {
-                    "loc": [1.88, -1.9, 0.0], "yaw": 46.0, "face": "happy", "pose": "idle",
+                    "loc": [2.15, -1.9, 0.0], "yaw": 54.0, "face": "happy", "pose": "idle",
                     "joints": {
-                        "Right Arm": [math.radians(88), 0.0, math.radians(-16)],
-                        "Left Arm": [math.radians(24), 0.0, math.radians(10)],
+                        "Right Arm": [math.radians(82), 0.0, math.radians(-16)],
+                        "Left Arm": [math.radians(20), 0.0, math.radians(12)],
                     },
                 },
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [0.0, 8.2, 4.35], "target": [0.0, -1.9, 3.0],
-                "pos2": [0.1, 7.4, 4.15], "target2": [0.0, -1.9, 3.05], "fov": 54.0, "fov2": 51.0,
+                "u": 0.0,
+                "pos": [0.0, 12.6, 4.10],
+                "target": [0.0, -1.9, 3.25],
+                "pos2": [0.1, 11.4, 3.95],
+                "target2": [0.0, -1.9, 3.30],
+                "fov": 60.0,
+                "fov2": 57.0,
             }]
 
         elif (not in_act2) and (i == 5 or ("headphones" in low_ln) or ("notebook" in low_ln) or ("soaked" in low_ln)):
-            # Warm cafe / cozy indoor interaction
+            # Beat 5: Cozy cafe medium knees-up close-up focused on Maya playfully teasing
             set_name, look_name = "yu_cafe", "yu_cafe"
             d["rain_vis"] = False
             d["actors"] = {
-                "hero": {"loc": [-1.88, -1.9, 0.0], "yaw": -42.0, "face": "happy", "pose": "idle"},
-                "maya": {"loc": [1.88, -1.9, 0.0], "yaw": 42.0, "face": "happy", "pose": "point"},
+                "hero": {"loc": [-2.2, -1.9, 0.0], "yaw": -46.0, "face": "happy", "pose": "idle"},
+                "maya": {"loc": [2.15, -1.9, 0.0], "yaw": 34.0, "face": "happy", "pose": "point"},
             }
-            d["cams"] = [director.knees_up_cam([1.6, -1.9, 0.0], yaw_deg=24.0, side_deg=-22.0, dist=6.8, fov=48.0, scale=0.96)]
+            d["cams"] = [director.knees_up_cam([2.15, -1.9, 0.0], yaw_deg=24.0, side_deg=-22.0, dist=8.2, fov=50.0, scale=0.96)]
 
         elif (not in_act2) and (i == 6 or ("birthday" in low_ln) or ("painted" in low_ln) or ("three blocks" in low_ln)):
-            # Birthday gift! Maya gives him the bright yellow umbrella (intact straight spoke, NO rain)
+            # Beat 6: Birthday gift! Hero holds intact bright yellow umbrella, spaced 4.2 studs from Maya
             set_name, look_name = "yu_street", "yu_sunset"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.05, 0.25, 3.15], "rot": [5, -5, 0], "crooked": False}
             d["actors"] = {
                 "hero": {
-                    "loc": [-0.3, -2.2, 0.0], "yaw": -10.0, "face": "happy", "pose": "idle",
+                    "loc": [-2.1, -2.4, 0.0], "yaw": -10.0, "face": "happy", "pose": "idle",
                     "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
                 },
-                "maya": {"loc": [2.05, -2.3, 0.0], "yaw": 14.0, "face": "happy", "pose": "wave"},
+                "maya": {"loc": [2.1, -2.5, 0.0], "yaw": 14.0, "face": "happy", "pose": "wave"},
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [0.95, 7.2, 4.0], "target": [0.90, -2.3, 3.55],
-                "pos2": [0.95, 6.2, 3.85], "target2": [0.90, -2.3, 3.6], "fov": 52.0, "fov2": 48.0,
+                "u": 0.0,
+                "pos": [0.0, 14.2, 2.85],
+                "target": [0.0, -2.45, 3.85],
+                "pos2": [0.2, 13.0, 3.0],
+                "target2": [0.0, -2.45, 3.90],
+                "fov": 58.0,
+                "fov2": 55.0,
             }]
 
         elif (not in_act2) and (i == 7 or ("sunny" in low_ln) or ("everywhere" in low_ln)):
-            # LOOKDEV #4: Carrying that yellow umbrella everywhere even when SUNNY (intact straight spoke, NO rain!)
+            # Beat 7 (LOOKDEV #4): Carrying bright yellow umbrella even in sunny weather (low-angle street walk)
             set_name, look_name = "yu_street", "yu_day"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.05, 0.25, 3.15], "rot": [5, -5, 0], "crooked": False}
             d["actors"] = {
                 "hero": {
-                    "loc": [-0.25, -2.2, 0.0], "yaw": -8.0, "face": "happy", "pose": "walk",
+                    "loc": [-2.05, -2.3, 0.0], "yaw": -8.0, "face": "happy", "pose": "walk",
                     "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
                 },
-                "maya": {"loc": [2.1, -2.3, 0.0], "yaw": 12.0, "face": "happy", "pose": "walk"},
+                "maya": {"loc": [2.15, -2.6, 0.0], "yaw": 12.0, "face": "happy", "pose": "walk"},
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [0.95, 7.4, 4.1], "target": [0.95, -2.3, 3.5],
-                "pos2": [0.95, 6.2, 3.9], "target2": [0.95, -2.3, 3.55], "fov": 52.0, "fov2": 48.0,
+                "u": 0.0,
+                "pos": [1.8, 13.8, 2.15],
+                "target": [0.05, -2.45, 3.80],
+                "pos2": [0.8, 12.5, 2.35],
+                "target2": [0.05, -2.45, 3.85],
+                "fov": 58.0,
+                "fov2": 55.0,
             }]
 
         elif (not in_act2) and (i == 8 or ("slowpoke" in low_ln) or ("confess" in low_ln)):
-            # Warm sunset confession joke
+            # Beat 8: Warm sunset confession joke — single knees-up focus on Hero/Maya
             set_name, look_name = "yu_street", "yu_sunset"
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.0, 0.2, 3.15], "rot": [4, -4, 0], "crooked": False}
             d["actors"] = {
-                "hero": {"loc": [-0.4, -2.2, 0.0], "yaw": -16.0, "face": "happy", "pose": "idle"},
-                "maya": {"loc": [1.95, -2.3, 0.0], "yaw": 22.0, "face": "happy", "pose": "idle"},
+                "hero": {"loc": [-2.1, -2.3, 0.0], "yaw": -16.0, "face": "happy", "pose": "idle"},
+                "maya": {"loc": [2.1, -2.5, 0.0], "yaw": 20.0, "face": "happy", "pose": "idle"},
             }
-            d["cams"] = [director.knees_up_cam([0.75, -2.2, 0.0], yaw_deg=0.0, side_deg=18.0, dist=7.6, fov=48.0)]
+            d["cams"] = [{
+                "u": 0.0,
+                "pos": [-0.6, 13.6, 3.1],
+                "target": [0.0, -2.4, 3.75],
+                "pos2": [0.4, 12.4, 3.2],
+                "target2": [0.0, -2.4, 3.80],
+                "fov": 56.0,
+                "fov2": 53.0,
+            }]
 
         # ===== STORM WALK BEFORE PAUSE =====
         elif not in_act2:
-            set_name, look_name = "yu_street", "yu_overcast"
+            set_name, look_name = "yu_street", "yu_rain"
             ambient = "rain"
             d["rain_vis"] = True
             is_storm = any(k in low_ln for k in ("october", "poured", "storm", "break", "always", "bus stop"))
@@ -321,12 +373,12 @@ def _build_beats(tm, fps=FPS):
             near_porch = (i >= 12) or ("always" in low_ln) or ("corner" in low_ln) or ("bus stop" in low_ln)
             d["actors"] = {
                 "hero": {
-                    "loc": [8.4 if near_porch else -0.65, -1.5 if near_porch else -2.2, 0.0],
+                    "loc": [7.5 if near_porch else -2.1, -2.2 if near_porch else -2.4, 0.0],
                     "yaw": -12.0, "face": "happy", "pose": "idle" if near_porch else "walk",
                     "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-10)]},
                 },
                 "maya": {
-                    "loc": [11.4 if near_porch else 2.05, -3.8 if near_porch else -2.3, 0.72 if near_porch else 0.0],
+                    "loc": [12.4 if near_porch else 2.2, -6.5 if near_porch else -2.7, 0.72 if near_porch else 0.0],
                     "yaw": 18.0, "face": "happy", "pose": "idle" if near_porch else "walk",
                 },
             }
@@ -335,17 +387,16 @@ def _build_beats(tm, fps=FPS):
                 d["fx_state"] = "shock"
                 d["trigger_word"] = "always" if "always" in low_ln else "stop"
                 foley = [{"name": "heartbeat", "at_word": d["trigger_word"], "gain": 0.85}]
-            cx = 9.9 if near_porch else 0.88
-            cy = -2.65 if near_porch else -2.25
+            cx = 9.95 if near_porch else 0.05
+            cy = -4.35 if near_porch else -2.55
             d["cams"] = [{
-                "u": 0.0, "pos": [cx - 0.5, cy + 8.8, 4.1], "target": [cx, cy, 3.3],
-                "pos2": [cx - 0.2, cy + 7.6, 3.9], "target2": [cx, cy, 3.35], "fov": 52.0, "fov2": 48.0,
+                "u": 0.0, "pos": [cx - 1.2, cy + 16.5, 3.0], "target": [cx, cy, 3.65],
+                "pos2": [cx - 0.5, cy + 15.0, 3.15], "target2": [cx, cy, 3.70], "fov": 58.0, "fov2": 55.0,
             }]
 
         # ===== ACT 2: AFTER [PAUSE 1.2s] (CROOKED UMBRELLA, COOL RAIN, MEMORIAL TEARS) =====
         elif i == n_lines - 1 or ("tell them" in low_ln) or ("remember how" in low_ln):
-            # Final ending beat (zoom into yellow umbrella + seamless loop)
-            set_name, look_name = "yu_memorial", "yu_overcast"
+            set_name, look_name = "yu_memorial", "yu_rain"
             ambient = "rain"
             music_mode = "cut_hard"
             d["rain_vis"] = True
@@ -354,22 +405,21 @@ def _build_beats(tm, fps=FPS):
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.35, 0.15, 3.12], "rot": [5, -14, 0], "crooked": True}
             d["actors"] = {"hero": {"loc": [0.0, -1.8, 0.06], "yaw": 175.0, "face": "sad", "pose": "idle"}}
             d["cams"] = [{
-                "u": 0.0, "pos": [0.2, 6.8, 4.0], "target": [0.0, -4.2, 2.5],
-                "pos2": [0.3, 8.2, 4.6], "target2": [0.0, -4.2, 2.4], "fov": 54.0, "fov2": 58.0,
+                "u": 0.0, "pos": [0.2, 8.8, 3.6], "target": [0.0, -4.2, 2.9],
+                "pos2": [0.3, 10.6, 4.2], "target2": [0.0, -4.2, 2.8], "fov": 56.0, "fov2": 60.0,
             }]
 
         elif any(k in low_ln for k in ("funeral", "hugged", "grave", "stone", "memorial", "dad", "father", "broke down")):
-            # Memorial hug + 3D tears ONLY here!
-            set_name, look_name = "yu_memorial", "yu_overcast"
+            set_name, look_name = "yu_memorial", "yu_rain"
             ambient = "rain"
             music_mode = "piano_delay"
             d["rain_vis"] = True
             d["cry"] = True
             d["tears"] = True
-            d["umbrella"] = {"mode": "closed", "pos": [2.25, -3.75, 0.14], "rot": [78, 12, -28], "crooked": True}
+            d["umbrella"] = {"mode": "closed", "pos": [2.8, -3.75, 0.14], "rot": [78, 12, -28], "crooked": True}
             d["actors"] = {
                 "father": {
-                    "loc": [-0.62, -2.55, 0.06], "yaw": -84.0, "face": "sad", "pose": "idle",
+                    "loc": [-1.25, -2.55, 0.06], "yaw": -84.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Torso": [math.radians(-10), 0.0, 0.0],
                         "Head": [math.radians(12), 0.0, 0.0],
@@ -378,7 +428,7 @@ def _build_beats(tm, fps=FPS):
                     },
                 },
                 "hero": {
-                    "loc": [0.68, -2.55, 0.06], "yaw": 88.0, "face": "sad", "pose": "idle",
+                    "loc": [1.25, -2.55, 0.06], "yaw": 88.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Torso": [math.radians(-8), 0.0, 0.0],
                         "Head": [math.radians(10), 0.0, 0.0],
@@ -388,13 +438,12 @@ def _build_beats(tm, fps=FPS):
                 },
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [4.4, 6.4, 3.85], "target": [-0.2, -4.55, 2.35],
-                "pos2": [4.0, 5.7, 3.65], "target2": [-0.2, -4.55, 2.40], "fov": 56.0, "fov2": 52.0,
+                "u": 0.0, "pos": [5.2, 8.8, 3.65], "target": [-0.2, -3.8, 2.75],
+                "pos2": [4.8, 7.8, 3.55], "target2": [-0.2, -3.8, 2.80], "fov": 56.0, "fov2": 53.0,
             }]
 
         elif any(k in low_ln for k in ("miss", "god", "idiot", "quiet", "empty")):
-            # Street after crash — Hero alone with crooked/closed yellow umbrella
-            set_name, look_name = "yu_street", "yu_overcast"
+            set_name, look_name = "yu_street", "yu_rain"
             ambient = "rain"
             music_mode = "cut_hard"
             d["rain_vis"] = True
@@ -405,7 +454,7 @@ def _build_beats(tm, fps=FPS):
             d["umbrella"] = {"mode": "closed", "holder": "hero", "offset": [0.95, 0.82, 0.82], "rot": [-28, -14, 10], "crooked": True}
             d["actors"] = {
                 "hero": {
-                    "loc": [10.0, -3.3, 0.72], "yaw": -8.0, "face": "sad", "pose": "idle",
+                    "loc": [10.6, -6.5, 0.72], "yaw": -8.0, "face": "sad", "pose": "idle",
                     "joints": {
                         "Head": [math.radians(10), 0.0, 0.0],
                         "Right Arm": [math.radians(60), 0.0, math.radians(-14)],
@@ -415,13 +464,12 @@ def _build_beats(tm, fps=FPS):
                 },
             }
             d["cams"] = [{
-                "u": 0.0, "pos": [11.9, 4.9, 4.15], "target": [10.25, -3.1, 3.25],
-                "pos2": [11.5, 4.2, 4.0], "target2": [10.25, -3.1, 3.2], "fov": 48.0, "fov2": 45.0,
+                "u": 0.0, "pos": [12.4, 3.8, 3.9], "target": [10.6, -6.4, 3.85],
+                "pos2": [11.8, 2.8, 3.8], "target2": [10.6, -6.4, 3.85], "fov": 52.0, "fov2": 49.0,
             }]
 
         else:
-            # Solitary Act 2 rain walk w/ crooked yellow umbrella (POV -> wide)
-            set_name, look_name = "yu_street", "yu_overcast"
+            set_name, look_name = "yu_street", "yu_rain"
             ambient = "rain"
             music_mode = "piano_delay"
             d["rain_vis"] = True
@@ -429,7 +477,7 @@ def _build_beats(tm, fps=FPS):
             d["umbrella"] = {"mode": "open", "holder": "hero", "offset": [1.35, 0.15, 3.12], "rot": [5, -14, 0], "crooked": True}
             d["actors"] = {
                 "hero": {
-                    "loc": [-0.35, -2.2, 0.0], "yaw": -6.0, "face": "sad", "pose": "walk",
+                    "loc": [-0.35, -2.4, 0.0], "yaw": -6.0, "face": "sad", "pose": "walk",
                     "joints": {"Right Arm": [math.radians(82), 0.0, math.radians(-16)]},
                 },
             }
@@ -490,4 +538,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

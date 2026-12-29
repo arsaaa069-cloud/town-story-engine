@@ -85,13 +85,20 @@ def _tex_node(nt, path, interpolation="Linear"):
     return node
 
 
-def body_material(name, tex_path, shiro=False, sat_boost=1.0):
-    rough = 0.60 if shiro else 0.86
-    spec = 0.24 if shiro else 0.08
+def body_material(name, tex_path, shiro=False, sat_boost=1.0, rough_path=None):
+    rough = 0.82 if shiro else 0.86
+    spec = 0.12 if shiro else 0.08
     mat, nt, bsdf = _principled(name, rough, spec)
     tex = _tex_node(nt, tex_path)
+    if rough_path and os.path.isfile(rough_path):
+        rtex = _tex_node(nt, rough_path)
+        try:
+            rtex.image.colorspace_settings.name = "Non-Color"
+        except Exception:
+            pass
+        nt.links.new(rtex.outputs["Color"], bsdf.inputs["Roughness"])
     if shiro:
-        _apply_shiro_ao_and_boost(nt, bsdf, tex.outputs["Color"], ao_fac=0.40, sat_boost=sat_boost)
+        _apply_shiro_ao_and_boost(nt, bsdf, tex.outputs["Color"], ao_fac=0.38, sat_boost=sat_boost)
     else:
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
     return mat
@@ -99,8 +106,8 @@ def body_material(name, tex_path, shiro=False, sat_boost=1.0):
 
 def head_material(name, face_path, color, shiro=False, sat_boost=1.0):
     """Skin colour with the face decal alpha-blended on top (how Roblox draws faces)."""
-    rough = 0.58 if shiro else 0.84
-    spec = 0.22 if shiro else 0.10
+    rough = 0.52 if shiro else 0.84
+    spec = 0.24 if shiro else 0.10
     mat, nt, bsdf = _principled(name, rough, spec)
     color = lin(color)
     tex = _tex_node(nt, face_path, "Cubic")
@@ -112,15 +119,15 @@ def head_material(name, face_path, color, shiro=False, sat_boost=1.0):
     nt.links.new(tex.outputs["Alpha"], mix.inputs[0])
     nt.links.new(tex.outputs["Color"], mix.inputs[7])
     if shiro:
-        _apply_shiro_ao_and_boost(nt, bsdf, mix.outputs[2], ao_fac=0.30, sat_boost=sat_boost)
+        _apply_shiro_ao_and_boost(nt, bsdf, mix.outputs[2], ao_fac=0.28, sat_boost=sat_boost)
     else:
         nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
     return mat
 
 
 def accessory_material(name, tex_path, tint, shiro=False, sat_boost=1.0):
-    rough = 0.62 if shiro else 0.86
-    spec = 0.20 if shiro else 0.10
+    rough = 0.78 if shiro else 0.86
+    spec = 0.14 if shiro else 0.10
     mat, nt, bsdf = _principled(name, rough, spec)
     tint = lin(tint)
     if tex_path:
@@ -136,7 +143,7 @@ def accessory_material(name, tex_path, tint, shiro=False, sat_boost=1.0):
         else:
             color_out = tex.outputs["Color"]
         if shiro:
-            _apply_shiro_ao_and_boost(nt, bsdf, color_out, ao_fac=0.36, sat_boost=sat_boost)
+            _apply_shiro_ao_and_boost(nt, bsdf, color_out, ao_fac=0.34, sat_boost=sat_boost)
         else:
             nt.links.new(color_out, bsdf.inputs["Base Color"])
     else:
@@ -221,8 +228,9 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
 
     def body_mat_for(tex):
         if tex not in body_mats:          # R6: one atlas (body.png); R15: one texture per limb (limb_*.png)
+            rp = os.path.join(avatar_dir, "body_rough.png") if (shiro and tex == "body.png") else None
             body_mats[tex] = body_material("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex),
-                                           shiro=shiro, sat_boost=sat_boost)
+                                           shiro=shiro, sat_boost=sat_boost, rough_path=rp)
         return body_mats[tex]
 
     # Torso first, then everything hanging off it
@@ -233,9 +241,6 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
             mat = body_mat_for(p["texture"])
         else:
             head_col = p["color"]
-            if shiro and av_name in ("hero_bucket_yu", "maya", "father"):
-                # Warm peach Roblox skin (#E5B488 for hero/maya, #DDA97C for father)
-                head_col = [0.86667, 0.66275, 0.48627] if av_name == "father" else [0.89804, 0.70588, 0.53333]
             mat = head_material(name + "_head", os.path.join(avatar_dir, p["texture"]), head_col,
                                 shiro=shiro, sat_boost=sat_boost)
         joint = _empty("%s_%s_joint" % (name, pname), col)

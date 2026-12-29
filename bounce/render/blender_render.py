@@ -58,6 +58,9 @@ DOF = float(opt("--dof", 0))          # 0 = auto from the look, >0 fixed f-stop,
 FR = opt("--frames", None)
 OUT_FORMAT = opt("--format", "mp4" if (BATCH_MODE or outdir.lower().endswith(".mp4")) else "png").lower()
 CINEMATIC_EEVEE = ("--cinematic-eevee" in argv) or (os.environ.get("CINEMATIC_EEVEE", "0").strip().lower() in ("1", "true", "yes", "on"))
+SAFE_EEVEE = ("--safe-eevee" in argv) or (os.environ.get("SAFE_EEVEE", "0").strip().lower() in ("1", "true", "yes", "on"))
+ENGINE_OVERRIDE = opt("--engine", os.environ.get("BLENDER_ENGINE", "")).strip().upper()
+CYCLES_DEVICE = opt("--cycles-device", os.environ.get("CYCLES_DEVICE", "CUDA")).strip().upper()
 FAST_EEVEE = (("--fast-eevee" in argv) or (os.environ.get("FAST_EEVEE", "0") == "1")) and (not CINEMATIC_EEVEE)
 QUALITY = opt("--quality", "auto")
 if QUALITY == "auto":
@@ -73,7 +76,7 @@ LOOK = bsets.look_for(SET_NAME, _LOOK_ARG)
 IS_NY_SET = str(SET_NAME).startswith("ny_")
 IS_YU_SET = str(SET_NAME).startswith("yu_")
 IS_CINE_SET = IS_NY_SET or IS_YU_SET
-CINEMATIC = IS_NY_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
+CINEMATIC = IS_NY_SET or IS_YU_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
 FACE_3D = IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on"))
 LIVING_ANIM = IS_CINE_SET or (os.environ.get("LIVING_ANIM", "0").strip().lower() in ("1", "true", "yes", "on"))
 if BATCH_MODE:
@@ -90,12 +93,32 @@ HERO_NAME = "hero" if "hero" in ALL_ACTORS else (next(iter(ALL_ACTORS), None))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
-for _ee_eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):  # strictly EEVEE Next / EEVEE (never Cycles)
-    try:
-        scene.render.engine = _ee_eng
-        break
-    except Exception:
-        continue
+if ENGINE_OVERRIDE == "CYCLES":
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = SAMPLES
+    scene.cycles.use_denoising = True
+    if CYCLES_DEVICE == "CUDA":
+        try:
+            cprefs = bpy.context.preferences.addons["cycles"].preferences
+            cprefs.compute_device_type = "CUDA"
+            cprefs.get_devices()
+            has_gpu = False
+            for _dev in cprefs.devices:
+                if _dev.type in ("CUDA", "OPTIX"):
+                    _dev.use = True
+                    has_gpu = True
+            scene.cycles.device = "GPU" if has_gpu else "CPU"
+        except Exception:
+            scene.cycles.device = "CPU"
+    else:
+        scene.cycles.device = "CPU"
+else:
+    for _ee_eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):  # strictly EEVEE Next / EEVEE
+        try:
+            scene.render.engine = _ee_eng
+            break
+        except Exception:
+            continue
 scene.render.resolution_x, scene.render.resolution_y = RES
 scene.render.resolution_percentage = 100
 scene.render.fps = data["fps"]
@@ -109,11 +132,26 @@ except Exception:
     pass
 ee = scene.eevee
 ee.taa_render_samples = SAMPLES
-final = (QUALITY == "final") and (not FAST_EEVEE)
+final = (QUALITY == "final") and (not FAST_EEVEE) and (not SAFE_EEVEE)
 FORCE_RT = os.environ.get("FORCE_RT", "0").strip().lower() in ("1", "true", "yes", "on")
-DISABLE_RT = os.environ.get("DISABLE_RAYTRACING", "0").strip().lower() in ("1", "true", "yes", "on")
+DISABLE_RT = SAFE_EEVEE or (os.environ.get("DISABLE_RAYTRACING", "0").strip().lower() in ("1", "true", "yes", "on"))
 FORCE_GI = os.environ.get("FORCE_GI", "0").strip().lower() in ("1", "true", "yes", "on")
-if CINEMATIC_EEVEE:
+if SAFE_EEVEE:
+    ee_cfg = (
+        ("use_shadows", True),
+        ("shadow_ray_count", 1),
+        ("shadow_step_count", 4),
+        ("shadow_resolution_scale", 0.5),
+        ("shadow_pool_size", "128"),
+        ("use_raytracing", False),
+        ("use_fast_gi", False),
+        ("gi_diffuse_bounces", 1),
+        ("volumetric_tile_size", "16"),
+        ("volumetric_samples", 4),
+        ("use_volumetric_shadows", False),
+        ("bokeh_max_size", 16.0),
+    )
+elif CINEMATIC_EEVEE:
     _want_rt = (not DISABLE_RT) and (FORCE_RT or (SET_NAME not in ("ny_prison", "ny_abyss")))
     ee_cfg = (
         ("use_shadows", True),
@@ -123,13 +161,13 @@ if CINEMATIC_EEVEE:
         ("shadow_pool_size", "128"),
         ("use_raytracing", _want_rt),
         ("ray_tracing_method", "SCREEN"),
-        ("use_fast_gi", FORCE_GI),
+        ("use_fast_gi", FORCE_GI or IS_YU_SET),
         ("fast_gi_method", "AMBIENT_OCCLUSION_ONLY"),
         ("fast_gi_resolution", "4"),
         ("fast_gi_ray_count", 1),
         ("fast_gi_step_count", 4),
-        ("fast_gi_distance", 5.0),
-        ("fast_gi_quality", 0.2),
+        ("fast_gi_distance", 3.5),
+        ("fast_gi_quality", 0.25),
         ("gi_diffuse_bounces", 1),
         ("gi_cubemap_resolution", "128"),
         ("gi_visibility_resolution", "16"),
@@ -138,7 +176,7 @@ if CINEMATIC_EEVEE:
         ("use_volumetric_shadows", False),
         ("volumetric_start", 0.2),
         ("volumetric_end", 48.0),
-        ("bokeh_max_size", 40.0),
+        ("bokeh_max_size", 28.0),
     )
 elif FAST_EEVEE:
     ee_cfg = (
@@ -150,7 +188,7 @@ elif FAST_EEVEE:
         ("use_fast_gi", False),
         ("use_volumetric_shadows", False),
         ("shadow_resolution_scale", 0.5),
-        ("bokeh_max_size", 40.0),
+        ("bokeh_max_size", 24.0),
         ("gi_diffuse_bounces", 1),
         ("gi_cubemap_resolution", "128"),
         ("gi_visibility_resolution", "16"),
@@ -166,7 +204,7 @@ else:
         ("use_fast_gi", True),
         ("fast_gi_distance", 6.0),
         ("shadow_resolution_scale", 1.0 if final else 0.5),
-        ("bokeh_max_size", 60.0),
+        ("bokeh_max_size", 40.0),
         ("gi_diffuse_bounces", 2),
         ("volumetric_tile_size", "4"),
         ("volumetric_samples", 32),
@@ -176,20 +214,21 @@ for attr, val in ee_cfg:
         setattr(ee, attr, val)
     except Exception:
         pass
-if CINEMATIC_EEVEE and not DISABLE_RT:
+if CINEMATIC_EEVEE and (not DISABLE_RT) and (not SAFE_EEVEE):
     try:
         rto = ee.ray_tracing_options
         rto.resolution_scale = "4"
-        rto.trace_max_roughness = 0.40
+        rto.trace_max_roughness = 0.35
         rto.screen_trace_quality = 0.15
         rto.use_backface_hit = False
         rto.use_denoise = True
         rto.denoise_spatial = True
-        rto.denoise_temporal = True
+        # Disable temporal RT denoiser in headless EGL to avoid EGL_BAD_ALLOC on T4
+        rto.denoise_temporal = False
         rto.denoise_bilateral = False
     except Exception:
         pass
-elif not FAST_EEVEE and not DISABLE_RT:
+elif (not FAST_EEVEE) and (not DISABLE_RT) and (not SAFE_EEVEE):
     try:
         ee.ray_tracing_options.resolution_scale = "2"
     except Exception:
@@ -205,13 +244,13 @@ if CINEMATIC:
             break
         except Exception:
             continue
-    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.15 if IS_YU_SET else 0.38))
+    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.0 if IS_YU_SET else 0.38))
 else:
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.look = "None"
     scene.view_settings.exposure = 0.0
 
-scene.render.use_motion_blur = BLUR > 0
+scene.render.use_motion_blur = (BLUR > 0) and (not SAFE_EEVEE)
 if scene.render.use_motion_blur:
     scene.render.motion_blur_shutter = BLUR
     try:
@@ -300,6 +339,20 @@ if CINEMATIC and HERO_NAME is not None:
         pass
     HERO_RIM = bpy.data.objects.new("hero_rim_light", _rld)
     scene.collection.objects.link(HERO_RIM)
+
+# Cool front Fill Light for 3-point cinematic balance on yu_* sets
+HERO_FILL = None
+if IS_YU_SET and HERO_NAME is not None:
+    _fld = bpy.data.lights.new("hero_fill_light", type="POINT")
+    _fld.energy = 155.0 if (LOOK.get("name") in ("overcast", "rain", "night")) else 135.0
+    _fld.color = rbx_import.lin((0.76, 0.87, 1.0))
+    _fld.shadow_soft_size = 1.6
+    try:
+        _fld.use_shadow = False
+    except Exception:
+        pass
+    HERO_FILL = bpy.data.objects.new("hero_fill_light", _fld)
+    scene.collection.objects.link(HERO_FILL)
 
 # Engine v2: Single-side contrasting Key Light (dark cool ambient + directional key on hero)
 SIDE_KEY_LIGHT = None
@@ -1257,17 +1310,29 @@ def build_compositor(lk):
                 scene.world.mist_settings.depth = float(mist_cfg.get("depth", 46.0))
                 scene.world.mist_settings.falloff = "QUADRATIC"
             mc = rbx_import.lin(tuple(int(str(mist_cfg.get("color", "#c8d6e8")).lstrip("#")[j:j + 2], 16) / 255.0 for j in (0, 2, 4)))
-            m_fac = N.new("CompositorNodeMath")
+            try:
+                m_fac = N.new("CompositorNodeMath")
+            except Exception:
+                m_fac = N.new("ShaderNodeMath")
             m_fac.operation = "MULTIPLY"
             m_fac.inputs[1].default_value = float(mist_cfg.get("fac", 0.24))
             L(rl.outputs["Mist"], m_fac.inputs[0])
 
-            m_mix = N.new("CompositorNodeMixRGB")
-            m_mix.blend_type = "MIX"
-            m_mix.inputs[2].default_value = (mc[0], mc[1], mc[2], 1.0)
-            L(m_fac.outputs[0], m_mix.inputs["Fac"])
-            L(cur, m_mix.inputs[1])
-            cur = m_mix.outputs["Image"]
+            try:
+                m_mix = N.new("CompositorNodeMixRGB")
+                m_mix.blend_type = "MIX"
+                m_mix.inputs[2].default_value = (mc[0], mc[1], mc[2], 1.0)
+                L(m_fac.outputs[0], m_mix.inputs["Fac"])
+                L(cur, m_mix.inputs[1])
+                cur = m_mix.outputs["Image"]
+            except Exception:
+                m_mix = N.new("ShaderNodeMix")
+                m_mix.data_type = "RGBA"
+                m_mix.blend_type = "MIX"
+                m_mix.inputs[7].default_value = (mc[0], mc[1], mc[2], 1.0)
+                L(m_fac.outputs[0], m_mix.inputs[0])
+                L(cur, m_mix.inputs[6])
+                cur = m_mix.outputs[2]
         except Exception as _me:
             print(f"[!] Mist compositor pass skipped: {_me}", flush=True)
 
@@ -1373,9 +1438,14 @@ def build_compositor(lk):
         scene.render.use_compositing = True
     except Exception:
         pass
-    if os.environ.get("COMP_GPU", "1").strip().lower() not in ("0", "false", "no", "off"):
+    if (not SAFE_EEVEE) and (os.environ.get("COMP_GPU", "0").strip().lower() in ("1", "true", "yes", "on")):
         try:
             scene.render.compositor_device = "GPU"
+        except Exception:
+            pass
+    else:
+        try:
+            scene.render.compositor_device = "CPU"
         except Exception:
             pass
 
@@ -1900,6 +1970,9 @@ def _keyframe_segment():
             side = Vector((-away.y, away.x, 0.0))
             HERO_RIM.location = hp + away * 3.8 + side * 1.4 + Vector((0.0, 0.0, 2.2))
             HERO_RIM.keyframe_insert("location", frame=f)
+            if HERO_FILL is not None:
+                HERO_FILL.location = hp - away * 4.4 + side * 2.8 + Vector((0.0, 0.0, 0.8))
+                HERO_FILL.keyframe_insert("location", frame=f)
 
         fr_actors = fr["actors"]
         actor_scales = data.get("actor_scales") or {}
@@ -2014,7 +2087,7 @@ def _optimize_static_scene():
 # Optimize static set geometry ONCE before building per-segment extras/effects
 _optimize_static_scene()
 BASE_OBJ_NAMES = {o.name for o in bpy.data.objects}
-ANIM_RESET_OBJS = [cam, cam.data] + ([HERO_RIM] if HERO_RIM is not None else [])
+ANIM_RESET_OBJS = [cam, cam.data] + ([HERO_RIM] if HERO_RIM is not None else []) + ([HERO_FILL] if HERO_FILL is not None else [])
 for _rig in rigs.values():
     ANIM_RESET_OBJS.append(_rig["root"])
     ANIM_RESET_OBJS.extend(_rig["joints"].values())
