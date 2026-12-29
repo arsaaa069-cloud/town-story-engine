@@ -16,6 +16,7 @@ Priority rules:
   + sfx_rain.wav (-20 dB) + sfx_clock.wav / sfx_shutter.wav (-18 dB) -> audio/final_audio.wav.
 """
 import argparse
+import inspect
 import json
 import math
 import os
@@ -252,6 +253,12 @@ def synthesize_3voice_vo(script_path, refs, out_vo, tmp_dir, engine="auto"):
     cur_t = 0.0
     speech_idx = 0
 
+    try:
+        _infer_params = inspect.signature(tts.infer).parameters
+    except Exception:
+        _infer_params = {}
+    _has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in _infer_params.values())
+
     for uidx, u in enumerate(units):
         if u["kind"] == "pause":
             dur = float(u["duration"])
@@ -272,13 +279,19 @@ def synthesize_3voice_vo(script_path, refs, out_vo, tmp_dir, engine="auto"):
         rpath = clean_refs[sp]
         raw_wav = os.path.join(tmp_dir, f"line_{speech_idx:03d}_{sp}_raw.wav")
         spd_wav = os.path.join(tmp_dir, f"line_{speech_idx:03d}_{sp}_spd.wav")
-        tts.infer(
-            ref_file=rpath,
-            ref_text=ref_texts.get(rpath, ""),
-            gen_file=u["text"],
-            file_wave=raw_wav,
-            remove_silence=False,
-        )
+        infer_kw = {
+            "ref_file": rpath,
+            "ref_text": ref_texts.get(rpath, ""),
+            "gen_text": u["text"],
+        }
+        if "file_wave" in _infer_params or _has_varkw:
+            infer_kw["file_wave"] = raw_wav
+        if "remove_silence" in _infer_params or _has_varkw:
+            infer_kw["remove_silence"] = False
+        infer_res = tts.infer(**infer_kw)
+        if (not os.path.isfile(raw_wav) or os.path.getsize(raw_wav) < 64) and isinstance(infer_res, (tuple, list)) and len(infer_res) >= 2:
+            wav_arr, out_sr = infer_res[0], int(infer_res[1])
+            sf.write(raw_wav, np.asarray(wav_arr, dtype=np.float32), out_sr, subtype="PCM_16")
         # Apply speed via FFmpeg atempo (1.15x on Act 1 narrator, strictly 1.0x on Maya, Father, Act 2)
         flt = _atempo_chain(u["speed"])
         cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", raw_wav, "-ac", "1", "-ar", str(SR)]
