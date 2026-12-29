@@ -360,6 +360,16 @@ def _resolve_cache_dir(cache_dir):
     return None
 
 
+def _is_valid_cached_png(path):
+    if not path or not os.path.isfile(path) or os.path.getsize(path) <= 64:
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(8) == b"\x89PNG\r\n\x1a\n"
+    except OSError:
+        return False
+
+
 def download_faces_from_manifest(manifest_path, faces_dir, avatars_root=None, skip_existing=True, cache_dir=None):
     """Download all 2D faces via Drive cache + ONE batch thumbnails request, saving RGBA PNGs & syncing Drive/avatars."""
     import shutil
@@ -374,12 +384,12 @@ def download_faces_from_manifest(manifest_path, faces_dir, avatars_root=None, sk
     for ent in entries:
         out_p = os.path.join(faces_dir, ent["filename"])
         cache_p = os.path.join(eff_cache, ent["filename"]) if eff_cache else ""
-        if skip_existing and os.path.isfile(out_p) and os.path.getsize(out_p) > 256:
-            if eff_cache and (not os.path.isfile(cache_p) or os.path.getsize(cache_p) <= 256):
+        if skip_existing and _is_valid_cached_png(out_p):
+            if eff_cache and not _is_valid_cached_png(cache_p):
                 shutil.copy2(out_p, cache_p)
             cached_hits += 1
             continue
-        if skip_existing and cache_p and os.path.isfile(cache_p) and os.path.getsize(cache_p) > 256:
+        if skip_existing and _is_valid_cached_png(cache_p):
             shutil.copy2(cache_p, out_p)
             cached_hits += 1
             continue
