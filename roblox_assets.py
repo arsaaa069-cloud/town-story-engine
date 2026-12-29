@@ -23,7 +23,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+DEFAULT_DRIVE_FACES_CACHE = "/content/drive/MyDrive/Yellow_umbrella_v2/faces"
 
 
 def cdn_url(h):
@@ -34,21 +35,47 @@ def cdn_url(h):
     return f"https://t{i % 8}.rbxcdn.com/{h}"
 
 
-def _http_get(url, timeout=20, as_json=False):
-    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json, */*"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
-            return json.loads(data.decode("utf-8")) if as_json else data
-    except urllib.error.HTTPError as e:
-        body = ""
+def _http_get(url, timeout=20, as_json=False, max_retries=5):
+    headers = {
+        "User-Agent": UA,
+        "Accept": "application/json, image/png, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    last_err = None
+    for attempt in range(max_retries):
+        req = urllib.request.Request(url, headers=headers)
         try:
-            body = e.read().decode("utf-8", errors="replace")[:400]
-        except Exception:
-            pass
-        raise RuntimeError(f"HTTP {e.code} {e.reason} for {url} | body={body}") from e
-    except urllib.error.URLError as e:
-        raise RuntimeError(f"Network/URL error for {url}: {e.reason}") from e
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = resp.read()
+                return json.loads(data.decode("utf-8")) if as_json else data
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            last_err = RuntimeError(f"HTTP {e.code} {e.reason} for {url} | body={body}")
+            if e.code in (429, 500, 502, 503, 504) and attempt + 1 < max_retries:
+                backoff = 3.0 * (2 ** attempt)  # 3s, 6s, 12s, 24s
+                ra = e.headers.get("Retry-After") if e.headers else None
+                if ra:
+                    try:
+                        backoff = max(backoff, min(60.0, float(ra)))
+                    except Exception:
+                        pass
+                print(f"  [retry {attempt + 1}/{max_retries - 1}] HTTP {e.code} -> sleep {backoff:.1f}s ({url[:80]})", flush=True)
+                time.sleep(backoff)
+                continue
+            raise last_err from e
+        except (urllib.error.URLError, TimeoutError) as e:
+            last_err = RuntimeError(f"Network/URL error for {url}: {getattr(e, 'reason', e)}")
+            if attempt + 1 < max_retries:
+                backoff = 3.0 * (2 ** attempt)
+                print(f"  [retry {attempt + 1}/{max_retries - 1}] Network error -> sleep {backoff:.1f}s", flush=True)
+                time.sleep(backoff)
+                continue
+            raise last_err from e
+    raise last_err
 
 
 def search_catalog(keyword, category=11, subcategory=20, limit=10):
@@ -237,6 +264,60 @@ def _extract_texture_id_from_xml(raw_bytes):
     return None
 
 
+def _save_rgba_png(data, out_path):
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    try:
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(data)).convert("RGBA")
+        im.save(out_path, format="PNG")
+    except ImportError:
+        with open(out_path, "wb") as f:
+            f.write(data)
+    return out_path
+
+
+def fetch_batch_thumbnails(asset_ids, size="420x420", poll_pending=3):
+    """Fetch thumbnail imageUrls for up to 100 assetIds in ONE single batch request (with Pending poll)."""
+    unique_ids = []
+    seen = set()
+    for aid in asset_ids:
+        s = str(aid).strip()
+        if s and s not in seen:
+            seen.add(s)
+            unique_ids.append(s)
+    urls_map = {}
+    if not unique_ids:
+        return urls_map
+
+    for chunk_start in range(0, len(unique_ids), 100):
+        pending = unique_ids[chunk_start:chunk_start + 100]
+        for attempt in range(poll_pending + 1):
+            if not pending:
+                break
+            ids_param = ",".join(pending)
+            batch_url = (
+                f"https://thumbnails.roblox.com/v1/assets"
+                f"?assetIds={ids_param}&returnPolicy=PlaceHolder&size={size}&format=Png&isCircular=false"
+            )
+            res = _http_get(batch_url, timeout=25, as_json=True)
+            next_pending = []
+            for item in (res.get("data") or []):
+                tid = str(item.get("targetId", ""))
+                state = str(item.get("state", ""))
+                img_u = item.get("imageUrl")
+                if state == "Completed" and img_u:
+                    urls_map[tid] = img_u
+                elif state == "Pending":
+                    next_pending.append(tid)
+                elif img_u:
+                    urls_map[tid] = img_u
+            pending = next_pending
+            if pending and attempt < poll_pending:
+                time.sleep(3.0 * (attempt + 1))
+    return urls_map
+
+
 def download_decal_png(decal_id, out_path):
     """Download a Roblox Decal ID (resolving XML Decal -> Texture asset ID) as RGBA PNG."""
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
@@ -244,8 +325,8 @@ def download_decal_png(decal_id, out_path):
     data = None
     last_err = None
     for url in (
-        f"https://assetdelivery.roblox.com/v1/asset/?id={did}",
         f"https://thumbnails.roblox.com/v1/assets?assetIds={did}&returnPolicy=PlaceHolder&size=420x420&format=Png&isCircular=false",
+        f"https://assetdelivery.roblox.com/v1/asset/?id={did}",
     ):
         try:
             raw = _http_get(url, timeout=20, as_json=False)
@@ -262,37 +343,75 @@ def download_decal_png(decal_id, out_path):
                 tex_id = _extract_texture_id_from_xml(raw)
                 if tex_id:
                     t_raw = _http_get(f"https://assetdelivery.roblox.com/v1/asset/?id={tex_id}", timeout=20, as_json=False)
-                    if t_raw[:8] == b"\x89PNG\r\n\x1a\n" or t_raw[:3] == b"\xff\xd8\xff":
-                        data = t_raw
-                        break
                     data = t_raw
                     break
         except Exception as exc:
             last_err = exc
     if data is None:
         raise RuntimeError(f"Failed to download decal PNG for ID={did}: {last_err}")
-
-    try:
-        import io
-        from PIL import Image
-        im = Image.open(io.BytesIO(data)).convert("RGBA")
-        im.save(out_path, format="PNG")
-    except ImportError:
-        with open(out_path, "wb") as f:
-            f.write(data)
-    return out_path
+    return _save_rgba_png(data, out_path)
 
 
-def download_faces_from_manifest(manifest_path, faces_dir, avatars_root=None, skip_existing=True):
-    """Download all 2D faces listed in faces_manifest.md into faces_dir (RGBA PNGs) and sync avatar faces/."""
+def _resolve_cache_dir(cache_dir):
+    if cache_dir is not None:
+        return cache_dir or None
+    if os.path.isdir("/content/drive/MyDrive"):
+        return DEFAULT_DRIVE_FACES_CACHE
+    return None
+
+
+def download_faces_from_manifest(manifest_path, faces_dir, avatars_root=None, skip_existing=True, cache_dir=None):
+    """Download all 2D faces via Drive cache + ONE batch thumbnails request, saving RGBA PNGs & syncing Drive/avatars."""
     import shutil
     entries = parse_faces_manifest(manifest_path)
     os.makedirs(faces_dir, exist_ok=True)
+    eff_cache = _resolve_cache_dir(cache_dir)
+    if eff_cache:
+        os.makedirs(eff_cache, exist_ok=True)
+
+    need_fetch = []
+    cached_hits = 0
+    for ent in entries:
+        out_p = os.path.join(faces_dir, ent["filename"])
+        cache_p = os.path.join(eff_cache, ent["filename"]) if eff_cache else ""
+        if skip_existing and os.path.isfile(out_p) and os.path.getsize(out_p) > 256:
+            if eff_cache and (not os.path.isfile(cache_p) or os.path.getsize(cache_p) <= 256):
+                shutil.copy2(out_p, cache_p)
+            cached_hits += 1
+            continue
+        if skip_existing and cache_p and os.path.isfile(cache_p) and os.path.getsize(cache_p) > 256:
+            shutil.copy2(cache_p, out_p)
+            cached_hits += 1
+            continue
+        need_fetch.append(ent)
+
+    if cached_hits:
+        print(f"[faces-manifest] cache hit for {cached_hits}/{len(entries)} faces (skipping Roblox API)", flush=True)
+
+    if need_fetch:
+        batch_ids = [ent["decal_id"] for ent in need_fetch]
+        print(f"[faces-manifest] fetching {len(batch_ids)} faces in ONE batch request...", flush=True)
+        thumb_urls = {}
+        try:
+            thumb_urls = fetch_batch_thumbnails(batch_ids, size="420x420")
+        except Exception as exc:
+            print(f"  [!] batch thumbnail request error: {exc} (trying fallback per-ID)", flush=True)
+
+        for ent in need_fetch:
+            out_p = os.path.join(faces_dir, ent["filename"])
+            did = str(ent["decal_id"]).strip()
+            img_u = thumb_urls.get(did)
+            if img_u:
+                raw = _http_get(img_u, timeout=20, as_json=False)
+                _save_rgba_png(raw, out_p)
+            else:
+                download_decal_png(did, out_p)
+            if eff_cache:
+                shutil.copy2(out_p, os.path.join(eff_cache, ent["filename"]))
+
     results = []
     for ent in entries:
         out_p = os.path.join(faces_dir, ent["filename"])
-        if not (skip_existing and os.path.isfile(out_p) and os.path.getsize(out_p) > 256):
-            download_decal_png(ent["decal_id"], out_p)
         if avatars_root:
             cnames = ["hero_bucket_yu", "hero_bucket"] if ent["character"] == "hero" else [ent["character"]]
             for cname in cnames:
@@ -359,6 +478,7 @@ def main():
     sp_f.add_argument("manifest")
     sp_f.add_argument("--out", required=True)
     sp_f.add_argument("--avatars-root", default="")
+    sp_f.add_argument("--cache-dir", default=None)
     sp_f.add_argument("--force", action="store_true")
 
     sub.add_parser("test-access")
@@ -390,6 +510,7 @@ def main():
                 args.out,
                 avatars_root=(args.avatars_root or None),
                 skip_existing=not args.force,
+                cache_dir=args.cache_dir,
             )
             print(json.dumps({"downloaded": len(res), "faces": res}, indent=2, ensure_ascii=False))
     except Exception as e:
@@ -399,3 +520,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
