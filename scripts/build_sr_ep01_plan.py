@@ -45,8 +45,8 @@ def _base_beat_frames(t0, t1, set_name="sr_bus_stop", look_name="sr_winter_dusk"
 
 def _seated_hana_joints(shiver=0.0, head_turn=0.0, head_tilt=0.0, arm_mode="tuck"):
     if arm_mode == "hold_can":
-        la = [66.0, -10.0, -18.0]
-        ra = [66.0, 10.0, 18.0]
+        la = [72.0, -14.0, -32.0]
+        ra = [72.0, 14.0, 32.0]
     elif arm_mode == "cheek_react":
         la = [40.0, -6.0, -14.0]
         ra = [68.0, 10.0, 16.0]
@@ -70,34 +70,36 @@ def _seated_ren_joints(head_turn=-10.0, blush_shy=True):
     return {
         "Torso": [-3.0, 0.0, -4.0 if blush_shy else 0.0],
         "Head": [5.0 if blush_shy else 2.0, 3.0, head_turn],
-        "Left Arm": [30.0, -6.0, -10.0],
-        "Right Arm": [28.0, 6.0, 10.0],
+        "Left Arm": [12.0, -3.0, -4.0],
+        "Right Arm": [18.0, 4.0, 6.0],
         "Left Leg": [85.0, 0.0, -3.0],
         "Right Leg": [85.0, 0.0, 3.0],
     }
 
 
-def build_beats():
-    # Exact 6-segment storyboard (21.0 seconds total, 3.5s per segment @ 24 fps)
+def build_beats(seg_windows=None):
+    if not seg_windows or len(seg_windows) < 6:
+        seg_windows = [[round(i * SEG_DUR, 3), round((i + 1) * SEG_DUR, 3)] for i in range(6)]
+    # Exact 6-segment storyboard (dynamic >= 3.5s per segment @ 24 fps matching VO + 0.4s pause)
     beats = [
-        # Seg 00 (0.0-3.5s): Wide winter evening shot w/ soft push-in.
+        # Seg 00: Wide winter evening shot w/ tighter/higher framing (cuts bottom empty blurred road & left curb edge).
         # Full shelter + Hana bundled on bench + glowing vending machine + Ren glancing sideways at her.
         {
             "idx": 0,
-            "t0": 0.0,
-            "t1": 3.5,
+            "t0": float(seg_windows[0][0]),
+            "t1": float(seg_windows[0][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "December 30th. She forgot her gloves again.",
             "dir": {
                 "cams": [{
                     "u": 0.0,
-                    "pos": [0.15, 12.60, 3.45],
-                    "target": [0.15, -2.85, 2.75],
-                    "pos2": [0.10, 11.20, 3.30],
-                    "target2": [0.05, -2.85, 2.82],
-                    "fov": 58.0,
-                    "fov2": 54.0,
+                    "pos": [0.05, 10.60, 3.55],
+                    "target": [-0.05, -2.85, 3.35],
+                    "pos2": [0.05, 9.60, 3.48],
+                    "target2": [-0.05, -2.85, 3.35],
+                    "fov": 54.0,
+                    "fov2": 50.0,
                     "roll": 0.0,
                     "ease": "smooth",
                     "shot_type": "wide_establishing",
@@ -131,11 +133,11 @@ def build_beats():
             },
         },
 
-        # Seg 01 (3.5-7.0s): Close-up on Ren by the glowing vending machine!
+        # Seg 01: Close-up on Ren by the glowing vending machine!
         {
             "idx": 1,
-            "t0": 3.5,
-            "t1": 7.0,
+            "t0": float(seg_windows[1][0]),
+            "t1": float(seg_windows[1][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "I'm terrible at starting conversations...",
@@ -185,11 +187,11 @@ def build_beats():
             },
         },
 
-        # Seg 02 (7.0-10.5s): Medium side tracking shot: Ren walks up & touches warm can to Hana's cheek!
+        # Seg 02: Medium side tracking shot: Ren walks up & touches warm can to Hana's cheek!
         {
             "idx": 2,
-            "t0": 7.0,
-            "t1": 10.5,
+            "t0": float(seg_windows[2][0]),
+            "t1": float(seg_windows[2][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "...so I let a warm can do it for me.",
@@ -244,11 +246,11 @@ def build_beats():
             },
         },
 
-        # Seg 03 (10.5-14.0s): Close-up portrait of Hana (Portrait DoF, no VO - pure emotion beat!)
+        # Seg 03: Close-up portrait of Hana (Portrait DoF, no VO - pure emotion beat!)
         {
             "idx": 3,
-            "t0": 10.5,
-            "t1": 14.0,
+            "t0": float(seg_windows[3][0]),
+            "t1": float(seg_windows[3][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "",
@@ -308,11 +310,11 @@ def build_beats():
             },
         },
 
-        # Seg 04 (14.0-17.5s): Close two-shot on widened 6.4-stud bench (3.30 studs separation = zero torso/arm overlap!)
+        # Seg 04: Close two-shot on widened 6.4-stud bench (Hana holds cocoa can in both hands; Ren left arm calmly down!)
         {
             "idx": 4,
-            "t0": 14.0,
-            "t1": 17.5,
+            "t0": float(seg_windows[4][0]),
+            "t1": float(seg_windows[4][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "Turns out, winter isn't that cold after all.",
@@ -342,8 +344,8 @@ def build_beats():
                         "joints_deg_kfs": {
                             "Torso": [(0.0, [-3.0, 2.0, -8.0]), (1.0, [-4.0, 2.0, -10.0])],
                             "Head": [(0.0, [4.0, -4.0, -14.0]), (0.5, [2.0, -3.0, -18.0]), (1.0, [4.0, 2.0, -12.0])],
-                            "Left Arm": [(0.0, [66.0, -10.0, -18.0]), (0.35, [58.0, -10.0, -16.0]), (0.75, [66.0, -10.0, -18.0])],
-                            "Right Arm": [(0.0, [66.0, 10.0, 18.0]), (0.45, [56.0, 12.0, 18.0]), (0.85, [66.0, 10.0, 18.0])],
+                            "Left Arm": [(0.0, [72.0, -14.0, -32.0]), (0.35, [68.0, -14.0, -30.0]), (0.75, [72.0, -14.0, -32.0])],
+                            "Right Arm": [(0.0, [72.0, 14.0, 32.0]), (0.45, [66.0, 14.0, 30.0]), (0.85, [72.0, 14.0, 32.0])],
                             "Left Leg": [(0.0, [85.0, 0.0, -3.0])],
                             "Right Leg": [(0.0, [85.0, 0.0, 3.0])],
                         },
@@ -364,8 +366,8 @@ def build_beats():
                         "joints_deg_kfs": {
                             "Torso": [(0.0, [-2.0, 0.0, 0.0]), (0.55, [-3.0, 0.0, -4.0]), (1.0, [-3.0, 0.0, -4.0])],
                             "Head": [(0.0, [4.0, 0.0, 12.0]), (0.6, [6.0, 4.0, -12.0]), (1.0, [5.0, 4.0, -14.0])],
-                            "Left Arm": [(0.0, [24.0, -6.0, -8.0]), (0.65, [30.0, -6.0, -10.0])],
-                            "Right Arm": [(0.0, [24.0, 6.0, 8.0]), (0.65, [28.0, 6.0, 10.0])],
+                            "Left Arm": [(0.0, [10.0, -2.0, -3.0]), (0.65, [12.0, -3.0, -4.0])],
+                            "Right Arm": [(0.0, [14.0, 4.0, 5.0]), (0.65, [18.0, 4.0, 6.0])],
                             "Left Leg": [(0.0, [20.0, 0.0, 0.0]), (0.55, [85.0, 0.0, -3.0]), (1.0, [85.0, 0.0, -3.0])],
                             "Right Leg": [(0.0, [10.0, 0.0, 0.0]), (0.55, [85.0, 0.0, 3.0]), (1.0, [85.0, 0.0, 3.0])],
                         },
@@ -376,11 +378,11 @@ def build_beats():
             },
         },
 
-        # Seg 05 (17.5-21.0s): Smooth pull-back wide! Shoulder-to-shoulder under warm lamp + approaching bus headlights.
+        # Seg 05: Smooth pull-back wide! Shoulder-to-shoulder under warm lamp + approaching bus headlights.
         {
             "idx": 5,
-            "t0": 17.5,
-            "t1": 21.0,
+            "t0": float(seg_windows[5][0]),
+            "t1": float(seg_windows[5][1]),
             "set": "sr_bus_stop",
             "look": "sr_winter_dusk",
             "text": "",
@@ -435,10 +437,14 @@ def build_beats():
     return beats
 
 
-def build_and_bake(clip_dir=DEFAULT_CLIP, fps=FPS):
+def build_and_bake(clip_dir=DEFAULT_CLIP, fps=FPS, face_source=None):
     os.makedirs(clip_dir, exist_ok=True)
     timings_p = os.path.join(clip_dir, "timings.json")
     timings = json.load(open(timings_p, encoding="utf-8")) if os.path.isfile(timings_p) else {}
+    seg_windows = timings.get("seg_windows")
+    fs = str(face_source or os.environ.get("FACE_SOURCE", "svg")).strip().lower()
+    if fs not in ("svg", "soovwrld"):
+        fs = "svg"
 
     with open(os.path.join(clip_dir, "script.txt"), "w", encoding="utf-8") as f:
         f.write(
@@ -452,24 +458,26 @@ def build_and_bake(clip_dir=DEFAULT_CLIP, fps=FPS):
 
     with open(os.path.join(clip_dir, "storyboard.md"), "w", encoding="utf-8") as f:
         f.write(
-            "# ep01_warm_can — School Romance Pilot Storyboard (21.0s, 6 shots)\n\n"
-            "- **Seg 00 (0.0–3.5s)**: Wide push-in at snowy Japanese bus stop; Hana bundled in scarf on bench, Ren glancing at her by glowing vending machine.\n"
-            "- **Seg 01 (3.5–7.0s)**: Close-up Ren at vending machine; blushes (`blush_alpha=0.6`), presses button, warm cocoa can appears.\n"
-            "- **Seg 02 (7.0–10.5s)**: Side tracking shot; Ren walks to bench and gently presses warm cocoa can against Hana's cheek.\n"
-            "- **Seg 03 (10.5–14.0s)**: Portrait close-up Hana (shallow DoF); startled -> turns -> warm smile (`happy`, `blush_alpha=0.8`).\n"
-            "- **Seg 04 (14.0–17.5s)**: Two-shot close-up; Hana holds warm can with both hands and slides over; Ren sits beside her, blushing (`blush_alpha=1.0`, `shy_half`).\n"
-            "- **Seg 05 (17.5–21.0s)**: Smooth pull-back; sitting together under warm lamp, gentle snow, approaching bus headlights glowing in winter fog.\n"
+            "# ep01_warm_can — School Romance Pilot Storyboard (6 shots, adaptive >=3.5s/shot)\n\n"
+            "- **Seg 00**: Wide push-in at snowy Japanese bus stop; Hana bundled in scarf on bench, Ren glancing at her by glowing vending machine.\n"
+            "- **Seg 01**: Close-up Ren at vending machine; blushes (`blush_alpha=0.6`), presses button, warm cocoa can appears.\n"
+            "- **Seg 02**: Side tracking shot; Ren walks to bench and gently presses warm cocoa can against Hana's cheek.\n"
+            "- **Seg 03**: Portrait close-up Hana (shallow DoF); startled -> turns -> warm smile (`happy`, `blush_alpha=0.8`).\n"
+            "- **Seg 04**: Two-shot close-up; Hana holds warm can between both hands and slides over; Ren sits calmly beside her, blushing (`blush_alpha=1.0`, `shy_half`).\n"
+            "- **Seg 05**: Smooth pull-back; sitting together under warm lamp, gentle snow, approaching bus headlights glowing in winter fog.\n"
         )
 
-    beats = build_beats()
+    beats = build_beats(seg_windows=seg_windows)
     plan = {
         "name": "ep01_warm_can",
         "preset": "school_romance",
+        "face_source": fs,
         "fps": int(fps),
         "actors": dict(CAST),
         "beats": beats,
     }
-    json.dump(plan, open(os.path.join(clip_dir, "plan.json"), "w", encoding="utf-8"), indent=2)
+    with open(os.path.join(clip_dir, "plan.json"), "w", encoding="utf-8") as f:
+        json.dump(plan, f, indent=2)
 
     segs_dir = os.path.join(clip_dir, "segs")
     os.makedirs(segs_dir, exist_ok=True)
@@ -477,17 +485,20 @@ def build_and_bake(clip_dir=DEFAULT_CLIP, fps=FPS):
         idx = b["idx"]
         t0, t1 = float(b["t0"]), float(b["t1"])
         bd = _base_beat_frames(t0, t1, b["set"], b["look"], fps=fps)
+        bd["face_source"] = fs
         director.apply_to_bake(bd, b["dir"], timings=timings, seg_t0=t0)
         sd = os.path.join(segs_dir, f"{idx:03d}")
         os.makedirs(sd, exist_ok=True)
-        json.dump(bd, open(os.path.join(sd, "bake.json"), "w", encoding="utf-8"), indent=2)
+        with open(os.path.join(sd, "bake.json"), "w", encoding="utf-8") as f:
+            json.dump(bd, f, indent=2)
 
-    print(f"Baked {len(beats)} segments for ep01_warm_can @ {fps} fps -> {segs_dir}", flush=True)
+    print(f"Baked {len(beats)} segments for ep01_warm_can @ {fps} fps (face_source={fs}) -> {segs_dir}", flush=True)
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--clip-dir", default=DEFAULT_CLIP)
     ap.add_argument("--fps", type=int, default=FPS)
+    ap.add_argument("--face-source", default=None, choices=("svg", "soovwrld"))
     args = ap.parse_args()
-    build_and_bake(args.clip_dir, args.fps)
+    build_and_bake(args.clip_dir, args.fps, face_source=args.face_source)

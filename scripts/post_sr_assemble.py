@@ -37,7 +37,7 @@ def build_ass(timings_path, out_ass, res=(1080, 1920)):
     font_name = "Montserrat Thin Black" if has_mont else "DejaVu Sans"
     bold_flag = 0 if has_mont else -1
     fsize = max(36, int(round(56 * (w_res / 1080.0))))
-    margin_v = max(160, int(round(320 * (h_res / 1920.0))))
+    margin_v = max(210, int(round(0.25 * h_res)))  # 25% from bottom -> safe zone above YouTube Shorts UI (22-28%)
     outline = max(3, int(round(6 * (w_res / 1080.0))))
 
     header = f"""[Script Info]

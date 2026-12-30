@@ -468,15 +468,15 @@ def _build_curve_hair(name, spec, head_part, col):
             bp.handle_right_type = "AUTO"
             bp.radius = 1.0
 
-    # Broad horizontal Bezier crown ribbons across scalp top so zero gaps show from high angles
+    # Broad voluminous Bezier crown ribbons across scalp top (full anime loft, zero gaps)
     for cz_rbx in (-0.34, -0.14, 0.08, 0.30, 0.48):
         sp = cu.splines.new("BEZIER")
         crown_pts = [
-            (-0.56, 0.38, cz_rbx),
-            (-0.32, 0.66, cz_rbx),
-            (0.0,   0.73, cz_rbx),
-            (0.32,  0.66, cz_rbx),
-            (0.56,  0.38, cz_rbx),
+            (-0.62, 0.44, cz_rbx),
+            (-0.36, 0.78, cz_rbx),
+            (0.0,   0.86, cz_rbx),
+            (0.36,  0.78, cz_rbx),
+            (0.62,  0.44, cz_rbx),
         ]
         sp.bezier_points.add(len(crown_pts) - 1)
         for pi, pt in enumerate(crown_pts):
@@ -484,7 +484,7 @@ def _build_curve_hair(name, spec, head_part, col):
             bp.co = conv(pt)
             bp.handle_left_type = "AUTO"
             bp.handle_right_type = "AUTO"
-            bp.radius = 0.85
+            bp.radius = 0.92
 
     hair_mat = _curve_hair_material(
         f"{name}_hair_mat",
@@ -499,11 +499,12 @@ def _build_curve_hair(name, spec, head_part, col):
     return ob
 
 
-def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None):
+def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None, face_source=None):
     data = json.load(open(os.path.join(avatar_dir, "avatar.json")))
     av_name = str(data.get("name") or name or "")
     name = name or av_name
     is_sr = bool(school_romance) or bool(data.get("school_romance")) or av_name.startswith("sr_")
+    sr_face_source = str(face_source or os.environ.get("FACE_SOURCE", "svg")).strip().lower()
     shiro = False if is_sr else _shiro_enabled(shiro_style)
     sat_boost = float(os.environ.get("SHIRO_SAT_BOOST", "1.08" if (shiro and os.environ.get("SHIRO_ACT", "1") == "1") else "1.0"))
 
@@ -548,14 +549,14 @@ def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None):
         else:
             head_col = p["color"]
             _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            if is_sr:
+            if is_sr and sr_face_source != "soovwrld":
                 _sr_char = str(data.get("sr_char") or av_name.replace("sr_", ""))
                 _sr_faces_dir = os.path.join(_root_dir, "assets", "faces_school_romance", _sr_char)
                 mat = head_material_layered(name + "_head", _sr_faces_dir, head_col)
             else:
                 _anime_neutral = os.path.join(_root_dir, "assets", "anime_faces", "neutral.png")
                 _av_base = os.path.basename(os.path.normpath(avatar_dir))
-                if (_av_base in ("hero_bucket_yu", "maya", "father")) and os.path.isfile(_anime_neutral):
+                if (_av_base in ("hero_bucket_yu", "maya", "father") or (is_sr and sr_face_source == "soovwrld")) and os.path.isfile(_anime_neutral):
                     _face_p = _anime_neutral
                 else:
                     _cand = os.path.join(avatar_dir, p["texture"])
@@ -565,7 +566,7 @@ def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None):
                     else:
                         _face_p = _cand
                 mat = head_material(name + "_head", _face_p, head_col,
-                                    shiro=shiro, sat_boost=sat_boost)
+                                    shiro=(shiro or is_sr), sat_boost=sat_boost)
         joint = _empty("%s_%s_joint" % (name, pname), col)
         ob = make_mesh("%s_%s" % (name, pname), p, mat, col)
         if is_sr and pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
@@ -598,6 +599,6 @@ def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None):
 
     return dict(root=root, joints=joints, parts=parts, collection=col, height=data.get("height", 1.0),
                 type=data.get("rig", "R6"), root_part=data.get("root_part", "Torso"), data=data,
-                sr_faces_dir=_sr_faces_dir, school_romance=is_sr)
+                sr_faces_dir=_sr_faces_dir, school_romance=is_sr, face_source=sr_face_source)
 
 

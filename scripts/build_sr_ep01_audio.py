@@ -1,11 +1,22 @@
-"""Generate calm winter narration VO, cozy ambient winter piano + SFX mix, and timings.json for `ep01_warm_can`."""
+"""Generate calm winter narration VO, cozy ambient winter piano + SFX mix, and timings.json for `ep01_warm_can`.
+
+Voice priority:
+  1) ElevenLabs (`ELEVENLABS_API_KEY` env var -> high-quality narration, optional `ELEVENLABS_VOICE_ID`)
+  2) `edge-tts` (`en-US-AndrewNeural`)
+  3) `espeak-ng` / `espeak`
+  4) Resilient timing fallback (never crashes offline)
+
+Segment durations adapt automatically to `line_dur + 0.40s` pause (minimum 3.5s) so lines never clip.
+"""
 import argparse
 import asyncio
 import json
 import math
 import os
 import re
+import shutil
 import subprocess
+import urllib.request
 import wave
 
 import numpy as np
@@ -14,14 +25,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_CLIP = os.path.join(ROOT, "bounce", "clips", "ep01_warm_can")
 
 SR = 24000
-TOTAL_DUR = 21.0  # 6 segments x 3.5s = 21.0s
+BASE_SEG_DUR = 3.5
+LEAD_IN_S = 0.20
+TAIL_PAUSE_S = 0.40
 
-# (seg_idx, target_start_s, voice_text)
+# (seg_idx, voice_text)
 LINES = [
-    (0, 0.25, "December 30th. She forgot her gloves again."),
-    (1, 3.75, "I'm terrible at starting conversations..."),
-    (2, 7.25, "...so I let a warm can do it for me."),
-    (4, 14.30, "Turns out, winter isn't that cold after all."),
+    (0, "December 30th. She forgot her gloves again."),
+    (1, "I'm terrible at starting conversations..."),
+    (2, "...so I let a warm can do it for me."),
+    (4, "Turns out, winter isn't that cold after all."),
 ]
 
 
@@ -63,22 +76,97 @@ def _trim_silence(arr, thresh=0.015, pad_s=0.04):
     return arr[i0:i1]
 
 
-def _synth_winter_piano_bed(dur=TOTAL_DUR, sr=SR):
+def _synth_elevenlabs(text, mp3_path, wav_path):
+    api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if not api_key:
+        return None
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "pNInz6obpgDQGcFmaJgB").strip() or "pNInz6obpgDQGcFmaJgB"
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    payload = json.dumps({
+        "text": text,
+        "model_id": os.environ.get("ELEVENLABS_MODEL_ID", "eleven_multilingual_v2"),
+        "voice_settings": {"stability": 0.55, "similarity_boost": 0.78},
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={
+            "xi-api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "audio/mpeg",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            data = resp.read()
+        if len(data) < 512:
+            return None
+        with open(mp3_path, "wb") as f:
+            f.write(data)
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path, "-ar", str(SR), "-ac", "1", wav_path],
+            check=True,
+        )
+        return _read_wav_mono(wav_path)[0]
+    except Exception:
+        return None
+
+
+def _synth_tts_to_wav(text, wav_path, mp3_path, voice="en-US-AndrewNeural"):
+    """Try ElevenLabs (if ELEVENLABS_API_KEY), then edge-tts, then espeak-ng/espeak, else None."""
+    el_arr = _synth_elevenlabs(text, mp3_path, wav_path)
+    if el_arr is not None and len(el_arr) > 0:
+        return el_arr, "elevenlabs"
+
+    voices = []
+    for v in (voice, "en-US-GuyNeural", "en-US-BrianNeural", "en-US-AriaNeural"):
+        if v and v not in voices:
+            voices.append(v)
+    for vc in voices:
+        try:
+            asyncio.run(_tts_line(text, mp3_path, voice=vc))
+            if os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 512:
+                subprocess.run(
+                    ["ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path, "-ar", str(SR), "-ac", "1", wav_path],
+                    check=True,
+                )
+                return _read_wav_mono(wav_path)[0], "edge_tts"
+        except Exception:
+            continue
+
+    for espeak_cmd in ("espeak-ng", "espeak"):
+        if shutil.which(espeak_cmd):
+            try:
+                tmp_es = wav_path + ".es.wav"
+                subprocess.run([espeak_cmd, "-s", "152", "-p", "42", "-w", tmp_es, text], check=True)
+                subprocess.run(
+                    ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp_es, "-ar", str(SR), "-ac", "1", wav_path],
+                    check=True,
+                )
+                return _read_wav_mono(wav_path)[0], "espeak"
+            except Exception:
+                continue
+    return None, "timing_fallback"
+
+
+def _synth_winter_piano_bed(seg_windows, sr=SR):
     """Generate a gentle warm Rhodes/winter lo-fi piano progression + soft winter breeze (100% original)."""
+    dur = float(seg_windows[-1][1]) if seg_windows else 21.0
     n = int(round(dur * sr))
     t = np.arange(n, dtype=np.float32) / float(sr)
     bed = np.zeros(n, dtype=np.float32)
 
-    # Warm Fmaj7 -> Em7 -> Dm7 -> Cmaj7 progression (gentle anime winter ostinato)
-    chords = [
-        (0.0,  [174.61, 220.00, 261.63, 329.63]),  # Fmaj7
-        (3.5,  [164.81, 196.00, 246.94, 293.66]),  # Em7
-        (7.0,  [146.83, 174.61, 220.00, 261.63]),  # Dm7
-        (10.5, [130.81, 196.00, 246.94, 329.63]),  # Cmaj7 (emotional swell on Hana's smile!)
-        (14.0, [174.61, 220.00, 261.63, 329.63]),  # Fmaj7
-        (17.5, [130.81, 196.00, 246.94, 329.63]),  # Cmaj7 resolve
+    chord_voicings = [
+        [174.61, 220.00, 261.63, 329.63],  # Fmaj7
+        [164.81, 196.00, 246.94, 293.66],  # Em7
+        [146.83, 174.61, 220.00, 261.63],  # Dm7
+        [130.81, 196.00, 246.94, 329.63],  # Cmaj7
+        [174.61, 220.00, 261.63, 329.63],  # Fmaj7
+        [130.81, 196.00, 246.94, 329.63],  # Cmaj7 resolve
     ]
-    for c0, freqs in chords:
+    for win, freqs in zip(seg_windows, chord_voicings):
+        c0 = float(win[0])
         seg_mask = t >= c0
         dt = np.maximum(0.0, t - c0)
         env = np.exp(-dt * 0.62) * (1.0 - np.exp(-dt * 28.0))
@@ -94,10 +182,8 @@ def _synth_winter_piano_bed(dur=TOTAL_DUR, sr=SR):
             note_sum += tone * a_env
         bed[seg_mask] += 0.14 * note_sum[seg_mask] * env[seg_mask]
 
-    # Soft filtered winter breeze ambience
     rng = np.random.default_rng(30)
     wn = rng.normal(0.0, 1.0, n).astype(np.float32)
-    # Two-pass moving average lowpass for warm soft snow/wind hiss
     k = 28
     kernel = np.ones(k, dtype=np.float32) / float(k)
     wind = np.convolve(wn, kernel, mode="same")
@@ -105,50 +191,20 @@ def _synth_winter_piano_bed(dur=TOTAL_DUR, sr=SR):
     wind *= (0.045 + 0.015 * np.sin(2.0 * math.pi * 0.18 * t))
     bed += wind
 
-    # Delicate vending machine button click & warm can drop at Seg 01 (t~4.65s, t~5.25s)
-    for click_t, f0, dur_c, amp in ((4.65, 1180.0, 0.06, 0.18), (5.25, 420.0, 0.14, 0.22), (12.6, 880.0, 0.45, 0.09)):
+    s1_t0 = float(seg_windows[1][0]) if len(seg_windows) > 1 else 3.5
+    s3_t0 = float(seg_windows[3][0]) if len(seg_windows) > 3 else 10.5
+    for click_t, f0, dur_c, amp in (
+        (s1_t0 + 1.15, 1180.0, 0.06, 0.18),
+        (s1_t0 + 1.75, 420.0, 0.14, 0.22),
+        (s3_t0 + 2.10, 880.0, 0.45, 0.09),
+    ):
         m = (t >= click_t) & (t < click_t + dur_c)
         dt_c = t[m] - click_t
         bed[m] += amp * np.sin(2.0 * math.pi * f0 * dt_c) * np.exp(-dt_c / (dur_c * 0.25))
 
-    # Gentle fade in (0.3s) & fade out (1.2s)
     fade_in = np.minimum(1.0, t / 0.30)
     fade_out = np.minimum(1.0, np.maximum(0.0, (dur - t) / 1.20))
     return bed * fade_in * fade_out
-
-
-def _synth_tts_to_wav(text, wav_path, mp3_path, voice="en-US-AndrewNeural"):
-    """Try edge-tts (multi-voice), then espeak-ng/espeak, else return None for clean fallback."""
-    voices = []
-    for v in (voice, "en-US-GuyNeural", "en-US-BrianNeural", "en-US-AriaNeural"):
-        if v and v not in voices:
-            voices.append(v)
-    for vc in voices:
-        try:
-            asyncio.run(_tts_line(text, mp3_path, voice=vc))
-            if os.path.isfile(mp3_path) and os.path.getsize(mp3_path) > 512:
-                subprocess.run(
-                    ["ffmpeg", "-y", "-loglevel", "error", "-i", mp3_path, "-ar", str(SR), "-ac", "1", wav_path],
-                    check=True,
-                )
-                return _read_wav_mono(wav_path)[0]
-        except Exception:
-            continue
-
-    import shutil
-    for espeak_cmd in ("espeak-ng", "espeak"):
-        if shutil.which(espeak_cmd):
-            try:
-                tmp_es = wav_path + ".es.wav"
-                subprocess.run([espeak_cmd, "-s", "152", "-p", "42", "-w", tmp_es, text], check=True)
-                subprocess.run(
-                    ["ffmpeg", "-y", "-loglevel", "error", "-i", tmp_es, "-ar", str(SR), "-ac", "1", wav_path],
-                    check=True,
-                )
-                return _read_wav_mono(wav_path)[0]
-            except Exception:
-                continue
-    return None
 
 
 def build_audio(clip_dir=DEFAULT_CLIP, voice="en-US-AndrewNeural"):
@@ -156,36 +212,52 @@ def build_audio(clip_dir=DEFAULT_CLIP, voice="en-US-AndrewNeural"):
     tmp_dir = os.path.join(audio_dir, "_tts_tmp")
     os.makedirs(tmp_dir, exist_ok=True)
 
-    vo = np.zeros(int(round(TOTAL_DUR * SR)), dtype=np.float32)
-    words_all = []
-    times_all = []
-    line_ranges = []
-    line_spans = []
-    speech_segments = []
-    tts_mode = "edge_tts"
+    synth_lines = {}
+    used_engines = set()
+    seg_durs = [BASE_SEG_DUR] * 6
 
-    for li, (seg_idx, t_start, txt) in enumerate(LINES):
+    for li, (seg_idx, txt) in enumerate(LINES):
         mp3_p = os.path.join(tmp_dir, f"line_{li:02d}.mp3")
         wav_p = os.path.join(tmp_dir, f"line_{li:02d}.wav")
-        arr = _synth_tts_to_wav(txt, wav_p, mp3_p, voice=voice)
+        arr, eng = _synth_tts_to_wav(txt, wav_p, mp3_p, voice=voice)
+        used_engines.add(eng)
         if arr is not None and len(arr) > 0:
             arr = _trim_silence(arr, thresh=0.012, pad_s=0.03)
             pk = float(np.max(np.abs(arr))) if len(arr) else 1.0
             if pk > 1e-4:
                 arr = arr * (0.72 / pk)
-            max_len = int(round(3.15 * SR))
-            if len(arr) > max_len:
-                arr = arr[:max_len]
+            line_dur = len(arr) / float(SR)
+        else:
+            line_dur = max(1.6, 0.34 * len(txt.split()))
+        # Auto-extend segment duration when speech needs more than BASE_SEG_DUR so speech + 0.4s tail never clips
+        seg_durs[seg_idx] = max(BASE_SEG_DUR, round(LEAD_IN_S + line_dur + TAIL_PAUSE_S, 2))
+        synth_lines[seg_idx] = (txt, arr, line_dur)
+
+    seg_windows = []
+    cur_start = 0.0
+    for d in seg_durs:
+        seg_windows.append([round(cur_start, 3), round(cur_start + d, 3)])
+        cur_start += d
+    total_dur = round(cur_start, 3)
+
+    vo = np.zeros(int(round(total_dur * SR)), dtype=np.float32)
+    words_all = []
+    times_all = []
+    line_ranges = []
+    line_spans = []
+    speech_segments = []
+
+    for seg_idx, _ in LINES:
+        txt, arr, line_dur = synth_lines[seg_idx]
+        t_start = round(seg_windows[seg_idx][0] + LEAD_IN_S, 3)
+        if arr is not None and len(arr) > 0:
             i0 = int(round(t_start * SR))
             i1 = min(len(vo), i0 + len(arr))
             vo[i0:i1] = np.maximum(-0.95, np.minimum(0.95, vo[i0:i1] + arr[: i1 - i0]))
             t_end = round(i1 / float(SR), 3)
         else:
-            tts_mode = "timing_fallback"
-            est_dur = min(2.95, max(1.6, 0.34 * len(txt.split())))
-            t_end = round(min(TOTAL_DUR - 0.1, t_start + est_dur), 3)
+            t_end = round(min(seg_windows[seg_idx][1] - TAIL_PAUSE_S, t_start + line_dur), 3)
 
-        # Distribute word timestamps proportionally inside [t_start, t_end]
         tokens = [tok for tok in txt.strip().split() if tok]
         weights = [max(2.0, float(len(re.sub(r"[^a-zA-Z0-9]", "", w))) + 1.2) for w in tokens]
         tot_w = sum(weights) or 1.0
@@ -199,14 +271,13 @@ def build_audio(clip_dir=DEFAULT_CLIP, voice="en-US-AndrewNeural"):
             cur_t += wdur
         w1_idx = len(words_all)
         line_ranges.append([w0_idx, w1_idx])
-        line_spans.append([round(t_start, 3), t_end])
-        speech_segments.append({"seg_idx": seg_idx, "text": txt, "t0": round(t_start, 3), "t1": t_end})
+        line_spans.append([t_start, t_end])
+        speech_segments.append({"seg_idx": seg_idx, "text": txt, "t0": t_start, "t1": t_end})
 
     vo_path = os.path.join(audio_dir, "vo.wav")
     _write_wav_mono(vo_path, vo, SR)
 
-    bed = _synth_winter_piano_bed(TOTAL_DUR, SR)
-    # Soft sidechain ducking on piano bed whenever narrator speaks
+    bed = _synth_winter_piano_bed(seg_windows, SR)
     speech_mask = np.convolve((np.abs(vo) > 0.025).astype(np.float32), np.ones(int(0.25 * SR)) / (0.25 * SR), mode="same")
     duck = 1.0 - 0.42 * np.clip(speech_mask * 3.0, 0.0, 1.0)
     mix = np.clip(vo + bed * duck, -0.96, 0.96)
@@ -215,9 +286,11 @@ def build_audio(clip_dir=DEFAULT_CLIP, voice="en-US-AndrewNeural"):
 
     timings_path = os.path.join(clip_dir, "timings.json")
     timings_data = {
-        "duration": TOTAL_DUR,
+        "duration": total_dur,
         "fps": 24,
-        "lines": [x[2] for x in LINES],
+        "tts_engine": "+".join(sorted(used_engines)),
+        "seg_windows": seg_windows,
+        "lines": [x[1] for x in LINES],
         "line_ranges": line_ranges,
         "line_spans": line_spans,
         "speech_segments": speech_segments,
@@ -225,8 +298,13 @@ def build_audio(clip_dir=DEFAULT_CLIP, voice="en-US-AndrewNeural"):
         "times": times_all,
         "word_speakers": ["ren"] * len(words_all),
     }
-    json.dump(timings_data, open(timings_path, "w", encoding="utf-8"), indent=2)
-    print(f"Generated ep01_warm_can audio & timings: {vo_path}, {final_audio_path}, {timings_path} ({len(words_all)} words, {TOTAL_DUR}s)", flush=True)
+    with open(timings_path, "w", encoding="utf-8") as f:
+        json.dump(timings_data, f, indent=2)
+    print(
+        f"Generated ep01_warm_can audio & timings ({timings_data['tts_engine']}): "
+        f"{vo_path}, {final_audio_path}, {timings_path} ({len(words_all)} words, {total_dur}s)",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

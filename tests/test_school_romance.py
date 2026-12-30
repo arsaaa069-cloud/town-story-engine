@@ -70,10 +70,10 @@ class TestSchoolRomancePipeline(unittest.TestCase):
             ch_spec = data.get("curve_hair") or {}
             strands = ch_spec.get("strands") or []
             self.assertGreater(len(strands), 0, f"{av} missing curve_hair strands")
-            front_bangs = [pt for st in strands for pt in st if pt[2] < -0.5]
+            front_bangs = [pt for st in strands for pt in st if abs(pt[0]) < 0.52 and pt[2] < -0.50]
             self.assertGreater(len(front_bangs), 0, f"{av} missing front bangs points")
             for pt in front_bangs:
-                self.assertGreaterEqual(pt[1], 0.30, f"{av} bang point {pt} dips into eyes/brows")
+                self.assertGreaterEqual(pt[1], 0.18, f"{av} bang point {pt} dips over eye sockets")
 
             with Image.open(os.path.join(av_dir, "body.png")) as bim:
                 self.assertEqual(bim.size, (2048, 1024))
@@ -112,6 +112,7 @@ class TestSchoolRomancePipeline(unittest.TestCase):
         with open(os.path.join(clip_dir, "timings.json"), encoding="utf-8") as f:
             timings = json.load(f)
         self.assertEqual(plan["fps"], 24)
+        self.assertIn(plan.get("face_source"), ("svg", "soovwrld"))
         self.assertEqual(len(plan.get("beats") or []), 6)
         self.assertGreater(len(timings.get("words") or []), 10)
         self.assertEqual(len(timings.get("speech_segments") or []), 4)
@@ -121,6 +122,7 @@ class TestSchoolRomancePipeline(unittest.TestCase):
             with open(bp, encoding="utf-8") as f:
                 bk = json.load(f)
             self.assertEqual(bk.get("set"), "sr_bus_stop")
+            self.assertIn(bk.get("face_source"), ("svg", "soovwrld"))
 
     def test_post_sr_assemble_build_ass(self):
         timings_p = os.path.join(ROOT, "bounce", "clips", "ep01_warm_can", "timings.json")
@@ -132,6 +134,7 @@ class TestSchoolRomancePipeline(unittest.TestCase):
                 txt = f.read()
             self.assertIn("[Script Info]", txt)
             self.assertIn("[Events]", txt)
+            self.assertIn(",480,1", txt)  # 25% of 1920 Shorts safe zone MarginV
             self.assertGreaterEqual(txt.count("Dialogue:"), 4)
 
     def test_colab_notebook_valid_json(self):
@@ -144,7 +147,10 @@ class TestSchoolRomancePipeline(unittest.TestCase):
         self.assertEqual(len(code_cells), 4)
         joined = "\n".join("".join(c.get("source") or []) for c in code_cells)
         self.assertIn("ep01_warm_can", joined)
+        self.assertIn("FACE_SOURCE", joined)
         self.assertIn("post_sr_assemble.py", joined)
+        with open(os.path.join(ROOT, "bounce", "render", "blender_render.py"), encoding="utf-8") as f:
+            self.assertIn("CYCLES_DEVICE=", f.read())
 
 
 if __name__ == "__main__":

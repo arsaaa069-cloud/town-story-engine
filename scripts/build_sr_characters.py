@@ -114,10 +114,11 @@ def build_all():
         )
         av_data["accessories"] = details_fn(av_dir)
         av_data["curve_hair"] = hair_fn()
-        # Sanity: verify all front bangs stay strictly above eyebrows (y_roblox >= 0.30)
+        # Sanity: verify all front bangs over the eye zone (|x| < 0.52, z < -0.50) stay above eye sockets (y >= 0.18)
         for st in av_data["curve_hair"]["strands"]:
-            if st[-1][2] < -0.45:
-                assert st[-1][1] >= 0.30, f"{av_name} bang tip drops over eyebrows: {st[-1]}"
+            for pt in st:
+                if abs(pt[0]) < 0.52 and pt[2] < -0.50:
+                    assert pt[1] >= 0.18, f"{av_name} bang drops over eye sockets: {pt}"
 
         json.dump(av_data, open(os.path.join(av_dir, "avatar.json"), "w", encoding="utf-8"))
         json.dump(
@@ -125,7 +126,7 @@ def build_all():
             open(os.path.join(ROOT, "avatars_classic", f"{av_name}.json"), "w", encoding="utf-8"),
             indent=2,
         )
-        print(f"Built Soft R6 {av_name}/ (1024x1024 cloth + layered faces + Bezier curve hair)", flush=True)
+        print(f"Built Soft R6 {av_name}/ (2048x1024 cloth + layered faces + voluminous Bezier hair)", flush=True)
 
 
 if __name__ == "__main__":

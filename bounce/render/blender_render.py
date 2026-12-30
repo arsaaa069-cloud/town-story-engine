@@ -83,6 +83,7 @@ CINEMATIC = IS_NY_SET or IS_YU_SET or IS_SR_SET or CINEMATIC_EEVEE or (os.enviro
 FACE_3D = False if IS_YU_SET else (IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on")))
 if IS_SR_SET:
     FACE_3D = False
+SR_FACE_SOURCE = str((BATCH_MANIFEST.get("face_source") if BATCH_MODE else None) or data.get("face_source") or os.environ.get("FACE_SOURCE", "svg")).strip().lower()
 LIVING_ANIM = IS_CINE_SET or (os.environ.get("LIVING_ANIM", "0").strip().lower() in ("1", "true", "yes", "on"))
 if IS_SR_SET and not ENGINE_OVERRIDE:
     ENGINE_OVERRIDE = "CYCLES"
@@ -120,6 +121,8 @@ if ENGINE_OVERRIDE == "CYCLES":
             pass
     if CYCLES_DEVICE in ("AUTO", "OPTIX", "CUDA"):
         has_gpu = False
+        chosen_backend = "CPU"
+        chosen_devs = []
         try:
             cprefs = bpy.context.preferences.addons["cycles"].preferences
             pref_order = ("OPTIX", "CUDA") if CYCLES_DEVICE in ("AUTO", "OPTIX") else ("CUDA",)
@@ -129,17 +132,21 @@ if ENGINE_OVERRIDE == "CYCLES":
                     cprefs.get_devices()
                     _devs = [d for d in cprefs.devices if d.type in ("CUDA", "OPTIX")]
                     if _devs:
-                        for _d in _devs:
-                            _d.use = True
+                        for _d in cprefs.devices:
+                            _d.use = (_d.type in ("CUDA", "OPTIX"))
                         has_gpu = True
+                        chosen_backend = _backend
+                        chosen_devs = [d.name for d in _devs]
                         break
                 except Exception:
                     continue
         except Exception:
             has_gpu = False
         scene.cycles.device = "GPU" if has_gpu else "CPU"
+        print(f"CYCLES_DEVICE={scene.cycles.device} backend={chosen_backend} gpus={chosen_devs}", flush=True)
     else:
         scene.cycles.device = "CPU"
+        print("CYCLES_DEVICE=CPU backend=CPU gpus=[]", flush=True)
 else:
     for _ee_eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):  # strictly EEVEE Next / EEVEE
         try:
@@ -423,7 +430,7 @@ avatar_dirs = {}
 for name, avatar in ALL_ACTORS.items():
     cdir = os.path.join(ROOT, "assets", "avatars_classic", avatar)
     adir = cdir if os.path.isdir(cdir) and not os.environ.get("PAINTED") else os.path.join(ROOT, "assets", "avatars", avatar)
-    rig = rbx_import.import_avatar(adir, name, shiro_style=IS_YU_SET, school_romance=IS_SR_SET)
+    rig = rbx_import.import_avatar(adir, name, shiro_style=IS_YU_SET, school_romance=IS_SR_SET, face_source=SR_FACE_SOURCE)
     rig["root"].rotation_mode = "XYZ"
     rigs[name] = rig
     avatar_dirs[name] = adir
@@ -1355,7 +1362,7 @@ def face_image(fname, avatar_dir=None):
         norm_av = ""
         avatar_dir = None
     av_base = os.path.basename(norm_av) if norm_av else ""
-    use_anime = IS_YU_SET or (av_base in ("hero_bucket_yu", "maya", "father"))
+    use_anime = IS_YU_SET or (IS_SR_SET and SR_FACE_SOURCE == "soovwrld") or (av_base in ("hero_bucket_yu", "maya", "father"))
     key = (av_base if use_anime else (avatar_dir or ""), fname)
     if key not in face_imgs:
         p = ""
@@ -1886,11 +1893,18 @@ def _apply_dynamic_state(fr, t_now):
                     wpos = hhd.matrix_world @ Vector((0.68, 0.20, -0.04))
                     SR_CAN_ROOT.location = wpos
                     SR_CAN_ROOT.rotation_euler = (math.radians(14.0), math.radians(-18.0), 0.0)
-                elif cmode == "hana_hands" and "hana" in rigs and rigs["hana"]["parts"].get("Torso") is not None:
-                    htor = rigs["hana"]["parts"]["Torso"]
-                    wpos = htor.matrix_world @ Vector((0.0, 0.88, -0.08))
-                    SR_CAN_ROOT.location = wpos
-                    SR_CAN_ROOT.rotation_euler = (math.radians(8.0), 0.0, 0.0)
+                elif cmode == "hana_hands" and "hana" in rigs:
+                    _hparts = rigs["hana"]["parts"]
+                    _la = _hparts.get("Left Arm")
+                    _ra = _hparts.get("Right Arm")
+                    if _la is not None and _ra is not None:
+                        _p_l = _la.matrix_world @ Vector((0.0, 0.0, -0.76))
+                        _p_r = _ra.matrix_world @ Vector((0.0, 0.0, -0.76))
+                        SR_CAN_ROOT.location = 0.5 * (_p_l + _p_r) + Vector((0.0, 0.0, -0.02))
+                        SR_CAN_ROOT.rotation_euler = (math.radians(6.0), 0.0, 0.0)
+                    elif _hparts.get("Torso") is not None:
+                        SR_CAN_ROOT.location = _hparts["Torso"].matrix_world @ Vector((0.0, 1.35, -0.10))
+                        SR_CAN_ROOT.rotation_euler = (math.radians(8.0), 0.0, 0.0)
                 else:
                     hname = str(can_cfg.get("holder", "ren"))
                     if hname in rigs and rigs[hname]["parts"].get("Right Arm") is not None:
@@ -2026,11 +2040,13 @@ def _apply_frame(scn, *_):
             fn = st.get("face")
             if name in face_nodes:
                 node, orig = face_nodes[name]
-                base_expr = str(fn or "neutral")
+                _raw_fn = fn.get("eyes", "neutral") if isinstance(fn, dict) else (fn or "neutral")
+                _soov_map = {"shy_half": "worried", "shy": "worried", "surprised": "shock"}
+                base_expr = _soov_map.get(str(_raw_fn).lower(), str(_raw_fn))
                 blink_img = None
                 if char_kit.should_blink_2d(name, t_now, fps=float(data.get("fps", 24))):
                     blink_img = face_image("blink", avatar_dirs.get(name)) or face_image(f"{base_expr}_blink", avatar_dirs.get(name))
-                node.image = blink_img or (face_image(fn, avatar_dirs.get(name)) if fn else None) or orig
+                node.image = blink_img or (face_image(base_expr, avatar_dirs.get(name)) if base_expr else None) or orig
     _apply_dynamic_state(fr, t_now)
     bsets.update_effects(scn.frame_current, data, fr)
     bsets.update_cutaways(cpos, fr["cam"].get("target"))
