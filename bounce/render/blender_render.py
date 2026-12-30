@@ -2103,6 +2103,10 @@ def _apply_frame(scn, *_):
                 ob.hide_render = hide_z
                 ob.hide_viewport = hide_z
                 continue
+            if IS_EP02_SET and name == "hana" and ("skirt" in ob.name.lower() or "hem" in ob.name.lower()):
+                ob.hide_render = True
+                ob.hide_viewport = True
+                continue
             if ob.get("dyn_prop"):
                 continue
             ob.hide_render = False
@@ -2127,7 +2131,17 @@ def _apply_frame(scn, *_):
             g = st.get("girth", 0.0)
             BELLY[name].hide_render = (not vis) or g < 0.03
             BELLY[name].scale = (1.0 + 0.22 * g, 1.0 + 1.25 * g, 0.92 - 0.05 * g)
-        if name in FACE_RIGS:
+        if name in EP02_FACE_NODES:
+            _ef = EP02_FACE_NODES[name]
+            _expr_n = str((fr.get("faces") or {}).get(name) or st.get("face") or ("tired_calm" if name == "ren" else "neutral"))
+            _ex_node = _ef.get("expr")
+            if _ex_node is not None and _ef.get("dir"):
+                _ep = os.path.join(_ef["dir"], f"{_expr_n}.png")
+                if os.path.isfile(_ep):
+                    _cur_img = _ex_node.image
+                    if _cur_img is None or os.path.abspath(bpy.path.abspath(_cur_img.filepath)) != os.path.abspath(_ep):
+                        _ex_node.image = bpy.data.images.load(_ep, check_existing=True)
+        elif name in FACE_RIGS:
             _update_3d_face(name, st, t_now, i, cpos)
         elif name in SR_FACE_NODES:
             sr_f = SR_FACE_NODES[name]
@@ -2189,12 +2203,14 @@ def _is_los_blocker(ob):
     for rig in rigs.values():
         if ob.name in rig["collection"].objects:
             return False
+    if nm.startswith("static_env_"):
+        return False
     return any(k in nm for k in ("tree", "pine", "lamp", "sm", "snowm", "bench", "cc_", "stall", "bould", "ic_"))
 
 
 def _ensure_clear_los(cpos, target):
     """Raycast from camera to target; nudge cleanly aside/up if any static prop blocks the line of sight."""
-    if SET_NAME in ("ny_prison", "ny_abyss"):
+    if SET_NAME in ("ny_prison", "ny_abyss") or IS_EP02_SET:
         return cpos
     deps = bpy.context.evaluated_depsgraph_get()
     orig = Vector(cpos)
@@ -2271,28 +2287,7 @@ def _apply_ep02_blink_and_cam_noise(seg_frames, fps):
     # 1) Keyframe ep02_expr_tex image & ep02_blink_fac (ShaderNodeMix) with CONSTANT interpolation
     t0_seg = float(data.get("t0", 0.0))
     for _an, _info in EP02_FACE_NODES.items():
-        _ex = _info.get("expr")
         _bf = _info.get("blink_fac")
-        _fdir = _info.get("dir", "")
-        # Pick dominant expression from bake frames for this segment
-        _expr_name = "tired_calm" if _an == "ren" else "neutral"
-        _is_shock = False
-        for _fr in seg_frames:
-            _fe = (_fr.get("faces") or {}).get(_an)
-            if _fe:
-                _expr_name = str(_fe)
-                if _an == "hana" and "shock" in _expr_name.lower():
-                    _is_shock = True
-        if _ex is not None and _fdir:
-            _img_p = os.path.join(_fdir, f"{_expr_name}.png")
-            if not os.path.isfile(_img_p):
-                for _alt in ("neutral.png", "tired_calm.png"):
-                    _cand = os.path.join(_fdir, _alt)
-                    if os.path.isfile(_cand):
-                        _img_p = _cand
-                        break
-            if os.path.isfile(_img_p):
-                _ex.image = bpy.data.images.load(_img_p, check_existing=True)
         if _bf is None:
             continue
         _sock = _bf.outputs[0]
@@ -2300,28 +2295,28 @@ def _apply_ep02_blink_and_cam_noise(seg_frames, fps):
         _seed = 71 if _an == "ren" else 137
         _rng = random.Random(_seed + int(round(t0_seg * 10)))
         _blink_frames = set()
-        if not _is_shock:
-            # 3-frame closed blink every 3.2..4.8 seconds (global timeline consistent)
-            _step = int(round(fps_f * _rng.uniform(3.2, 4.8)))
-            _cur = int(round(fps_f * _rng.uniform(1.0, 2.6)))
-            while _cur + 2 <= n_f:
-                for _k in range(3):
+        # 3-frame closed blink every 3.2..4.8 seconds, suppressed strictly on shock frames!
+        _cur = int(round(fps_f * _rng.uniform(1.0, 2.6)))
+        while _cur + 2 <= n_f:
+            for _k in range(3):
+                _idx = _cur + _k - 1
+                _fr_face = str((seg_frames[_idx].get("faces") or {}).get(_an) or "").lower()
+                if not (_an == "hana" and "shock" in _fr_face):
                     _blink_frames.add(_cur + _k)
-                _cur += int(round(fps_f * _rng.uniform(3.2, 4.8)))
+            _cur += int(round(fps_f * _rng.uniform(3.2, 4.8)))
         for _fi in range(1, n_f + 1):
             _v = 1.0 if _fi in _blink_frames else 0.0
             _prev_v = 1.0 if (_fi - 1) in _blink_frames else 0.0
             if _fi == 1 or _v != _prev_v:
                 _sock.default_value = _v
                 _sock.keyframe_insert(data_path="default_value", frame=_fi)
-        # Force CONSTANT interpolation on all blink keyframes
         _nt = _bf.id_data
         for _fc in _iter_fcurves(getattr(_nt, "animation_data", None)):
             if _bf.name in _fc.data_path:
                 for _kp in _fc.keyframe_points:
                     _kp.interpolation = "CONSTANT"
 
-    # 2) Subtle handheld camera NOISE modifier on rotation_euler (skip during emotional slow push-in)
+    # 2) Subtle handheld camera NOISE modifier on rotation_euler (skip when disable_cam_noise is True)
     if not bool(data.get("disable_cam_noise", False)):
         for _fc in _iter_fcurves(getattr(cam, "animation_data", None)):
             if _fc.data_path == "rotation_euler":
@@ -2346,7 +2341,7 @@ def _keyframe_segment():
         raw_cpos = c["pos"]
         if cut_id not in los_cache:
             los_cache[cut_id] = _ensure_clear_los(raw_cpos, c["target"])
-        if CINEMATIC:
+        if CINEMATIC and not bool(data.get("disable_cam_noise", False)):
             dist_c = (Vector(raw_cpos) - Vector(c["target"])).length
             is_close = dist_c < 9.0
             sh_amp = 0.14 if SET_NAME == "ny_abyss" else (0.028 if is_close else 0.042)
@@ -2370,7 +2365,7 @@ def _keyframe_segment():
                 cpos = (raw_cpos[0] + sx_off, raw_cpos[1], raw_cpos[2] + sz_off)
             croll = c["roll"] + rl_off
         else:
-            cpos = raw_cpos
+            cpos = los_cache[cut_id]
             croll = c["roll"]
 
         cam.location = cpos
