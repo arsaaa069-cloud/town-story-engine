@@ -57,11 +57,14 @@ SAMPLES = int(opt("--samples", 16))
 BLUR = float(opt("--blur", 0.5))
 DOF = float(opt("--dof", 0))          # 0 = auto from the look, >0 fixed f-stop, <0 off
 FR = opt("--frames", None)
+START_FRAME = int(opt("--start-frame", 0))
+END_FRAME = int(opt("--end-frame", 0))
+SKIP_EXISTING = ("--skip-existing" in argv) or (os.environ.get("SKIP_EXISTING_FRAMES", "0").strip().lower() in ("1", "true", "yes", "on"))
 OUT_FORMAT = opt("--format", "mp4" if (BATCH_MODE or outdir.lower().endswith(".mp4")) else "png").lower()
 CINEMATIC_EEVEE = ("--cinematic-eevee" in argv) or (os.environ.get("CINEMATIC_EEVEE", "0").strip().lower() in ("1", "true", "yes", "on"))
 SAFE_EEVEE = ("--safe-eevee" in argv) or (os.environ.get("SAFE_EEVEE", "0").strip().lower() in ("1", "true", "yes", "on"))
 ENGINE_OVERRIDE = opt("--engine", os.environ.get("BLENDER_ENGINE", "")).strip().upper()
-CYCLES_DEVICE = opt("--cycles-device", os.environ.get("CYCLES_DEVICE", "CUDA")).strip().upper()
+CYCLES_DEVICE = opt("--cycles-device", os.environ.get("CYCLES_DEVICE", "AUTO")).strip().upper()
 FAST_EEVEE = (("--fast-eevee" in argv) or (os.environ.get("FAST_EEVEE", "0") == "1")) and (not CINEMATIC_EEVEE)
 QUALITY = opt("--quality", "auto")
 if QUALITY == "auto":
@@ -77,7 +80,10 @@ _LOOK_ARG = (BATCH_MANIFEST.get("look") if (BATCH_MODE and BATCH_MANIFEST.get("l
 LOOK = bsets.look_for(SET_NAME, _LOOK_ARG)
 IS_NY_SET = str(SET_NAME).startswith("ny_")
 IS_YU_SET = str(SET_NAME).startswith("yu_")
-IS_SR_SET = str(SET_NAME).startswith("sr_") or str(SET_NAME) == "env_winter_bus_stop"
+IS_EP02_SET = str(SET_NAME).startswith("ep02_") or bool(data.get("ep02"))
+IS_SR_SET = str(SET_NAME).startswith("sr_") or str(SET_NAME) == "env_winter_bus_stop" or IS_EP02_SET
+if IS_EP02_SET:
+    os.environ["EP02_MODE"] = "1"
 IS_CINE_SET = IS_NY_SET or IS_YU_SET or IS_SR_SET
 CINEMATIC = IS_NY_SET or IS_YU_SET or IS_SR_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
 FACE_3D = False if IS_YU_SET else (IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on")))
@@ -103,26 +109,33 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 if ENGINE_OVERRIDE == "CYCLES":
     scene.render.engine = "CYCLES"
+    scene.render.use_motion_blur = False
+    scene.render.use_persistent_data = True
     scene.cycles.samples = SAMPLES
     scene.cycles.use_denoising = True
     for _c_attr, _c_val in (
-        ("denoiser", "OPENIMAGEDENOISE"),
-        ("denoising_input_passes", "RGB_ALBEDO_NORMAL"),
         ("use_adaptive_sampling", True),
-        ("adaptive_threshold", 0.03),
+        ("adaptive_threshold", 0.045),
+        ("adaptive_min_samples", 4),
+        ("sample_clamp_indirect", 6.0),
+        ("caustics_reflective", False),
+        ("caustics_refractive", False),
         ("max_bounces", 6),
         ("diffuse_bounces", 2),
-        ("glossy_bounces", 3),
+        ("glossy_bounces", 2),
         ("transmission_bounces", 4),
+        ("transparent_max_bounces", 8),
+        ("denoising_input_passes", "RGB_ALBEDO_NORMAL"),
     ):
         try:
             setattr(scene.cycles, _c_attr, _c_val)
         except Exception:
             pass
+    has_gpu = False
+    chosen_backend = "CPU"
+    chosen_denoiser = "OPENIMAGEDENOISE"
+    chosen_devs = []
     if CYCLES_DEVICE in ("AUTO", "OPTIX", "CUDA"):
-        has_gpu = False
-        chosen_backend = "CPU"
-        chosen_devs = []
         try:
             cprefs = bpy.context.preferences.addons["cycles"].preferences
             pref_order = ("OPTIX", "CUDA") if CYCLES_DEVICE in ("AUTO", "OPTIX") else ("CUDA",)
@@ -133,20 +146,34 @@ if ENGINE_OVERRIDE == "CYCLES":
                     _devs = [d for d in cprefs.devices if d.type in ("CUDA", "OPTIX")]
                     if _devs:
                         for _d in cprefs.devices:
-                            _d.use = (_d.type in ("CUDA", "OPTIX"))
+                            _d.use = (_d.type == _backend) or (_backend == "OPTIX" and _d.type == "OPTIX")
+                        if not any(d.use for d in _devs):
+                            for _d in _devs:
+                                _d.use = True
                         has_gpu = True
                         chosen_backend = _backend
-                        chosen_devs = [d.name for d in _devs]
+                        chosen_devs = [d.name for d in _devs if d.use]
                         break
                 except Exception:
                     continue
         except Exception:
             has_gpu = False
-        scene.cycles.device = "GPU" if has_gpu else "CPU"
-        print(f"CYCLES_DEVICE={scene.cycles.device} backend={chosen_backend} gpus={chosen_devs}", flush=True)
+    scene.cycles.device = "GPU" if has_gpu else "CPU"
+    # Try OptiX denoiser when on OPTIX backend; auto-fallback to OIDN if unavailable
+    if has_gpu and chosen_backend == "OPTIX":
+        try:
+            scene.cycles.denoiser = "OPTIX"
+            chosen_denoiser = "OPTIX"
+        except Exception:
+            scene.cycles.denoiser = "OPENIMAGEDENOISE"
+            chosen_denoiser = "OPENIMAGEDENOISE"
     else:
-        scene.cycles.device = "CPU"
-        print("CYCLES_DEVICE=CPU backend=CPU gpus=[]", flush=True)
+        try:
+            scene.cycles.denoiser = "OPENIMAGEDENOISE"
+        except Exception:
+            pass
+        chosen_denoiser = "OPENIMAGEDENOISE"
+    print(f"CYCLES_DEVICE={scene.cycles.device} backend={chosen_backend} denoiser={chosen_denoiser} gpus={chosen_devs}", flush=True)
 else:
     for _ee_eng in ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE"):  # strictly EEVEE Next / EEVEE
         try:
@@ -973,21 +1000,22 @@ if "hero" in rigs:
             _spob["dyn_prop"] = True
             HERO_SPIKES.append(_spob)
 
-# Delicate translucent cold breath wisp (3.5x smaller, low alpha, shifted off mouth so NEVER blocks eyes/face!)
+# Delicate translucent cold breath wisp (shifted off mouth so NEVER blocks eyes/face!)
 BREATH_PUFFS = {}
-_br_mat = bsets.emit_mat("ny_breath_m", "#e8f6ff", 0.16, alpha=0.10)
+_br_mat = bsets.emit_mat("ny_breath_m", "#eef8ff", 0.34 if IS_EP02_SET else 0.16, alpha=0.15 if IS_EP02_SET else 0.10)
 try:
     _br_mat.surface_render_method = "BLENDED"
 except Exception:
     pass
-for _an in ("hero", "leo", "kid"):
+for _an in ("hero", "leo", "kid", "ren", "hana"):
     if _an not in rigs or rigs[_an]["parts"].get("Head") is None:
         continue
-    _hd = rigs[_an]["parts"]["Head"]
+    _use_joint = (_an in ("ren", "hana")) and (rigs[_an]["joints"].get("Head") is not None)
+    _hd = rigs[_an]["joints"]["Head"] if _use_joint else rigs[_an]["parts"]["Head"]
     _col = rigs[_an]["collection"]
     _me = bpy.data.meshes.new(f"{_an}_breath")
     _bm = bmesh.new()
-    bmesh.ops.create_uvsphere(_bm, u_segments=8, v_segments=6, radius=0.068)
+    bmesh.ops.create_uvsphere(_bm, u_segments=8, v_segments=6, radius=0.075 if _use_joint else 0.068)
     _bm.to_mesh(_me)
     _bm.free()
     for _p in _me.polygons:
@@ -996,11 +1024,108 @@ for _an in ("hero", "leo", "kid"):
     _bob = bpy.data.objects.new(f"{_an}_breath", _me)
     _col.objects.link(_bob)
     _bob.parent = _hd
-    _bob.location = (0.22, 0.96, -0.34)
+    _bob.location = (0.04, 0.62, 0.24) if _use_joint else (0.22, 0.96, -0.34)
     _bob.visible_shadow = False
     _bob.hide_render = True
     _bob["dyn_prop"] = True
     BREATH_PUFFS[_an] = _bob
+
+# ep02: exact approved classic R6 scale, scarf drop, hidden cardigan nub, 0.91x Head X/Y, rigid hair-to-Head_joint lock
+if IS_EP02_SET:
+    _ep02_ren_sc = 1.75 / 5.305
+    _ep02_hana_sc = _ep02_ren_sc * 0.89
+    for _an in ("ren", "hana"):
+        if _an not in rigs:
+            continue
+        _rig = rigs[_an]
+        _sc = _ep02_ren_sc if _an == "ren" else _ep02_hana_sc
+        _rig["root"].scale = (_sc, _sc, _sc)
+        for _ln in ("Left Leg", "Right Leg"):
+            if _ln in _rig["joints"]:
+                _rig["joints"][_ln].location.z += 0.04
+        _hj = _rig["joints"].get("Head")
+        _saved_rr = tuple(_rig["root"].rotation_euler)
+        _saved_hr = tuple(_hj.rotation_euler) if _hj is not None else (0.0, 0.0, 0.0)
+        _rig["root"].rotation_euler = (0.0, 0.0, 0.0)
+        if _hj is not None:
+            _hj.rotation_euler = (0.0, 0.0, 0.0)
+        _hair_anc = None
+        _hair_me = None
+        for _ho in _rig["collection"].objects:
+            _nl = _ho.name.lower()
+            if _an == "ren":
+                if "headphone" in _nl:
+                    _ho.location.z += 0.14
+                    _ho.location.y += 0.08
+                    _ho.scale = (0.80, 0.84, 0.82)
+                elif "collar" in _nl:
+                    _ho.scale = (0.94, 0.94, 1.0)
+            else:
+                if "hana_scarf" in _nl:
+                    _ho.location.z -= 0.16
+                elif "skirt" in _nl or "hem" in _nl:
+                    _ho.hide_render = True
+                    _ho.hide_viewport = True
+                    _ho.scale = (0.001, 0.001, 0.001)
+            if "glb_head_anchor" in _nl or "ep02_face_cap" in _nl:
+                _ho.scale = (0.91, 0.91, 1.0)
+            if "glb_hair_anchor" in _nl:
+                _hair_anc = _ho
+            elif "hair" in _nl and _ho.type == "MESH":
+                _hair_me = _ho
+        if _hj is not None and _hair_anc is not None and _hair_me is not None:
+            for _ob_c in (_hair_anc, _hair_me):
+                try:
+                    _ob_c.animation_data_clear()
+                except Exception:
+                    pass
+                _ad_c = getattr(_ob_c, "animation_data", None)
+                if _ad_c and getattr(_ad_c, "drivers", None):
+                    for _dr in list(_ad_c.drivers):
+                        _ad_c.drivers.remove(_dr)
+            _base_hs = 0.90 if _an == "ren" else 0.74
+            _hair_anc.scale = (_base_hs, _base_hs, _base_hs)
+            if _an == "hana":
+                _inv_sc = 1.0 / max(1e-4, _rig["root"].scale.x)
+                _hair_anc.location.x = -0.038 * _inv_sc
+                _hair_anc.location.z = 0.26 + (0.010 * _inv_sc)
+            bpy.context.view_layer.update()
+            _mw = _hair_anc.matrix_world.copy()
+            _hair_anc.parent = _hj
+            _hair_anc.matrix_parent_inverse = _hj.matrix_world.inverted()
+            _hair_anc.matrix_world = _mw
+            print(
+                f"[EP02_HAIR_LOCK:{_an}] parent={_hair_anc.parent.name} "
+                f"loc={tuple(round(v, 3) for v in _hair_anc.location)} "
+                f"scale={tuple(round(v, 3) for v in _hair_anc.scale)}",
+                flush=True,
+            )
+        _rig["root"].rotation_euler = _saved_rr
+        if _hj is not None:
+            _hj.rotation_euler = _saved_hr
+        bpy.context.view_layer.update()
+
+EP02_FACE_NODES = {}
+if IS_EP02_SET:
+    for _an, _rig in rigs.items():
+        _hd = _rig["parts"].get("Head")
+        if _hd is None:
+            continue
+        for _sl in _hd.material_slots:
+            if not (_sl.material and _sl.material.node_tree):
+                continue
+            _ns = _sl.material.node_tree.nodes
+            _ex = _ns.get("ep02_expr_tex")
+            _bf = _ns.get("ep02_blink_fac")
+            if _ex is not None or _bf is not None:
+                _sr_char = _an if _an in ("ren", "hana") else _an.replace("sr_", "")
+                EP02_FACE_NODES[_an] = {
+                    "dir": os.path.join(ROOT, "assets", "faces_ep02", _sr_char),
+                    "expr": _ex,
+                    "blink_fac": _bf,
+                    "orig": _ex.image if _ex else None,
+                }
+                break
 
 # ------------------------------------------------------------------ audio envelope for lip-sync
 def _load_vo_envelope(bake_file, fps, n_frames, vo_path_arg="", t0_arg=None):
@@ -2123,6 +2248,92 @@ def _set_linear_interp(target_objs):
                                     kp.interpolation = "LINEAR"
 
 
+def _iter_fcurves(ad):
+    if not (ad and ad.action):
+        return
+    try:
+        for fc in ad.action.fcurves:
+            yield fc
+    except AttributeError:
+        for layer in ad.action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    for fc in bag.fcurves:
+                        yield fc
+
+
+def _apply_ep02_blink_and_cam_noise(seg_frames, fps):
+    """Apply ep02 CONSTANT 3-frame blink keyframes (every 3-5s, off on Hana shock) and subtle camera NOISE rotation."""
+    n_f = len(seg_frames)
+    if n_f <= 0:
+        return
+    fps_f = max(12.0, float(fps or 24))
+    # 1) Keyframe ep02_expr_tex image & ep02_blink_fac (ShaderNodeMix) with CONSTANT interpolation
+    t0_seg = float(data.get("t0", 0.0))
+    for _an, _info in EP02_FACE_NODES.items():
+        _ex = _info.get("expr")
+        _bf = _info.get("blink_fac")
+        _fdir = _info.get("dir", "")
+        # Pick dominant expression from bake frames for this segment
+        _expr_name = "tired_calm" if _an == "ren" else "neutral"
+        _is_shock = False
+        for _fr in seg_frames:
+            _fe = (_fr.get("faces") or {}).get(_an)
+            if _fe:
+                _expr_name = str(_fe)
+                if _an == "hana" and "shock" in _expr_name.lower():
+                    _is_shock = True
+        if _ex is not None and _fdir:
+            _img_p = os.path.join(_fdir, f"{_expr_name}.png")
+            if not os.path.isfile(_img_p):
+                for _alt in ("neutral.png", "tired_calm.png"):
+                    _cand = os.path.join(_fdir, _alt)
+                    if os.path.isfile(_cand):
+                        _img_p = _cand
+                        break
+            if os.path.isfile(_img_p):
+                _ex.image = bpy.data.images.load(_img_p, check_existing=True)
+        if _bf is None:
+            continue
+        _sock = _bf.outputs[0]
+        _sock.default_value = 0.0
+        _seed = 71 if _an == "ren" else 137
+        _rng = random.Random(_seed + int(round(t0_seg * 10)))
+        _blink_frames = set()
+        if not _is_shock:
+            # 3-frame closed blink every 3.2..4.8 seconds (global timeline consistent)
+            _step = int(round(fps_f * _rng.uniform(3.2, 4.8)))
+            _cur = int(round(fps_f * _rng.uniform(1.0, 2.6)))
+            while _cur + 2 <= n_f:
+                for _k in range(3):
+                    _blink_frames.add(_cur + _k)
+                _cur += int(round(fps_f * _rng.uniform(3.2, 4.8)))
+        for _fi in range(1, n_f + 1):
+            _v = 1.0 if _fi in _blink_frames else 0.0
+            _prev_v = 1.0 if (_fi - 1) in _blink_frames else 0.0
+            if _fi == 1 or _v != _prev_v:
+                _sock.default_value = _v
+                _sock.keyframe_insert(data_path="default_value", frame=_fi)
+        # Force CONSTANT interpolation on all blink keyframes
+        _nt = _bf.id_data
+        for _fc in _iter_fcurves(getattr(_nt, "animation_data", None)):
+            if _bf.name in _fc.data_path:
+                for _kp in _fc.keyframe_points:
+                    _kp.interpolation = "CONSTANT"
+
+    # 2) Subtle handheld camera NOISE modifier on rotation_euler (skip during emotional slow push-in)
+    if not bool(data.get("disable_cam_noise", False)):
+        for _fc in _iter_fcurves(getattr(cam, "animation_data", None)):
+            if _fc.data_path == "rotation_euler":
+                for _m in list(_fc.modifiers):
+                    if _m.type == "NOISE":
+                        _fc.modifiers.remove(_m)
+                _nm = _fc.modifiers.new(type="NOISE")
+                _nm.scale = 22.0 + (_fc.array_index * 4.0)
+                _nm.strength = 0.010 if _fc.array_index != 2 else 0.006
+                _nm.phase = 1.7 * (_fc.array_index + 1) + t0_seg
+
+
 def _keyframe_segment():
     dof_log = []
     shakes = data.get("shake") or []
@@ -2365,6 +2576,8 @@ def _render_one_segment(seg_bake_path, seg_out_target, seg_idx=None, vo_path_arg
                 HOLE_Z[(_n, _fi + 1)] = _ground_z(_st["loc"][0], _st["loc"][1])
     _new_objs = [o for o in bpy.data.objects if o.name not in BASE_OBJ_NAMES]
     _set_linear_interp(ANIM_RESET_OBJS + _new_objs)
+    if IS_EP02_SET:
+        _apply_ep02_blink_and_cam_noise(frames, data.get("fps", 24))
 
     if OUT_FORMAT == "mp4":
         out_mp4 = seg_out_target if seg_out_target.lower().endswith(".mp4") else os.path.join(seg_out_target, "segment.mp4")
@@ -2380,9 +2593,28 @@ def _render_one_segment(seg_bake_path, seg_out_target, seg_idx=None, vo_path_arg
         scene.render.use_file_extension = True
         final_target = seg_out_target
 
+    if START_FRAME > 0:
+        scene.frame_start = max(scene.frame_start, START_FRAME)
+    if END_FRAME > 0:
+        scene.frame_end = min(scene.frame_end, END_FRAME)
     n_rend = max(1, scene.frame_end - scene.frame_start + 1)
     t_ren0 = _t.perf_counter()
-    bpy.ops.render.render(animation=True)
+    if OUT_FORMAT != "mp4" and SKIP_EXISTING:
+        skipped = 0
+        rendered_cnt = 0
+        for _fi in range(scene.frame_start, scene.frame_end + 1):
+            _out_p = os.path.join(seg_out_target, f"{_fi:04d}.png")
+            if os.path.isfile(_out_p) and os.path.getsize(_out_p) > 1024:
+                skipped += 1
+                continue
+            scene.frame_set(_fi)
+            scene.render.filepath = _out_p
+            scene.render.use_file_extension = False
+            bpy.ops.render.render(write_still=True)
+            rendered_cnt += 1
+        print(f"SKIP_EXISTING_STATS rendered={rendered_cnt} skipped={skipped}", flush=True)
+    else:
+        bpy.ops.render.render(animation=True)
     dt_ren = _t.perf_counter() - t_ren0
     dt = _t.perf_counter() - t_seg0
     if seg_idx is not None:

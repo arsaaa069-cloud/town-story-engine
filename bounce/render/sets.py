@@ -1110,6 +1110,9 @@ def build(name, scene, look=None):
     elif base == "env_winter_bus_stop":
         import env_winter_bus_stop
         env_winter_bus_stop.build(rng, lk)
+    elif base == "ep02_winter_street":
+        import env_ep02_winter
+        env_ep02_winter.build(rng, lk)
     elif os.path.exists(os.path.join(HERE, "setlib", base + ".py")):
         # saved sets: render/setlib/<name>.py with build(rng, lk) (+ <name>.json metadata for core/setinfo.py)
         import importlib.util
