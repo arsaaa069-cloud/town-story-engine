@@ -641,8 +641,57 @@ def _apply_actor_spec(name, spec, u, t, scales):
         joints = dict(joints or _idle_joints(t, phase=ph))
         for jk, jv in spec["joints"].items():
             joints[jk] = [float(x) for x in jv]
+    if spec.get("joints_deg_kfs"):
+        joints = dict(joints or _idle_joints(t, phase=ph))
+        for jk, kfs in spec["joints_deg_kfs"].items():
+            if not kfs:
+                continue
+            if u <= kfs[0][0]:
+                e_deg = kfs[0][1]
+            elif u >= kfs[-1][0]:
+                e_deg = kfs[-1][1]
+            else:
+                e_deg = kfs[-1][1]
+                for ki in range(len(kfs) - 1):
+                    u0, v0 = float(kfs[ki][0]), kfs[ki][1]
+                    u1, v1 = float(kfs[ki + 1][0]), kfs[ki + 1][1]
+                    if u <= u1:
+                        tt = _smoothstep((u - u0) / max(1e-6, u1 - u0))
+                        e_deg = [_lerp(v0[m], v1[m], tt) for m in range(3)]
+                        break
+            joints[jk] = [math.radians(float(x)) for x in e_deg]
+    if spec.get("face_kfs"):
+        fkfs = spec["face_kfs"]
+        chosen_f = fkfs[0][1]
+        for fu, fv in fkfs:
+            if u >= float(fu):
+                chosen_f = fv
+        face = chosen_f
 
     out_a = _pose_actor_dict(loc, yaw, joints=joints, face=face, vis=True, scale=sc, lock_pos=lock_pos)
+    if "blush_alpha" in spec:
+        ba = spec["blush_alpha"]
+        out_a["blush_alpha"] = round(_eval_keyframes(ba, u, 0.35), 4) if isinstance(ba, list) else float(ba)
+    if "pupil_offset" in spec:
+        po = spec["pupil_offset"]
+        if isinstance(po, list) and po and isinstance(po[0], (list, tuple)) and len(po[0]) == 2 and isinstance(po[0][1], (list, tuple)):
+            # [(u0, [ox0, oy0]), (u1, [ox1, oy1]), ...]
+            p_out = po[-1][1]
+            if u <= po[0][0]:
+                p_out = po[0][1]
+            else:
+                for ki in range(len(po) - 1):
+                    u0, v0 = float(po[ki][0]), po[ki][1]
+                    u1, v1 = float(po[ki + 1][0]), po[ki + 1][1]
+                    if u <= u1:
+                        tt = _smoothstep((u - u0) / max(1e-6, u1 - u0))
+                        p_out = [_lerp(float(v0[0]), float(v1[0]), tt), _lerp(float(v0[1]), float(v1[1]), tt)]
+                        break
+            out_a["pupil_offset"] = [round(float(p_out[0]), 5), round(float(p_out[1]), 5)]
+        elif isinstance(po, list) and len(po) == 1 and isinstance(po[0], (list, tuple)):
+            out_a["pupil_offset"] = [float(po[0][0]), float(po[0][1])]
+        else:
+            out_a["pupil_offset"] = [float(po[0]), float(po[1])]
     if pose in ("sit_hug", "slip_fall", "fall_back", "climb_out"):
         out_a["pose_tag"] = pose
     return out_a
@@ -852,11 +901,19 @@ def apply_to_bake(bake_data, dir_spec, timings=None, seg_t0=0.0):
             fr["fx_state"] = fx_state_cfg
         if key_light_cfg is not None:
             fr["key_light"] = key_light_cfg
-        for _yk in ("umbrella", "porch_door", "rain_vis", "cry", "tears", "act"):
+        for _yk in ("umbrella", "porch_door", "rain_vis", "cry", "tears", "act", "cocoa_can", "bus_approach"):
             if _yk in dir_spec:
                 _yv = dir_spec[_yk]
                 if isinstance(_yv, dict):
-                    fr[_yv.get("_k", _yk)] = dict(_yv)
+                    _out_d = dict(_yv)
+                    if _yk == "cocoa_can" and "vis_u" in _out_d:
+                        u_lo, u_hi = float(_out_d["vis_u"][0]), float(_out_d["vis_u"][1])
+                        _out_d["vis"] = (u_lo <= u <= u_hi)
+                    if _yk == "bus_approach" and "x_kfs" in _out_d:
+                        _out_d["x"] = _eval_keyframes(_out_d["x_kfs"], u, -36.0)
+                    if _yk == "bus_approach" and "energy_kfs" in _out_d:
+                        _out_d["energy"] = _eval_keyframes(_out_d["energy_kfs"], u, 1.0)
+                    fr[_out_d.get("_k", _yk)] = _out_d
                 else:
                     fr[_yk] = _yv
         if "porch_light" in dir_spec:

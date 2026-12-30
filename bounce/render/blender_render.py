@@ -77,10 +77,15 @@ _LOOK_ARG = (BATCH_MANIFEST.get("look") if (BATCH_MODE and BATCH_MANIFEST.get("l
 LOOK = bsets.look_for(SET_NAME, _LOOK_ARG)
 IS_NY_SET = str(SET_NAME).startswith("ny_")
 IS_YU_SET = str(SET_NAME).startswith("yu_")
-IS_CINE_SET = IS_NY_SET or IS_YU_SET
-CINEMATIC = IS_NY_SET or IS_YU_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
+IS_SR_SET = str(SET_NAME).startswith("sr_") or str(SET_NAME) == "env_winter_bus_stop"
+IS_CINE_SET = IS_NY_SET or IS_YU_SET or IS_SR_SET
+CINEMATIC = IS_NY_SET or IS_YU_SET or IS_SR_SET or CINEMATIC_EEVEE or (os.environ.get("CINEMATIC", "0").strip().lower() in ("1", "true", "yes", "on"))
 FACE_3D = False if IS_YU_SET else (IS_NY_SET or (os.environ.get("FACE_3D", "0").strip().lower() in ("1", "true", "yes", "on")))
+if IS_SR_SET:
+    FACE_3D = False
 LIVING_ANIM = IS_CINE_SET or (os.environ.get("LIVING_ANIM", "0").strip().lower() in ("1", "true", "yes", "on"))
+if IS_SR_SET and not ENGINE_OVERRIDE:
+    ENGINE_OVERRIDE = "CYCLES"
 if BATCH_MODE:
     ALL_ACTORS = {}
     for _a, _av in (BATCH_MANIFEST.get("actors") or {}).items():
@@ -99,19 +104,40 @@ if ENGINE_OVERRIDE == "CYCLES":
     scene.render.engine = "CYCLES"
     scene.cycles.samples = SAMPLES
     scene.cycles.use_denoising = True
-    if CYCLES_DEVICE == "CUDA":
+    for _c_attr, _c_val in (
+        ("denoiser", "OPENIMAGEDENOISE"),
+        ("denoising_input_passes", "RGB_ALBEDO_NORMAL"),
+        ("use_adaptive_sampling", True),
+        ("adaptive_threshold", 0.03),
+        ("max_bounces", 6),
+        ("diffuse_bounces", 2),
+        ("glossy_bounces", 3),
+        ("transmission_bounces", 4),
+    ):
+        try:
+            setattr(scene.cycles, _c_attr, _c_val)
+        except Exception:
+            pass
+    if CYCLES_DEVICE in ("AUTO", "OPTIX", "CUDA"):
+        has_gpu = False
         try:
             cprefs = bpy.context.preferences.addons["cycles"].preferences
-            cprefs.compute_device_type = "CUDA"
-            cprefs.get_devices()
-            has_gpu = False
-            for _dev in cprefs.devices:
-                if _dev.type in ("CUDA", "OPTIX"):
-                    _dev.use = True
-                    has_gpu = True
-            scene.cycles.device = "GPU" if has_gpu else "CPU"
+            pref_order = ("OPTIX", "CUDA") if CYCLES_DEVICE in ("AUTO", "OPTIX") else ("CUDA",)
+            for _backend in pref_order:
+                try:
+                    cprefs.compute_device_type = _backend
+                    cprefs.get_devices()
+                    _devs = [d for d in cprefs.devices if d.type in ("CUDA", "OPTIX")]
+                    if _devs:
+                        for _d in _devs:
+                            _d.use = True
+                        has_gpu = True
+                        break
+                except Exception:
+                    continue
         except Exception:
-            scene.cycles.device = "CPU"
+            has_gpu = False
+        scene.cycles.device = "GPU" if has_gpu else "CPU"
     else:
         scene.cycles.device = "CPU"
 else:
@@ -236,17 +262,29 @@ elif (not FAST_EEVEE) and (not DISABLE_RT) and (not SAFE_EEVEE):
     except Exception:
         pass
 
-# Color management: AgX Medium High Contrast (yu_* Shiro) / High Contrast (ny_*), Standard for legacy clips
+# Color management: AgX (with safe Filmic fallback) for CINEMATIC, Standard for legacy clips
 if CINEMATIC:
-    scene.view_settings.view_transform = "AgX"
-    _agx_looks = ("AgX - Medium High Contrast", "AgX - High Contrast", "AgX - Punchy", "None") if IS_YU_SET else ("AgX - High Contrast", "AgX - Medium High Contrast", "AgX - Punchy", "None")
-    for _lk in _agx_looks:
+    _vt_ok = False
+    for _vt in ("AgX", "Filmic", "Standard"):
+        try:
+            scene.view_settings.view_transform = _vt
+            _vt_ok = True
+            break
+        except Exception:
+            continue
+    if _vt_ok and scene.view_settings.view_transform == "AgX":
+        _looks = ("AgX - Medium High Contrast", "AgX - High Contrast", "AgX - Punchy", "None") if (IS_YU_SET or IS_SR_SET) else ("AgX - High Contrast", "AgX - Medium High Contrast", "AgX - Punchy", "None")
+    elif _vt_ok and scene.view_settings.view_transform == "Filmic":
+        _looks = ("Filmic - Medium High Contrast", "Filmic - High Contrast", "None")
+    else:
+        _looks = ("None",)
+    for _lk in _looks:
         try:
             scene.view_settings.look = _lk
             break
         except Exception:
             continue
-    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.0 if IS_YU_SET else 0.38))
+    scene.view_settings.exposure = float(LOOK.get("agx_exposure", 0.0 if (IS_YU_SET or IS_SR_SET) else 0.38))
 else:
     scene.view_settings.view_transform = "Standard"
     scene.view_settings.look = "None"
@@ -328,13 +366,15 @@ HERO_RIM = None
 if CINEMATIC and HERO_NAME is not None:
     _rld = bpy.data.lights.new("hero_rim_light", type="POINT")
     _is_yu_act2 = IS_YU_SET and (LOOK.get("name") == "overcast" or SET_NAME == "yu_memorial" or LOOK.get("night"))
-    _rld.energy = (440.0 if IS_YU_SET else (380.0 if SET_NAME != "ny_prison" else 420.0))
-    if IS_YU_SET:
+    _rld.energy = (180.0 if IS_SR_SET else (440.0 if IS_YU_SET else (380.0 if SET_NAME != "ny_prison" else 420.0)))
+    if IS_SR_SET:
+        _rim_col = "#9bc2ff"
+    elif IS_YU_SET:
         _rim_col = "#9ac8ff" if _is_yu_act2 else "#ffd08a"
     else:
         _rim_col = "#ffd58a" if (SET_NAME == "ny_prison" and float(LOOK.get("beam", 0.0)) > 0.1) else "#9bd8ff"
     _rld.color = rbx_import.lin(tuple(int(_rim_col.lstrip("#")[j:j + 2], 16) / 255.0 for j in (0, 2, 4)))
-    _rld.shadow_soft_size = 0.85
+    _rld.shadow_soft_size = 1.1 if IS_SR_SET else 0.85
     try:
         _rld.use_shadow = False
     except Exception:
@@ -342,13 +382,17 @@ if CINEMATIC and HERO_NAME is not None:
     HERO_RIM = bpy.data.objects.new("hero_rim_light", _rld)
     scene.collection.objects.link(HERO_RIM)
 
-# Cool front Fill Light for 3-point cinematic balance on yu_* sets
+# Soft front Fill Light for 3-point cinematic balance on yu_* & sr_* sets
 HERO_FILL = None
-if IS_YU_SET and HERO_NAME is not None:
+if (IS_YU_SET or IS_SR_SET) and HERO_NAME is not None:
     _fld = bpy.data.lights.new("hero_fill_light", type="POINT")
-    _fld.energy = 155.0 if (LOOK.get("name") in ("overcast", "rain", "night")) else 135.0
-    _fld.color = rbx_import.lin((0.76, 0.87, 1.0))
-    _fld.shadow_soft_size = 1.6
+    if IS_SR_SET:
+        _fld.energy = 125.0
+        _fld.color = rbx_import.lin((1.0, 0.90, 0.78))
+    else:
+        _fld.energy = 155.0 if (LOOK.get("name") in ("overcast", "rain", "night")) else 135.0
+        _fld.color = rbx_import.lin((0.76, 0.87, 1.0))
+    _fld.shadow_soft_size = 1.8 if IS_SR_SET else 1.6
     try:
         _fld.use_shadow = False
     except Exception:
@@ -379,12 +423,12 @@ avatar_dirs = {}
 for name, avatar in ALL_ACTORS.items():
     cdir = os.path.join(ROOT, "assets", "avatars_classic", avatar)
     adir = cdir if os.path.isdir(cdir) and not os.environ.get("PAINTED") else os.path.join(ROOT, "assets", "avatars", avatar)
-    rig = rbx_import.import_avatar(adir, name, shiro_style=IS_YU_SET)
+    rig = rbx_import.import_avatar(adir, name, shiro_style=IS_YU_SET, school_romance=IS_SR_SET)
     rig["root"].rotation_mode = "XYZ"
     rigs[name] = rig
     avatar_dirs[name] = adir
     for ob in rig["collection"].objects:
-        if ob.type == "MESH":
+        if ob.type in ("MESH", "CURVE"):
             ob.visible_shadow = True
 
 # Optional volumetric winter puffer jackets over R6 torso + arms (OFF on yu_* clean cartoon R6 style!)
@@ -567,6 +611,12 @@ YU_UMB_CLOSED = None
 YU_UMB_ROOT = None
 FATHER_TEARS = []
 HERO_TEARS = []
+SR_CAN_ROOT = bpy.data.objects.get("sr_cocoa_can")
+SR_CAN_STEAM = [o for o in bpy.data.objects if o.name.startswith("sr_can_steam_")]
+SR_BUS_ROOT = bpy.data.objects.get("sr_bus_approach")
+SR_BUS_LIGHTS = [(o, float(o.data.energy)) for o in bpy.data.objects if o.name.startswith("sr_bus_spot_") and o.type == "LIGHT"]
+SR_SNOW_GRP = bpy.data.objects.get("sr_snow_grp")
+SR_SNOW_BATCHES = [o for o in bpy.data.objects if o.name.startswith("sr_snow_batch_")]
 
 if IS_YU_SET:
     _umb_tex = os.path.join(ROOT, "assets", "props", "yellow_umbrella_canopy.png")
@@ -995,8 +1045,40 @@ VO_ENV = _load_vo_envelope(bake_path, data["fps"], len(frames))
 # ------------------------------------------------------------------ articulated 3D facial rigs
 FACE_RIGS = {}
 face_nodes = {}
+SR_FACE_NODES = {}
+_SR_IMG_CACHE = {}
+
+
+def _sr_load_face_layer(faces_dir, layer, name_stem):
+    key = (faces_dir, layer, str(name_stem))
+    if key not in _SR_IMG_CACHE:
+        p = os.path.join(faces_dir, layer, f"{name_stem}.png")
+        _SR_IMG_CACHE[key] = bpy.data.images.load(p, check_existing=True) if os.path.isfile(p) else None
+    return _SR_IMG_CACHE[key]
+
+
 for name, rig in rigs.items():
     head = rig["parts"]["Head"]
+    if rig.get("school_romance") and rig.get("sr_faces_dir"):
+        for slot in head.material_slots:
+            if not (slot.material and slot.material.node_tree):
+                continue
+            nodes = slot.material.node_tree.nodes
+            ey_n = nodes.get("sr_eyes_tex")
+            mo_n = nodes.get("sr_mouth_tex")
+            bl_n = nodes.get("sr_blush_alpha")
+            pm_n = nodes.get("sr_pupil_map")
+            if ey_n or mo_n:
+                SR_FACE_NODES[name] = {
+                    "dir": rig["sr_faces_dir"],
+                    "eyes": ey_n,
+                    "eyes_orig": ey_n.image if ey_n else None,
+                    "mouth": mo_n,
+                    "mouth_orig": mo_n.image if mo_n else None,
+                    "blush": bl_n,
+                    "pupil_map": pm_n,
+                }
+        continue
     for slot in head.material_slots:
         for n in slot.material.node_tree.nodes:
             if n.type == "TEX_IMAGE":
@@ -1203,7 +1285,7 @@ def _build_segment_extras():
             if shell.name not in rig["collection"].objects:
                 rig["collection"].objects.link(shell)
 
-    if SET_NAME not in ("ny_abyss",):
+    if (not IS_SR_SET) and SET_NAME not in ("ny_abyss",):
         for aname in rigs:
             if any(fr["actors"].get(aname, {}).get("loc", (0, 0, 0))[2] < -0.08 for fr in frames):
                 _make_hole(aname)
@@ -1294,7 +1376,7 @@ def face_image(fname, avatar_dir=None):
 
 # ------------------------------------------------------------------ compositor: Fog Glow + full-color grade + Vignette
 def build_compositor(lk):
-    mist_cfg = lk.get("mist") if IS_YU_SET else None
+    mist_cfg = lk.get("mist") if (IS_YU_SET or IS_SR_SET) else None
     if mist_cfg:
         try:
             scene.view_layers[0].use_pass_mist = True
@@ -1319,7 +1401,7 @@ def build_compositor(lk):
     rl = N.new("CompositorNodeRLayers")
     cur = rl.outputs["Image"]
 
-    # Fast Mist Pass replacing slow Principled Volume / Volume Scatter on yu_* Shiro sets
+    # Fast Mist Pass replacing slow Principled Volume / Volume Scatter on yu_* & sr_* sets
     if mist_cfg and "Mist" in rl.outputs:
         try:
             scene.view_layers[0].use_pass_mist = True
@@ -1355,7 +1437,7 @@ def build_compositor(lk):
         except Exception as _me:
             print(f"[!] Mist compositor pass skipped: {_me}", flush=True)
 
-    if IS_YU_SET and scene.world is not None and scene.world.use_nodes:
+    if (IS_YU_SET or IS_SR_SET) and scene.world is not None and scene.world.use_nodes:
         # Guarantee zero heavy Principled Volume / Volume Scatter shaders in World
         for _wn in list(scene.world.node_tree.nodes):
             if _wn.type in ("VOLUME_SCATTER", "VOLUME_ABSORPTION", "VOLUME_PRINCIPLED"):
@@ -1367,12 +1449,12 @@ def build_compositor(lk):
         L(cur, ex.inputs["Image"])
         cur = ex.outputs["Image"]
 
-    # Bloom / Fog Glow (lamps, windows, yellow umbrella glow, 3D memorial tears)
-    bloom_str = lk.get("bloom", 0.30) if IS_YU_SET else (0.38 if CINEMATIC else lk.get("bloom", 0.0))
+    # Bloom / Fog Glow (lamps, windows, vending glow, headlights, yellow umbrella)
+    bloom_str = lk.get("bloom", 0.30) if (IS_YU_SET or IS_SR_SET) else (0.38 if CINEMATIC else lk.get("bloom", 0.0))
     if bloom_str > 0.0:
         g = N.new("CompositorNodeGlare")
-        thresh = lk.get("bloom_threshold", 0.84) if IS_YU_SET else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
-        size_f = lk.get("bloom_size", 0.56) if IS_YU_SET else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
+        thresh = lk.get("bloom_threshold", 0.84) if (IS_YU_SET or IS_SR_SET) else (0.82 if CINEMATIC else lk.get("bloom_threshold", 0.9))
+        size_f = lk.get("bloom_size", 0.56) if (IS_YU_SET or IS_SR_SET) else (0.62 if CINEMATIC else lk.get("bloom_size", 0.55))
         qual_title = "Low" if CINEMATIC_EEVEE else ("High" if final else "Medium")
         if "Type" in g.inputs:
             # Blender 5.x socket-based CompositorNodeGlare
@@ -1406,8 +1488,8 @@ def build_compositor(lk):
         # Note: Vignette was moved out of Blender's CPU CompositorNodeBlur (158x230 / 237x345 kernel
         # cost ~30% of every frame!) into single-pass FFmpeg Step 7 where it costs ~0 ms.
         hs = N.new("CompositorNodeHueSat")
-        hs.inputs["Saturation"].default_value = 1.14 if IS_YU_SET else 1.20
-        hs.inputs["Value"].default_value = 1.06 if IS_YU_SET else 1.08
+        hs.inputs["Saturation"].default_value = 1.08 if IS_SR_SET else (1.14 if IS_YU_SET else 1.20)
+        hs.inputs["Value"].default_value = 1.04 if IS_SR_SET else (1.06 if IS_YU_SET else 1.08)
         L(cur, hs.inputs["Image"])
         cur = hs.outputs["Image"]
     else:
@@ -1777,6 +1859,74 @@ def _apply_dynamic_state(fr, t_now):
                 drop = (t_now * 0.18) % 0.16
                 tro.location = (tro.location.x, tro.location.y, -0.04 - drop)
 
+    if IS_SR_SET:
+        # 1) Warm cocoa can + rising subtle steam wisps
+        can_cfg = fr.get("cocoa_can", data.get("cocoa_can"))
+        if SR_CAN_ROOT is not None:
+            can_vis = bool(can_cfg.get("vis", True)) if isinstance(can_cfg, dict) else bool(can_cfg)
+            SR_CAN_ROOT.hide_render = not can_vis
+            SR_CAN_ROOT.hide_viewport = not can_vis
+            for _ch in SR_CAN_ROOT.children_recursive:
+                _is_st = _ch.get("steam_idx") is not None
+                _show_st = can_vis and ((not _is_st) or bool(can_cfg.get("steam", True) if isinstance(can_cfg, dict) else True))
+                _ch.hide_render = not _show_st
+                _ch.hide_viewport = not _show_st
+            if can_vis and isinstance(can_cfg, dict):
+                try:
+                    bpy.context.view_layer.update()
+                except Exception:
+                    pass
+                cmode = str(can_cfg.get("mode", "hand"))
+                if "pos" in can_cfg:
+                    SR_CAN_ROOT.location = tuple(float(v) for v in can_cfg["pos"])
+                    SR_CAN_ROOT.rotation_euler = tuple(math.radians(float(v)) for v in can_cfg.get("rot", (0, 0, 0)))
+                elif cmode == "cheek" and "hana" in rigs and rigs["hana"]["parts"].get("Head") is not None:
+                    hhd = rigs["hana"]["parts"]["Head"]
+                    # Press right beside Hana's right cheek gently
+                    wpos = hhd.matrix_world @ Vector((0.68, 0.20, -0.04))
+                    SR_CAN_ROOT.location = wpos
+                    SR_CAN_ROOT.rotation_euler = (math.radians(14.0), math.radians(-18.0), 0.0)
+                elif cmode == "hana_hands" and "hana" in rigs and rigs["hana"]["parts"].get("Torso") is not None:
+                    htor = rigs["hana"]["parts"]["Torso"]
+                    wpos = htor.matrix_world @ Vector((0.0, 0.88, -0.08))
+                    SR_CAN_ROOT.location = wpos
+                    SR_CAN_ROOT.rotation_euler = (math.radians(8.0), 0.0, 0.0)
+                else:
+                    hname = str(can_cfg.get("holder", "ren"))
+                    if hname in rigs and rigs[hname]["parts"].get("Right Arm") is not None:
+                        arm_ob = rigs[hname]["parts"]["Right Arm"]
+                        off = Vector(tuple(float(v) for v in can_cfg.get("offset", (0.04, 0.34, -0.78))))
+                        SR_CAN_ROOT.location = arm_ob.matrix_world @ off
+                        SR_CAN_ROOT.rotation_euler = tuple(math.radians(float(v)) for v in can_cfg.get("rot", (12.0, 0.0, 0.0)))
+                for sob in SR_CAN_STEAM:
+                    si = int(sob.get("steam_idx", 0))
+                    ph_s = ((t_now * 0.65 + si * 0.33) % 1.0)
+                    sob.location = (0.04 * math.sin(t_now * 2.4 + si), 0.03 * math.cos(t_now * 1.9 + si), 0.28 + ph_s * 0.55)
+                    sc_s = 0.55 + 0.65 * math.sin(ph_s * math.pi)
+                    sob.scale = (sc_s, sc_s, sc_s * 1.25)
+
+        # 2) Distant approaching bus + warm headlights in Seg 05
+        bus_cfg = fr.get("bus_approach", data.get("bus_approach"))
+        if SR_BUS_ROOT is not None:
+            bvis = bool(bus_cfg.get("vis", False)) if isinstance(bus_cfg, dict) else bool(bus_cfg)
+            SR_BUS_ROOT.hide_render = not bvis
+            SR_BUS_ROOT.hide_viewport = not bvis
+            for _ch in SR_BUS_ROOT.children_recursive:
+                _ch.hide_render = not bvis
+                _ch.hide_viewport = not bvis
+            if bvis and isinstance(bus_cfg, dict):
+                SR_BUS_ROOT.location = (float(bus_cfg.get("x", -34.0)), float(bus_cfg.get("y", 4.2)), 0.0)
+                ek = float(bus_cfg.get("energy", 1.0))
+                for blo, base_e in SR_BUS_LIGHTS:
+                    blo.data.energy = base_e * ek
+
+        # 3) Gentle drifting 3D snow particles
+        for sn_ob in SR_SNOW_BATCHES:
+            bi = int(sn_ob.get("snow_batch", 0))
+            dz = -((t_now * 1.35 + bi * 3.0) % 6.0) + 1.5
+            dx = 0.35 * math.sin(t_now * 0.8 + bi * 2.1)
+            sn_ob.location = (dx, 0.0, dz)
+
     breath_actors = set(fr.get("breath", data.get("breath", [])))
     for an, bob in BREATH_PUFFS.items():
         avis = bool((fr.get("actors") or {}).get(an, {}).get("vis", True)) and (an in (fr.get("actors") or {}))
@@ -1840,6 +1990,38 @@ def _apply_frame(scn, *_):
             BELLY[name].scale = (1.0 + 0.22 * g, 1.0 + 1.25 * g, 0.92 - 0.05 * g)
         if name in FACE_RIGS:
             _update_3d_face(name, st, t_now, i, cpos)
+        elif name in SR_FACE_NODES:
+            sr_f = SR_FACE_NODES[name]
+            fn = st.get("face")
+            _SR_MAP = {
+                "neutral": ("neutral", "neutral", 0.25),
+                "happy": ("happy", "soft_smile", 0.65),
+                "shy": ("shy_half", "soft_smile", 0.75),
+                "shy_half": ("shy_half", "soft_smile", 0.75),
+                "surprised": ("surprised", "surprised_o", 0.35),
+                "shock": ("surprised", "surprised_o", 0.20),
+                "blink": ("blink", "neutral", 0.25),
+            }
+            if isinstance(fn, dict):
+                ey_name = str(fn.get("eyes", "neutral"))
+                mo_name = str(fn.get("mouth", "neutral"))
+                bl_val = float(fn.get("blush", st.get("blush_alpha", 0.30)))
+                pup_off = fn.get("pupil", st.get("pupil_offset", (0.0, 0.0)))
+            else:
+                ey_name, mo_name, def_bl = _SR_MAP.get(str(fn or "neutral").lower(), ("neutral", "neutral", 0.25))
+                bl_val = float(st.get("blush_alpha", def_bl))
+                pup_off = st.get("pupil_offset", (0.0, 0.0))
+            if char_kit.should_blink_2d(name, t_now, fps=float(data.get("fps", 24))):
+                ey_name = "blink"
+            if sr_f["eyes"] is not None:
+                sr_f["eyes"].image = _sr_load_face_layer(sr_f["dir"], "eyes", ey_name) or sr_f["eyes_orig"]
+            if sr_f["mouth"] is not None:
+                sr_f["mouth"].image = _sr_load_face_layer(sr_f["dir"], "mouth", mo_name) or sr_f["mouth_orig"]
+            if sr_f["blush"] is not None:
+                sr_f["blush"].outputs[0].default_value = max(0.0, min(1.0, float(bl_val)))
+            if sr_f["pupil_map"] is not None:
+                px, py = float(pup_off[0]), float(pup_off[1])
+                sr_f["pupil_map"].inputs["Location"].default_value = (-px, -py, 0.0)
         else:
             fn = st.get("face")
             if name in face_nodes:
@@ -2079,9 +2261,9 @@ def _optimize_static_scene():
                 continue
             if o.name in skip_names or o.parent is not None or o.get("is_volume_box") or o.modifiers:
                 continue
-            if o.get("dyn_door") or o.get("dyn_rope") or o.get("dyn_wall") or o.get("dyn_beam") or o.get("dyn_prop") or o.get("dyn_porch_lt") or o.get("dyn_fry_drop") or o.get("dyn_rain"):
+            if o.get("dyn_door") or o.get("dyn_rope") or o.get("dyn_wall") or o.get("dyn_beam") or o.get("dyn_prop") or o.get("dyn_porch_lt") or o.get("dyn_fry_drop") or o.get("dyn_rain") or o.get("dyn_sr_can") or o.get("dyn_sr_bus") or o.get("dyn_sr_snow"):
                 continue
-            if o.name.startswith(("pit", "chunk", "hole", "belly", "ny_sq_fw", "ny_ed_fw", "gd_hinge", "fd_hinge", "fd_rope", "yu_door_hinge", "yu_porch_bulb", "yu_fry_drop")):
+            if o.name.startswith(("pit", "chunk", "hole", "belly", "ny_sq_fw", "ny_ed_fw", "gd_hinge", "fd_hinge", "fd_rope", "yu_door_hinge", "yu_porch_bulb", "yu_fry_drop", "sr_can_", "sr_bus_", "sr_snow_")):
                 continue
             if o.animation_data and o.animation_data.action:
                 continue

@@ -103,12 +103,13 @@ def ensure_rounded_head(head_part):
     return out
 
 
-def rasterize_r6_atlas(parts, painter_fn, out_path, rough_path=None, seed=11):
-    """Paint crisp 2048x1024 R6 body.png (and optional body_rough.png) via exact 3D->UV mapping."""
+def rasterize_r6_atlas(parts, painter_fn, out_path, rough_path=None, seed=11, atlas_size=None):
+    """Paint crisp R6 body.png (and optional body_rough.png) via exact 3D->UV mapping."""
+    aw, ah = atlas_size if atlas_size is not None else (ATLAS_W, ATLAS_H)
     rng = np.random.default_rng(seed)
-    canvas = np.zeros((ATLAS_H, ATLAS_W, 4), dtype=np.float32)
-    rcanvas = np.full((ATLAS_H, ATLAS_W), 0.82, dtype=np.float32)
-    grain = rng.normal(0.0, 1.0, (ATLAS_H, ATLAS_W)).astype(np.float32)
+    canvas = np.zeros((ah, aw, 4), dtype=np.float32)
+    rcanvas = np.full((ah, aw), 0.82, dtype=np.float32)
+    grain = rng.normal(0.0, 1.0, (ah, aw)).astype(np.float32)
 
     for pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
         p = parts[pname]
@@ -117,16 +118,16 @@ def rasterize_r6_atlas(parts, painter_fn, out_path, rough_path=None, seed=11):
         UV = np.asarray(p["uvs"], dtype=np.float32)
         for tri in p["faces"]:
             i0, i1, i2 = tri
-            x0, y0 = UV[i0, 0] * ATLAS_W, UV[i0, 1] * ATLAS_H
-            x1, y1 = UV[i1, 0] * ATLAS_W, UV[i1, 1] * ATLAS_H
-            x2, y2 = UV[i2, 0] * ATLAS_W, UV[i2, 1] * ATLAS_H
+            x0, y0 = UV[i0, 0] * aw, UV[i0, 1] * ah
+            x1, y1 = UV[i1, 0] * aw, UV[i1, 1] * ah
+            x2, y2 = UV[i2, 0] * aw, UV[i2, 1] * ah
             den = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
             if abs(den) < 1e-6:
                 continue
             bx0 = max(0, int(math.floor(min(x0, x1, x2))) - 1)
-            bx1 = min(ATLAS_W - 1, int(math.ceil(max(x0, x1, x2))) + 1)
+            bx1 = min(aw - 1, int(math.ceil(max(x0, x1, x2))) + 1)
             by0 = max(0, int(math.floor(min(y0, y1, y2))) - 1)
-            by1 = min(ATLAS_H - 1, int(math.ceil(max(y0, y1, y2))) + 1)
+            by1 = min(ah - 1, int(math.ceil(max(y0, y1, y2))) + 1)
             if bx1 < bx0 or by1 < by0:
                 continue
             xs = np.arange(bx0, bx1 + 1, dtype=np.float32) + 0.5
@@ -170,13 +171,13 @@ def rasterize_r6_atlas(parts, painter_fn, out_path, rough_path=None, seed=11):
         acc = np.zeros_like(rgb_work)
         cnt = np.zeros(painted.shape, dtype=np.float32)
         for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-            nb = p_pad[1 + dy:1 + dy + ATLAS_H, 1 + dx:1 + dx + ATLAS_W]
-            acc += c_pad[1 + dy:1 + dy + ATLAS_H, 1 + dx:1 + dx + ATLAS_W] * nb[:, :, None]
+            nb = p_pad[1 + dy:1 + dy + ah, 1 + dx:1 + dx + aw]
+            acc += c_pad[1 + dy:1 + dy + ah, 1 + dx:1 + dx + aw] * nb[:, :, None]
             cnt += nb
         fill = (~painted) & (cnt > 0)
         rgb_work[fill] = acc[fill] / cnt[fill, None]
         painted = painted | fill
-    out_arr = np.zeros((ATLAS_H, ATLAS_W, 4), dtype=np.uint8)
+    out_arr = np.zeros((ah, aw, 4), dtype=np.uint8)
     out_arr[:, :, :3] = clamp_u8(rgb_work)
     out_arr[:, :, 3] = 255
     Image.fromarray(out_arr, "RGBA").save(out_path)
@@ -608,10 +609,10 @@ class MeshBuilder:
                 b = a + 1
                 c = a + stride + 1
                 d = a + stride
-                self.faces.append([a, b, d])
-                self.faces.append([b, c, d])
+                self.faces.append([a, d, b])
+                self.faces.append([b, d, c])
         if cap_ends and n >= 2:
-            for end_idx, flip in ((0, True), (n - 1, False)):
+            for end_idx, flip in ((0, False), (n - 1, True)):
                 cp = spine_pts[end_idx]
                 ci = len(self.verts)
                 self.verts.append([round(cp[0], 5), round(cp[1], 5), round(cp[2], 5)])
@@ -753,3 +754,336 @@ def build_father_accessories(out_dir):
         bb.build_dict("father_beanie", "Accessory (Knit Beanie)", "Head", "acc_father_beanie.png"),
         mb.build_dict("father_mustache", "Accessory (Bushy Mustache)", "Head", "acc_father_mustache.png"),
     ]
+
+
+# ==================================================================
+# School Romance (`school_romance`) Soft R6 + PBR Cloth + Bezier Hair
+# ==================================================================
+
+SR_SKIN_TONES = {
+    "sr_ren": "#F2D6C4",
+    "sr_hana": "#F6DCCB",
+}
+
+
+def make_ren_school_painter(skin_hex=SR_SKIN_TONES["sr_ren"]):
+    """Ren: open dark-navy blazer, cream knit sweater, loose striped tie, charcoal trousers, white sneakers."""
+    c_blz = np.array(hex_rgb("#1E2A42"), dtype=np.float32)
+    c_blz_dk = np.array(hex_rgb("#141D30"), dtype=np.float32)
+    c_lapel = np.array(hex_rgb("#263450"), dtype=np.float32)
+    c_sw = np.array(hex_rgb("#F2E8D5"), dtype=np.float32)
+    c_sw_rib = np.array(hex_rgb("#DFD1B8"), dtype=np.float32)
+    c_sh = np.array(hex_rgb("#F7F6F2"), dtype=np.float32)
+    c_tie_a = np.array(hex_rgb("#8C2C3E"), dtype=np.float32)
+    c_tie_b = np.array(hex_rgb("#E8DAC2"), dtype=np.float32)
+    c_btn = np.array(hex_rgb("#C9B282"), dtype=np.float32)
+    c_skin = np.array(hex_rgb(skin_hex), dtype=np.float32)
+    c_pants = np.array(hex_rgb("#2E333E"), dtype=np.float32)
+    c_pants_dk = np.array(hex_rgb("#20242D"), dtype=np.float32)
+    c_shoe = np.array(hex_rgb("#F4F5F8"), dtype=np.float32)
+    c_sole = np.array(hex_rgb("#D5DCE6"), dtype=np.float32)
+    c_lace = np.array(hex_rgb("#C2C9D4"), dtype=np.float32)
+
+    def paint(pname, lx, ly, lz, nx, ny, nz, g):
+        out = np.zeros(lx.shape + (3,), dtype=np.float32)
+        rmap = np.full(lx.shape, 0.85, dtype=np.float32)
+        tex = g * 1.3
+        front = nz < -0.35
+        if pname == "Torso":
+            knit = np.sin(lx * 24.0) * 3.5 + np.sin(ly * 18.0) * 2.5
+            out[:] = c_blz + tex[:, :, None]
+            # Open front V-panel revealing cream knit sweater + white dress shirt + loose striped tie
+            v_w = np.clip((ly + 0.55) / 1.55, 0.0, 1.0) * 0.34 + 0.16
+            in_open = front & (np.abs(lx) < v_w) & (ly > -0.78)
+            out[in_open] = c_sw + knit[in_open, None]
+            rmap[in_open] = 0.88
+            # Blazer lapels framing the opening
+            lapel = front & (np.abs(lx) >= v_w) & (np.abs(lx) < v_w + 0.15) & (ly > -0.15)
+            out[lapel] = c_lapel
+            # Ribbed sweater bottom band & blazer lower hem
+            sw_hem = front & (np.abs(lx) < v_w + 0.02) & (ly <= -0.72) & (ly >= -0.92)
+            out[sw_hem] = c_sw_rib
+            out[ly < -0.88] = c_blz_dk
+            # White shirt collar V + natural porcelain neck skin
+            neck_skin = front & (ly > 0.78) & (np.abs(lx) < 0.28)
+            out[neck_skin] = c_skin
+            rmap[neck_skin] = 0.48
+            shirt_v = front & (ly > 0.56) & (np.abs(lx) < 0.24) & (~neck_skin)
+            out[shirt_v] = c_sh
+            # Loosened striped tie slightly off-center (lived-in anime charm!)
+            tie_cx = 0.03 + (0.64 - ly) * 0.04
+            tie_hw = np.where(ly > 0.46, 0.068, 0.088 * (1.0 - np.clip((-0.38 - ly) * 2.5, 0.0, 0.8)))
+            in_tie = front & (ly > -0.52) & (ly < 0.68) & (np.abs(lx - tie_cx) < tie_hw)
+            stripe = ((lx * 22.0 + ly * 22.0) % 1.0) < 0.26
+            out[in_tie & (~stripe)] = c_tie_a
+            out[in_tie & stripe] = c_tie_b
+            # Two subtle brass blazer buttons + chest pocket trim
+            for bx, by in ((-0.36, -0.16), (-0.36, -0.52)):
+                btn_m = front & (((lx - bx) ** 2 + (ly - by) ** 2) < 0.055 ** 2)
+                out[btn_m] = c_btn
+                rmap[btn_m] = 0.35
+            pkt = front & (np.abs(lx - 0.52) < 0.16) & (np.abs(ly - 0.32) < 0.025)
+            out[pkt] = c_lapel
+        elif "Arm" in pname:
+            out[:] = c_blz + tex[:, :, None]
+            # White shirt cuff peeking neatly above hand + blazer sleeve cuff seam
+            out[(ly < -0.44) & (ly >= -0.54)] = c_sh
+            out[np.abs(ly + 0.44) < 0.025] = c_blz_dk
+            hands = ly < -0.54
+            out[hands] = c_skin
+            rmap[hands] = 0.48
+        elif "Leg" in pname:
+            out[:] = c_pants + tex[:, :, None] * 0.8
+            # Subtle trouser center crease & pocket seam
+            out[front & (np.abs(lx) < 0.02)] = c_pants_dk
+            out[(ly > 0.78) & front] = c_pants_dk
+            # Clean white sneakers + sole + laces
+            sneaker = (ly >= -0.84) & (ly < -0.50)
+            out[sneaker] = c_shoe
+            rmap[sneaker] = 0.56
+            sole = ly < -0.84
+            out[sole] = c_sole
+            rmap[sole] = 0.65
+            laces = front & (ly > -0.78) & (ly < -0.56) & (np.abs(lx) < 0.16) & (np.sin(ly * 42.0) > 0.45)
+            out[laces] = c_lace
+        return out, rmap
+
+    return paint
+
+
+def make_hana_school_painter(skin_hex=SR_SKIN_TONES["sr_hana"]):
+    """Hana: white shirt, dusty-pink knit cardigan, navy plaid skirt, knee socks, brown loafers."""
+    c_card = np.array(hex_rgb("#DA8F9D"), dtype=np.float32)
+    c_card_dk = np.array(hex_rgb("#BC6E7D"), dtype=np.float32)
+    c_sh = np.array(hex_rgb("#F7F5F0"), dtype=np.float32)
+    c_rib_tie = np.array(hex_rgb("#9B3348"), dtype=np.float32)
+    c_btn = np.array(hex_rgb("#F6EFE8"), dtype=np.float32)
+    c_skin = np.array(hex_rgb(skin_hex), dtype=np.float32)
+    c_sk_navy = np.array(hex_rgb("#1F2A44"), dtype=np.float32)
+    c_sk_stripe = np.array(hex_rgb("#486291"), dtype=np.float32)
+    c_sk_pink = np.array(hex_rgb("#DF8D9F"), dtype=np.float32)
+    c_sock = np.array(hex_rgb("#1F2534"), dtype=np.float32)
+    c_loafer = np.array(hex_rgb("#4B2E22"), dtype=np.float32)
+    c_loafer_dk = np.array(hex_rgb("#311D15"), dtype=np.float32)
+
+    def paint(pname, lx, ly, lz, nx, ny, nz, g):
+        out = np.zeros(lx.shape + (3,), dtype=np.float32)
+        rmap = np.full(lx.shape, 0.86, dtype=np.float32)
+        tex = g * 1.3
+        front = nz < -0.35
+        if pname == "Torso":
+            knit = np.sin(lx * 26.0) * 4.0 + np.sin(ly * 20.0) * 3.0
+            out[:] = c_card + knit[:, :, None] + tex[:, :, None]
+            # Ribbed lower cardigan hem + vertical center placket & pearl buttons
+            out[ly < -0.78] = c_card_dk
+            placket = front & (np.abs(lx) < 0.085) & (ly < 0.56)
+            out[placket] = c_card_dk
+            for by in (-0.52, -0.22, 0.08, 0.36):
+                bm = front & (((lx) ** 2 + (ly - by) ** 2) < 0.048 ** 2)
+                out[bm] = c_btn
+                rmap[bm] = 0.42
+            # White shirt collar V + tiny ribbon bow + porcelain neck skin
+            neck_skin = front & (ly > 0.78) & (np.abs(lx) < 0.28)
+            out[neck_skin] = c_skin
+            rmap[neck_skin] = 0.48
+            v_w = np.clip((ly - 0.38) / 0.62, 0.0, 1.0) * 0.28 + 0.06
+            in_shirt = front & (ly >= 0.44) & (np.abs(lx) < v_w) & (~neck_skin)
+            out[in_shirt] = c_sh
+            rmap[in_shirt] = 0.82
+            rib_m = front & (ly > 0.40) & (ly < 0.62) & (np.abs(lx) < 0.16)
+            out[rib_m] = c_rib_tie
+        elif "Arm" in pname:
+            knit = np.sin(lx * 24.0) * 3.5 + np.sin(ly * 22.0) * 3.0
+            out[:] = c_card + knit[:, :, None]
+            out[(ly < -0.34) & (ly >= -0.49)] = c_card_dk
+            out[(ly < -0.49) & (ly >= -0.56)] = c_sh
+            hands = ly < -0.56
+            out[hands] = c_skin
+            rmap[hands] = 0.48
+        elif "Leg" in pname:
+            # Top skirt band -> natural legs/knees -> dark navy knee-high socks -> warm brown loafers
+            in_skirt = ly >= 0.48
+            out[in_skirt] = c_sk_navy
+            hx_grid = (np.abs(lx * 9.0) % 1.0) < 0.18
+            hy_grid = (np.abs(ly * 9.0) % 1.0) < 0.18
+            out[in_skirt & (hx_grid | hy_grid)] = c_sk_stripe
+            out[in_skirt & (hx_grid & hy_grid)] = c_sk_pink
+            # Natural bare knees
+            knees = (ly < 0.48) & (ly >= 0.05)
+            out[knees] = c_skin
+            rmap[knees] = 0.48
+            # Knee-high socks
+            socks = (ly < 0.05) & (ly >= -0.58)
+            out[socks] = c_sock + tex[socks, None] * 0.6
+            rmap[socks] = 0.84
+            # Warm dark-brown loafers
+            loaf = (ly < -0.58) & (ly >= -0.86)
+            out[loaf] = c_loafer
+            rmap[loaf] = 0.46
+            sole = ly < -0.86
+            out[sole] = c_loafer_dk
+            rmap[sole] = 0.55
+            # Classic loafer strap across top of foot
+            strap = front & (ly > -0.74) & (ly < -0.64) & (np.abs(lx) < 0.34)
+            out[strap] = c_loafer_dk
+        return out, rmap
+
+    return paint
+
+
+def build_ren_3d_details(out_dir):
+    """Build Ren's 3D collar trim + white over-ear headphones resting cleanly around his neck/shoulders."""
+    collar_tex = os.path.join(out_dir, "acc_ren_collar.png")
+    solid_tex(collar_tex, "#1D2840", "#2A3958", stripe="wave")
+    cb = MeshBuilder()
+    c_pts = []
+    for k in range(17):
+        a = math.radians(-135 + 270 * k / 16.0)
+        c_pts.append((math.sin(a) * 0.54, 0.99 - math.cos(a) * 0.04, math.cos(a) * 0.42))
+    cb.add_tube(c_pts, [(0.09, 0.07)] * len(c_pts), seg_c=10, cap_ends=True)
+
+    hp_tex = os.path.join(out_dir, "acc_ren_headphones.png")
+    solid_tex(hp_tex, "#F6F7FA", "#DCE2EC")
+    hb = MeshBuilder()
+    # Neckband wrapping around back of neck -> cushioned earcups resting visibly beside collarbones
+    band_pts = [
+        (-0.62, 0.94, -0.34), (-0.68, 1.01, -0.02), (-0.56, 1.06, 0.34),
+        (0.0, 1.08, 0.50),
+        (0.56, 1.06, 0.34), (0.68, 1.01, -0.02), (0.62, 0.94, -0.34),
+    ]
+    hb.add_tube(band_pts, [(0.06, 0.045)] * len(band_pts), seg_c=10, cap_ends=True)
+    for sgn in (-1.0, 1.0):
+        hb.add_sphere((sgn * 0.62, 0.92, -0.36), (0.15, 0.18, 0.16), seg_u=14, seg_v=10)
+
+    return [
+        cb.build_dict("ren_collar", "Accessory (Blazer Collar)", "Torso", "acc_ren_collar.png"),
+        hb.build_dict("ren_headphones", "Accessory (Neck Headphones)", "Torso", "acc_ren_headphones.png"),
+    ]
+
+
+def build_hana_3d_details(out_dir):
+    """Build Hana's plush pastel rose knit scarf + flared skirt hem + pearl-gold hair clip."""
+    scarf_tex = os.path.join(out_dir, "acc_hana_scarf.png")
+    solid_tex(scarf_tex, "#F2A8B6", "#FCE0E6", stripe="rib")
+    sb = MeshBuilder()
+    # Plush pastel knit scarf rings hugging base of neck cleanly below chin
+    for rz, rx_r, rz_r, rad in ((0.88, 0.64, 0.55, 0.16), (1.03, 0.62, 0.53, 0.14)):
+        pts = [
+            (math.sin(2.0 * math.pi * k / 24.0) * rx_r, rz + math.sin(4.0 * math.pi * k / 24.0) * 0.02, math.cos(2.0 * math.pi * k / 24.0) * rz_r)
+            for k in range(25)
+        ]
+        sb.add_tube(pts, [(rad, rad * 0.85)] * len(pts), seg_c=12, cap_ends=False)
+    # Soft draped scarf ends resting neatly over cardigan front
+    sb.add_tube(
+        [(0.22, 0.86, -0.56), (0.28, 0.44, -0.61), (0.29, -0.04, -0.59), (0.27, -0.34, -0.56)],
+        [(0.18, 0.08), (0.20, 0.08), (0.21, 0.08), (0.18, 0.07)],
+        seg_c=10,
+    )
+    sb.add_tube(
+        [(-0.15, 0.86, -0.55), (-0.19, 0.52, -0.58), (-0.21, 0.18, -0.56)],
+        [(0.16, 0.08), (0.17, 0.08), (0.15, 0.06)],
+        seg_c=10,
+    )
+
+    # Subtle flared plaid skirt hem trim around waist
+    skirt_tex = os.path.join(out_dir, "acc_hana_skirt.png")
+    solid_tex(skirt_tex, "#1F2A44", "#364A75", stripe="wave")
+    sk = MeshBuilder()
+    ring_pts = [
+        (math.sin(2.0 * math.pi * k / 24.0) * 1.03, -0.96, math.cos(2.0 * math.pi * k / 24.0) * 0.55)
+        for k in range(25)
+    ]
+    sk.add_tube(ring_pts, [(0.10, 0.18)] * len(ring_pts), seg_c=10, cap_ends=False)
+
+    # Small warm pearl-gold side hair clip above left temple
+    clip_tex = os.path.join(out_dir, "acc_hana_clip.png")
+    solid_tex(clip_tex, "#FFD470", "#FFF0B8")
+    cl = MeshBuilder()
+    cl.add_tube([(-0.56, 0.44, -0.50), (-0.42, 0.41, -0.56)], [(0.044, 0.022)] * 2, seg_c=8)
+    cl.add_sphere((-0.50, 0.425, -0.535), (0.048, 0.048, 0.032), seg_u=10, seg_v=8)
+
+    return [
+        sb.build_dict("hana_scarf", "Accessory (Knit Scarf)", "Torso", "acc_hana_scarf.png"),
+        sk.build_dict("hana_skirt", "Accessory (Pleated Skirt Hem)", "Torso", "acc_hana_skirt.png"),
+        cl.build_dict("hana_clip", "Accessory (Hair Clip)", "Head", "acc_hana_clip.png"),
+    ]
+
+
+def build_ren_curve_hair_spec():
+    """Sleek flat-ribbon Bezier hair strands for Ren (swept boyish bangs strictly above brows!)."""
+    strands = [
+        # Swept asymmetric anime bangs from left-center part (all tips y >= +0.34, strictly above brows!)
+        [(-0.22, 0.72, -0.34), (-0.36, 0.54, -0.53), (-0.49, 0.36, -0.56)],
+        [(-0.14, 0.73, -0.36), (-0.25, 0.54, -0.57), (-0.35, 0.36, -0.60)],
+        [(-0.04, 0.74, -0.38), (-0.11, 0.55, -0.59), (-0.17, 0.36, -0.61)],
+        [(0.06,  0.74, -0.38), (0.04,  0.55, -0.59), (0.01,  0.37, -0.61)],
+        [(0.16,  0.73, -0.36), (0.21,  0.54, -0.57), (0.24,  0.36, -0.59)],
+        [(0.26,  0.70, -0.32), (0.36,  0.52, -0.52), (0.43,  0.35, -0.55)],
+        [(0.38,  0.65, -0.26), (0.49,  0.46, -0.44), (0.55,  0.32, -0.48)],
+        # Crown top sweeps covering rounded top cap smoothly
+        [(-0.34, 0.66, 0.14), (-0.38, 0.72, -0.14), (-0.44, 0.54, -0.42)],
+        [(-0.14, 0.68, 0.18), (-0.16, 0.75, -0.12), (-0.18, 0.56, -0.44)],
+        [(0.06,  0.68, 0.18), (0.08,  0.75, -0.12), (0.10,  0.56, -0.44)],
+        [(0.28,  0.67, 0.14), (0.32,  0.72, -0.14), (0.36,  0.54, -0.42)],
+        # Side temple & ear locks
+        [(-0.54, 0.54, -0.16), (-0.64, 0.22, -0.20), (-0.60, -0.12, -0.16)],
+        [(-0.52, 0.50,  0.08), (-0.63, 0.16,  0.10), (-0.59, -0.20,  0.12)],
+        [(0.54,  0.54, -0.16), (0.64,  0.22, -0.20), (0.60, -0.12, -0.16)],
+        [(0.52,  0.50,  0.08), (0.63,  0.16,  0.10), (0.59, -0.20,  0.12)],
+        # Full back hair shell (5 layered overlapping locks down to nape)
+        [(-0.44, 0.58, 0.34), (-0.52, 0.18, 0.56), (-0.48, -0.22, 0.58), (-0.38, -0.48, 0.48)],
+        [(-0.22, 0.64, 0.38), (-0.26, 0.22, 0.62), (-0.25, -0.22, 0.64), (-0.20, -0.52, 0.52)],
+        [(0.0,   0.66, 0.40), (0.0,   0.22, 0.64), (0.0,  -0.24, 0.65), (0.0,  -0.54, 0.54)],
+        [(0.22,  0.64, 0.38), (0.26,  0.22, 0.62), (0.25, -0.22, 0.64), (0.20, -0.52, 0.52)],
+        [(0.44,  0.58, 0.34), (0.52,  0.18, 0.56), (0.48, -0.22, 0.58), (0.38, -0.48, 0.48)],
+    ]
+    return {
+        "id": "sr_ren_hair",
+        "part": "Head",
+        "root_col": "#1E2233",
+        "tip_col": "#3B4666",
+        "bevel_depth": 0.17,
+        "ribbon_flat": 0.36,
+        "taper": [(0.0, 0.65), (0.28, 1.0), (0.72, 0.85), (1.0, 0.12)],
+        "strands": strands,
+    }
+
+
+def build_hana_curve_hair_spec():
+    """Sleek flat-ribbon Bezier hair strands for Hana (side-swept chestnut bob, bangs strictly above brows!)."""
+    strands = [
+        # Side-parted swept soft bangs curving smoothly left & right above eyebrows (y >= +0.34)
+        [(-0.22, 0.72, -0.34), (-0.38, 0.54, -0.52), (-0.52, 0.34, -0.52)],
+        [(-0.14, 0.73, -0.36), (-0.28, 0.55, -0.56), (-0.39, 0.36, -0.58)],
+        [(-0.04, 0.74, -0.38), (-0.13, 0.56, -0.58), (-0.22, 0.38, -0.60)],
+        [(0.08,  0.74, -0.38), (0.10,  0.56, -0.58), (0.08,  0.38, -0.60)],
+        [(0.18,  0.72, -0.36), (0.28,  0.54, -0.55), (0.36,  0.36, -0.56)],
+        [(0.30,  0.68, -0.30), (0.44,  0.50, -0.49), (0.54,  0.34, -0.49)],
+        # Smooth parted crown sweeps
+        [(-0.30, 0.67, 0.12), (-0.36, 0.74, -0.14), (-0.42, 0.58, -0.42)],
+        [(-0.10, 0.69, 0.15), (-0.12, 0.76, -0.12), (-0.15, 0.60, -0.44)],
+        [(0.12,  0.69, 0.15), (0.16,  0.76, -0.12), (0.22,  0.59, -0.43)],
+        [(0.34,  0.66, 0.12), (0.40,  0.72, -0.14), (0.46,  0.56, -0.40)],
+        # Framing side locks curving softly past cheeks to collarbones
+        [(-0.54, 0.54, -0.18), (-0.67, 0.14, -0.22), (-0.66, -0.30, -0.20), (-0.56, -0.68, -0.16)],
+        [(-0.52, 0.50,  0.08), (-0.68, 0.08,  0.10), (-0.67, -0.38,  0.12), (-0.58, -0.78,  0.10)],
+        [(0.54,  0.54, -0.18), (0.67,  0.14, -0.22), (0.66,  -0.30, -0.20), (0.56, -0.68, -0.16)],
+        [(0.52,  0.50,  0.08), (0.68,  0.08,  0.10), (0.67,  -0.38,  0.12), (0.58, -0.78,  0.10)],
+        # Rounded shoulder-length back bob locks
+        [(-0.46, 0.58, 0.34), (-0.58, 0.12, 0.56), (-0.56, -0.38, 0.58), (-0.44, -0.82, 0.46)],
+        [(-0.24, 0.65, 0.38), (-0.30, 0.16, 0.64), (-0.28, -0.38, 0.66), (-0.22, -0.86, 0.52)],
+        [(0.0,   0.67, 0.40), (0.0,   0.18, 0.66), (0.0,   -0.40, 0.68), (0.0,  -0.88, 0.54)],
+        [(0.24,  0.65, 0.38), (0.30,  0.16, 0.64), (0.28,  -0.38, 0.66), (0.22, -0.86, 0.52)],
+        [(0.46,  0.58, 0.34), (0.58,  0.12, 0.56), (0.56,  -0.38, 0.58), (0.44, -0.82, 0.46)],
+    ]
+    return {
+        "id": "sr_hana_hair",
+        "part": "Head",
+        "root_col": "#6E3A22",
+        "tip_col": "#B26E42",
+        "bevel_depth": 0.18,
+        "ribbon_flat": 0.36,
+        "taper": [(0.0, 0.65), (0.24, 1.0), (0.76, 0.88), (1.0, 0.14)],
+        "strands": strands,
+    }
+

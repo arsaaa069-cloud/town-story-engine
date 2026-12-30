@@ -153,9 +153,19 @@ LOOKS["yu_night"] = dict(  # Anime-romance night: crisp cyan-indigo moonlight vs
     sun=dict(energy=1.35, elev=34.0, az=-32.0, color="#9bc2ff", angle=7.0, shadow=True),
     ambient=dict(color="#4164ad", strength=0.50),
     lights=1.00, night=True, name="night")
+LOOKS["sr_winter_dusk"] = dict(  # School-romance Dec 30 dusk: cool winter evening vs warm lamp/vending pools + portrait DOF
+    exposure=0.04, sat=1.12, contrast=0.10, lift=(0.0, 0.002, 0.010),
+    bloom=0.26, bloom_threshold=0.84, bloom_size=0.54,
+    haze=None,
+    mist=dict(color="#2a3d66", start=13.5, depth=44.0, fac=0.28),
+    dof=((16.0, 2.2), (9.5, 5.4), (4.8, 12.0)),
+    sun=dict(energy=0.95, elev=28.0, az=-38.0, color="#8eb6ff", angle=9.0, shadow=True),
+    ambient=dict(color="#42598f", strength=0.44),
+    lights=1.00, night=True, name="sr_winter_dusk")
 SET_LOOK = {"baseplate": "day", "baseplate_night": "night", "driveway": "day", "interior": "interior",
             "school_hall": "hall", "school_hall_night": "hall_night", "cafeteria": "hall", "bedroom": "room",
-            "park": "day", "school_front": "day"}
+            "park": "day", "school_front": "day",
+            "sr_bus_stop": "sr_winter_dusk", "env_winter_bus_stop": "sr_winter_dusk"}
 
 
 def look_for(set_name, override=None):
@@ -1097,6 +1107,9 @@ def build(name, scene, look=None):
     elif base in SCHOOL_SETS:
         import sets_school
         sets_school.build(base, rng, lk)
+    elif base == "env_winter_bus_stop":
+        import env_winter_bus_stop
+        env_winter_bus_stop.build(rng, lk)
     elif os.path.exists(os.path.join(HERE, "setlib", base + ".py")):
         # saved sets: render/setlib/<name>.py with build(rng, lk) (+ <name>.json metadata for core/setinfo.py)
         import importlib.util

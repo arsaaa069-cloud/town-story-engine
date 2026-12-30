@@ -7,6 +7,7 @@ Returned rig: dict with 'root' (empty at the feet) and 'joints' {part name: empt
 Rotate a joint empty to pose that limb (R6 parts are rigid, exactly like in Roblox).
 """
 import json
+import math
 import os
 
 import bpy
@@ -182,7 +183,7 @@ def _empty(name, collection, size=0.3):
 
 
 def _add_r6_bevel_and_weighted_normal(ob, width=0.02, segments=2):
-    """Add crisp edge bevel (0.015-0.025) + Weighted Normal to R6 body blocks so rim light catches edges cleanly."""
+    """Add crisp edge bevel + Weighted Normal to R6 body blocks so rim light catches edges cleanly."""
     try:
         bev = ob.modifiers.new("R6Bevel", "BEVEL")
         bev.width = float(width)
@@ -199,25 +200,326 @@ def _add_r6_bevel_and_weighted_normal(ob, width=0.02, segments=2):
         pass
 
 
-def import_avatar(avatar_dir, name=None, shiro_style=None):
+def _hex_lin(h):
+    h = str(h).lstrip("#")
+    vals = [int(h[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+    return tuple(((v + 0.055) / 1.055) ** 2.4 if v > 0.04045 else v / 12.92 for v in vals)
+
+
+def _apply_sr_cloth_pbr(nt, bsdf, rough_map_out=None, bump_strength=0.14):
+    """Add procedural Noise+Wave fabric bump & soft fabric Sheen (~0.45) for school_romance PBR clothing."""
+    for sock, val in (("Sheen Weight", 0.45), ("Sheen Roughness", 0.58), ("Specular IOR Level", 0.22)):
+        try:
+            bsdf.inputs[sock].default_value = val
+        except Exception:
+            pass
+    try:
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        nt.links.new(tc.outputs["Object"], mp.inputs["Vector"])
+
+        wave = nt.nodes.new("ShaderNodeTexWave")
+        wave.wave_type = "BANDS"
+        wave.bands_direction = "DIAGONAL"
+        wave.inputs["Scale"].default_value = 32.0
+        wave.inputs["Distortion"].default_value = 2.5
+        wave.inputs["Detail"].default_value = 2.0
+        nt.links.new(mp.outputs["Vector"], wave.inputs["Vector"])
+
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.inputs["Scale"].default_value = 110.0
+        noise.inputs["Detail"].default_value = 4.0
+        nt.links.new(mp.outputs["Vector"], noise.inputs["Vector"])
+
+        mix_h = nt.nodes.new("ShaderNodeMath")
+        mix_h.operation = "ADD"
+        nt.links.new(wave.outputs["Fac"], mix_h.inputs[0])
+        nt.links.new(noise.outputs["Fac"], mix_h.inputs[1])
+
+        bmp = nt.nodes.new("ShaderNodeBump")
+        bmp.inputs["Strength"].default_value = float(bump_strength)
+        bmp.inputs["Distance"].default_value = 0.015
+        nt.links.new(mix_h.outputs[0], bmp.inputs["Height"])
+        if rough_map_out is not None:
+            # Keep smooth skin/shoes (rough < 0.65) un-bumped while cloth (rough >= 0.72) gets crisp weave!
+            gt = nt.nodes.new("ShaderNodeMath")
+            gt.operation = "GREATER_THAN"
+            gt.inputs[1].default_value = 0.65
+            nt.links.new(rough_map_out, gt.inputs[0])
+            st_mul = nt.nodes.new("ShaderNodeMath")
+            st_mul.operation = "MULTIPLY"
+            st_mul.inputs[1].default_value = float(bump_strength)
+            nt.links.new(gt.outputs[0], st_mul.inputs[0])
+            nt.links.new(st_mul.outputs[0], bmp.inputs["Strength"])
+        nt.links.new(bmp.outputs["Normal"], bsdf.inputs["Normal"])
+    except Exception:
+        pass
+
+
+def body_material_sr(name, tex_path, rough_path=None):
+    """School-romance PBR fabric + porcelain hand/neck body shader (Noise/Wave Bump + Sheen Weight=0.45)."""
+    mat, nt, bsdf = _principled(name, 0.84, 0.20)
+    tex = _tex_node(nt, tex_path)
+    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    r_out = None
+    if rough_path and os.path.isfile(rough_path):
+        rtex = _tex_node(nt, rough_path)
+        try:
+            rtex.image.colorspace_settings.name = "Non-Color"
+        except Exception:
+            pass
+        nt.links.new(rtex.outputs["Color"], bsdf.inputs["Roughness"])
+        r_out = rtex.outputs["Color"]
+    _apply_sr_cloth_pbr(nt, bsdf, rough_map_out=r_out, bump_strength=0.14)
+    return mat
+
+
+def accessory_material_sr(name, tex_path, tint):
+    """School-romance accessory PBR shader (knit scarf bump + sheen)."""
+    is_metal = ("headphones" in name.lower()) or ("clip" in name.lower())
+    rough = 0.30 if is_metal else 0.85
+    spec = 0.45 if is_metal else 0.18
+    mat, nt, bsdf = _principled(name, rough, spec)
+    tint = lin(tint)
+    if tex_path and os.path.isfile(tex_path):
+        tex = _tex_node(nt, tex_path)
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    else:
+        bsdf.inputs["Base Color"].default_value = (tint[0], tint[1], tint[2], 1.0)
+    if not is_metal:
+        _apply_sr_cloth_pbr(nt, bsdf, bump_strength=0.22 if "scarf" in name.lower() else 0.12)
+    return mat
+
+
+def head_material_layered(name, faces_dir, color):
+    """Layered anime face shader on porcelain/vinyl skin (Roughness~0.48, Subsurface Weight~0.08):
+       Skin -> fx/blush (blush_alpha) -> eyes/<expr> -> pupils (offset X/Y, clipped to sclera) -> mouth/<expr>.
+    """
+    mat, nt, bsdf = _principled(name, 0.48, 0.26)
+    for sock, val in (
+        ("Subsurface Weight", 0.08),
+        ("Subsurface Scale", 0.04),
+        ("Subsurface Radius", (0.85, 0.38, 0.26)),
+    ):
+        try:
+            bsdf.inputs[sock].default_value = val
+        except Exception:
+            pass
+    c = lin(color)
+    uv = nt.nodes.new("ShaderNodeTexCoord")
+
+    def _rgba_mix(a_sock_or_val, b_col_sock, fac_sock, label):
+        mx = nt.nodes.new("ShaderNodeMix")
+        mx.name = label
+        mx.data_type = "RGBA"
+        mx.blend_type = "MIX"
+        if isinstance(a_sock_or_val, tuple):
+            mx.inputs[6].default_value = a_sock_or_val
+        else:
+            nt.links.new(a_sock_or_val, mx.inputs[6])
+        nt.links.new(b_col_sock, mx.inputs[7])
+        nt.links.new(fac_sock, mx.inputs[0])
+        return mx.outputs[2]
+
+    # 1) FX Blush layer weighted by `sr_blush_alpha`
+    fx_p = os.path.join(faces_dir, "fx", "blush.png")
+    fx_tex = _tex_node(nt, fx_p, "Cubic")
+    fx_tex.name = "sr_fx_tex"
+    fx_tex.extension = "CLIP"
+    nt.links.new(uv.outputs["UV"], fx_tex.inputs["Vector"])
+
+    bl_val = nt.nodes.new("ShaderNodeValue")
+    bl_val.name = "sr_blush_alpha"
+    bl_val.outputs[0].default_value = 0.35
+
+    bl_mul = nt.nodes.new("ShaderNodeMath")
+    bl_mul.operation = "MULTIPLY"
+    nt.links.new(fx_tex.outputs["Alpha"], bl_mul.inputs[0])
+    nt.links.new(bl_val.outputs[0], bl_mul.inputs[1])
+    cur = _rgba_mix((c[0], c[1], c[2], 1.0), fx_tex.outputs["Color"], bl_mul.outputs[0], "sr_mix_fx")
+
+    # 2) Eyes layer (white sclera inside open eyes + crisp lashes + brows)
+    ey_p = os.path.join(faces_dir, "eyes", "neutral.png")
+    ey_tex = _tex_node(nt, ey_p, "Cubic")
+    ey_tex.name = "sr_eyes_tex"
+    ey_tex.extension = "CLIP"
+    nt.links.new(uv.outputs["UV"], ey_tex.inputs["Vector"])
+    cur = _rgba_mix(cur, ey_tex.outputs["Color"], ey_tex.outputs["Alpha"], "sr_mix_eyes")
+
+    # 3) Pupils layer (UV shifted via `sr_pupil_map`, masked strictly to white sclera pixels!)
+    pu_map = nt.nodes.new("ShaderNodeMapping")
+    pu_map.name = "sr_pupil_map"
+    nt.links.new(uv.outputs["UV"], pu_map.inputs["Vector"])
+
+    pu_p = os.path.join(faces_dir, "pupils", "pupils.png")
+    pu_tex = _tex_node(nt, pu_p, "Cubic")
+    pu_tex.name = "sr_pupils_tex"
+    pu_tex.extension = "CLIP"
+    nt.links.new(pu_map.outputs["Vector"], pu_tex.inputs["Vector"])
+
+    bw = nt.nodes.new("ShaderNodeRGBToBW")
+    nt.links.new(ey_tex.outputs["Color"], bw.inputs["Color"])
+    scl_mask = nt.nodes.new("ShaderNodeMath")
+    scl_mask.operation = "GREATER_THAN"
+    scl_mask.inputs[1].default_value = 0.68
+    nt.links.new(bw.outputs["Val"], scl_mask.inputs[0])
+
+    # Multiply pupils alpha * eyes alpha * sclera mask so gaze shift never spills over lashes or blink!
+    pm1 = nt.nodes.new("ShaderNodeMath")
+    pm1.operation = "MULTIPLY"
+    nt.links.new(pu_tex.outputs["Alpha"], pm1.inputs[0])
+    nt.links.new(ey_tex.outputs["Alpha"], pm1.inputs[1])
+    pm2 = nt.nodes.new("ShaderNodeMath")
+    pm2.operation = "MULTIPLY"
+    nt.links.new(pm1.outputs[0], pm2.inputs[0])
+    nt.links.new(scl_mask.outputs[0], pm2.inputs[1])
+    cur = _rgba_mix(cur, pu_tex.outputs["Color"], pm2.outputs[0], "sr_mix_pupils")
+
+    # 4) Mouth layer
+    mo_p = os.path.join(faces_dir, "mouth", "neutral.png")
+    mo_tex = _tex_node(nt, mo_p, "Cubic")
+    mo_tex.name = "sr_mouth_tex"
+    mo_tex.extension = "CLIP"
+    nt.links.new(uv.outputs["UV"], mo_tex.inputs["Vector"])
+    cur = _rgba_mix(cur, mo_tex.outputs["Color"], mo_tex.outputs["Alpha"], "sr_mix_mouth")
+
+    nt.links.new(cur, bsdf.inputs["Base Color"])
+    return mat
+
+
+def _curve_hair_material(name, root_hex, tip_hex):
+    """Smooth hair material with vertical Z gradient (root_col -> tip_col) and soft anime sheen."""
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    bsdf.inputs["Roughness"].default_value = 0.52
+    for sock, val in (("Specular IOR Level", 0.28), ("Coat Weight", 0.12), ("Coat Roughness", 0.38)):
+        try:
+            bsdf.inputs[sock].default_value = val
+        except Exception:
+            pass
+    tc = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(tc.outputs["Generated"], sep.inputs["Vector"])
+    ramp = nt.nodes.new("ShaderNodeValToRGB")
+    rc = _hex_lin(root_hex)
+    tc_lin = _hex_lin(tip_hex)
+    ramp.color_ramp.elements[0].position = 0.15
+    ramp.color_ramp.elements[0].color = (tc_lin[0], tc_lin[1], tc_lin[2], 1.0)
+    ramp.color_ramp.elements[1].position = 0.85
+    ramp.color_ramp.elements[1].color = (rc[0], rc[1], rc[2], 1.0)
+    nt.links.new(sep.outputs["Z"], ramp.inputs["Fac"])
+    nt.links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+    return m
+
+
+def _build_curve_hair(name, spec, head_part, col):
+    """Build sleek tapered Bezier ribbon hair strands + crown curves (zero spheres/cubes)."""
+    taper_cu = bpy.data.curves.new(f"{name}_taper", type="CURVE")
+    taper_cu.dimensions = "2D"
+    tsp = taper_cu.splines.new("POLY")
+    t_pts = spec.get("taper") or [(0.0, 0.65), (0.28, 1.0), (0.72, 0.85), (1.0, 0.12)]
+    tsp.points.add(len(t_pts) - 1)
+    for idx_t, (tx, ty) in enumerate(t_pts):
+        tsp.points[idx_t].co = (float(tx) * 2.0 - 1.0, float(ty), 0.0, 1.0)
+    taper_ob = bpy.data.objects.new(f"{name}_taper", taper_cu)
+    col.objects.link(taper_ob)
+    taper_ob.hide_render = True
+    taper_ob.hide_viewport = True
+
+    bd = float(spec.get("bevel_depth", 0.17))
+    flat = float(spec.get("ribbon_flat", 0.36))
+    prof_cu = bpy.data.curves.new(f"{name}_ribbon_prof", type="CURVE")
+    prof_cu.dimensions = "2D"
+    psp = prof_cu.splines.new("BEZIER")
+    n_p = 8
+    psp.bezier_points.add(n_p - 1)
+    for pi in range(n_p):
+        ang = 2.0 * 3.14159265 * pi / n_p
+        bp = psp.bezier_points[pi]
+        bp.co = (bd * math.cos(ang), bd * flat * math.sin(ang), 0.0)
+        bp.handle_left_type = "AUTO"
+        bp.handle_right_type = "AUTO"
+    psp.use_cyclic_u = True
+    prof_ob = bpy.data.objects.new(f"{name}_ribbon_prof", prof_cu)
+    col.objects.link(prof_ob)
+    prof_ob.hide_render = True
+    prof_ob.hide_viewport = True
+
+    cu = bpy.data.curves.new(f"{name}_curve", type="CURVE")
+    cu.dimensions = "3D"
+    cu.resolution_u = 12
+    try:
+        cu.bevel_mode = "OBJECT"
+    except Exception:
+        pass
+    cu.bevel_object = prof_ob
+    cu.use_fill_caps = True
+    cu.taper_object = taper_ob
+
+    for pts in spec.get("strands") or []:
+        sp = cu.splines.new("BEZIER")
+        sp.bezier_points.add(len(pts) - 1)
+        for pi, pt in enumerate(pts):
+            bp = sp.bezier_points[pi]
+            bp.co = conv(pt)
+            bp.handle_left_type = "AUTO"
+            bp.handle_right_type = "AUTO"
+            bp.radius = 1.0
+
+    # Broad horizontal Bezier crown ribbons across scalp top so zero gaps show from high angles
+    for cz_rbx in (-0.34, -0.14, 0.08, 0.30, 0.48):
+        sp = cu.splines.new("BEZIER")
+        crown_pts = [
+            (-0.56, 0.38, cz_rbx),
+            (-0.32, 0.66, cz_rbx),
+            (0.0,   0.73, cz_rbx),
+            (0.32,  0.66, cz_rbx),
+            (0.56,  0.38, cz_rbx),
+        ]
+        sp.bezier_points.add(len(crown_pts) - 1)
+        for pi, pt in enumerate(crown_pts):
+            bp = sp.bezier_points[pi]
+            bp.co = conv(pt)
+            bp.handle_left_type = "AUTO"
+            bp.handle_right_type = "AUTO"
+            bp.radius = 0.85
+
+    hair_mat = _curve_hair_material(
+        f"{name}_hair_mat",
+        spec.get("root_col", "#222638"),
+        spec.get("tip_col", "#454e6b"),
+    )
+    cu.materials.append(hair_mat)
+    ob = bpy.data.objects.new(f"{name}_hair", cu)
+    col.objects.link(ob)
+    ob.parent = head_part
+    ob.visible_shadow = True
+    return ob
+
+
+def import_avatar(avatar_dir, name=None, shiro_style=None, school_romance=None):
     data = json.load(open(os.path.join(avatar_dir, "avatar.json")))
     av_name = str(data.get("name") or name or "")
     name = name or av_name
-    shiro = _shiro_enabled(shiro_style)
+    is_sr = bool(school_romance) or bool(data.get("school_romance")) or av_name.startswith("sr_")
+    shiro = False if is_sr else _shiro_enabled(shiro_style)
     sat_boost = float(os.environ.get("SHIRO_SAT_BOOST", "1.08" if (shiro and os.environ.get("SHIRO_ACT", "1") == "1") else "1.0"))
 
-    # Enforce RULES.md hygiene (strip Maya 3D brow 78302897503742 over 2D face; Hero hat/hair collision)
-    try:
-        import sys as _sys
-        _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        if _root_dir not in _sys.path:
-            _sys.path.insert(0, _root_dir)
-        import roblox_assets as _ra
-        data, _rnotes = _ra.validate_rules_and_assets(data, av_name, use_2d_face=True)
-        for _rn in _rnotes:
-            print(f"[RULES:{name}] {_rn}", flush=True)
-    except Exception:
-        pass
+    if not is_sr:
+        # Enforce RULES.md hygiene for yellow_umbrella avatars
+        try:
+            import sys as _sys
+            _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            if _root_dir not in _sys.path:
+                _sys.path.insert(0, _root_dir)
+            import roblox_assets as _ra
+            data, _rnotes = _ra.validate_rules_and_assets(data, av_name, use_2d_face=True)
+            for _rn in _rnotes:
+                print(f"[RULES:{name}] {_rn}", flush=True)
+        except Exception:
+            pass
 
     col = bpy.data.collections.new(name)
     bpy.context.scene.collection.children.link(col)
@@ -228,13 +530,17 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
 
     def body_mat_for(tex):
         if tex not in body_mats:          # R6: one atlas (body.png); R15: one texture per limb (limb_*.png)
-            rp = os.path.join(avatar_dir, "body_rough.png") if (shiro and tex == "body.png") else None
-            body_mats[tex] = body_material("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex),
-                                           shiro=shiro, sat_boost=sat_boost, rough_path=rp)
+            rp = os.path.join(avatar_dir, "body_rough.png") if ((shiro or is_sr) and tex == "body.png") else None
+            if is_sr:
+                body_mats[tex] = body_material_sr("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex), rough_path=rp)
+            else:
+                body_mats[tex] = body_material("%s_%s" % (name, tex[:-4]), os.path.join(avatar_dir, tex),
+                                               shiro=shiro, sat_boost=sat_boost, rough_path=rp)
         return body_mats[tex]
 
     # Torso first, then everything hanging off it
     order = sorted(data["parts"], key=lambda k: data["parts"][k]["parent"] is not None)
+    _sr_faces_dir = None
     for pname in order:
         p = data["parts"][pname]
         if p["texture"] == "body.png" or p["texture"].startswith("limb_"):
@@ -242,22 +548,29 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
         else:
             head_col = p["color"]
             _root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            _anime_neutral = os.path.join(_root_dir, "assets", "anime_faces", "neutral.png")
-            _av_base = os.path.basename(os.path.normpath(avatar_dir))
-            if (_av_base in ("hero_bucket_yu", "maya", "father")) and os.path.isfile(_anime_neutral):
-                _face_p = _anime_neutral
+            if is_sr:
+                _sr_char = str(data.get("sr_char") or av_name.replace("sr_", ""))
+                _sr_faces_dir = os.path.join(_root_dir, "assets", "faces_school_romance", _sr_char)
+                mat = head_material_layered(name + "_head", _sr_faces_dir, head_col)
             else:
-                _cand = os.path.join(avatar_dir, p["texture"])
-                _norm_cand = os.path.normpath(_cand).replace("\\", "/")
-                if "/clips/" in _norm_cand and os.path.isfile(_anime_neutral):
+                _anime_neutral = os.path.join(_root_dir, "assets", "anime_faces", "neutral.png")
+                _av_base = os.path.basename(os.path.normpath(avatar_dir))
+                if (_av_base in ("hero_bucket_yu", "maya", "father")) and os.path.isfile(_anime_neutral):
                     _face_p = _anime_neutral
                 else:
-                    _face_p = _cand
-            mat = head_material(name + "_head", _face_p, head_col,
-                                shiro=shiro, sat_boost=sat_boost)
+                    _cand = os.path.join(avatar_dir, p["texture"])
+                    _norm_cand = os.path.normpath(_cand).replace("\\", "/")
+                    if "/clips/" in _norm_cand and os.path.isfile(_anime_neutral):
+                        _face_p = _anime_neutral
+                    else:
+                        _face_p = _cand
+                mat = head_material(name + "_head", _face_p, head_col,
+                                    shiro=shiro, sat_boost=sat_boost)
         joint = _empty("%s_%s_joint" % (name, pname), col)
         ob = make_mesh("%s_%s" % (name, pname), p, mat, col)
-        if shiro and pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
+        if is_sr and pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
+            _add_r6_bevel_and_weighted_normal(ob, width=0.026, segments=3)
+        elif shiro and pname in ("Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg"):
             _add_r6_bevel_and_weighted_normal(ob, width=0.02, segments=2)
         if p["parent"] is None:
             joint.parent = root
@@ -270,13 +583,21 @@ def import_avatar(avatar_dir, name=None, shiro_style=None):
             ob.location = conv(p["center"]) - conv(p["pivot"])
         parts[pname], joints[pname] = ob, joint
 
-    for a in data["accessories"]:
+    for a in data.get("accessories") or []:
         tex = os.path.join(avatar_dir, a["texture"]) if a["texture"] else None
-        mat = accessory_material("%s_acc_%s" % (name, a["id"]), tex, a["tint"],
-                                 shiro=shiro, sat_boost=sat_boost)
+        if is_sr:
+            mat = accessory_material_sr("%s_acc_%s" % (name, a["id"]), tex, a["tint"])
+        else:
+            mat = accessory_material("%s_acc_%s" % (name, a["id"]), tex, a["tint"],
+                                     shiro=shiro, sat_boost=sat_boost)
         ob = make_mesh("%s_%s" % (name, a["name"]), a, mat, col)
         ob.parent = parts[a["part"]]
 
+    if is_sr and data.get("curve_hair") and "Head" in parts:
+        _build_curve_hair(name, data["curve_hair"], parts["Head"], col)
+
     return dict(root=root, joints=joints, parts=parts, collection=col, height=data.get("height", 1.0),
-                type=data.get("rig", "R6"), root_part=data.get("root_part", "Torso"), data=data)
+                type=data.get("rig", "R6"), root_part=data.get("root_part", "Torso"), data=data,
+                sr_faces_dir=_sr_faces_dir, school_romance=is_sr)
+
 
