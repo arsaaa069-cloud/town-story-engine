@@ -266,7 +266,7 @@ def assemble_final_mp4(
         lbl_o = f"[vo{k}]"
         pop_expr = f"if(lt(t,{st + 0.18:.3f}),0.82+0.18*((t-{st:.3f})/0.18),1.0)"
         v_filters.append(
-            f"[{cidx}:v]format=rgba,scale=w='iw*({pop_expr})':h='ih*({pop_expr})':eval=frame{lbl_s}"
+            f"[{cidx}:v]format=rgba,scale=w='trunc(iw*({pop_expr})/2)*2':h='trunc(ih*({pop_expr})/2)*2':eval=frame{lbl_s}"
         )
         v_filters.append(
             f"{cur_v}{lbl_s}overlay=x='(W-w)/2':y='(H-h)/2':enable='between(t,{st:.2f},{en:.2f})':shortest=0{lbl_o}"

@@ -460,18 +460,26 @@ def run_tts_pipeline(
 
             print("[F5-TTS] Loading resident model once...")
             tts_model = F5TTS()
-            # Prepare 24kHz mono reference WAVs (trim initial gasp on voice_girl_sassy.wav)
+            # Prepare 24kHz mono reference WAVs (auto-converting .mp3/.m4a/.wav via FFmpeg).
+            # CRITICAL: Only apply GIRL_SASSY_TRIM_START when the resolved file is actually *sassy*.
+            # If using voice_girl_soft or a single Ref_GIRL* file for all 4 [GIRL] lines -> trim_start = 0.0!
+            def _girl_trim_for(p: Path) -> float:
+                return config.GIRL_SASSY_TRIM_START if "sassy" in p.name.lower() else 0.0
+
             if refs["voice_hero"]:
                 prep_refs["voice_hero"] = _prepare_ref_wav(refs["voice_hero"], work / "_ref_hero.wav", 0.0)
             if refs["voice_girl_sassy"]:
+                t_sassy = _girl_trim_for(refs["voice_girl_sassy"])
+                print(f"[REF:GIRL_MAIN] {refs['voice_girl_sassy'].name} | trim_start={t_sassy:.2f}s")
                 prep_refs["voice_girl_sassy"] = _prepare_ref_wav(
-                    refs["voice_girl_sassy"], work / "_ref_girl_sassy.wav", config.GIRL_SASSY_TRIM_START
+                    refs["voice_girl_sassy"], work / "_ref_girl_sassy.wav", t_sassy
                 )
             if refs["voice_girl_soft"]:
-                # If soft fell back to sassy, also apply trim_start
-                is_same = refs["voice_girl_soft"] == refs["voice_girl_sassy"]
-                trim_s = config.GIRL_SASSY_TRIM_START if is_same else 0.0
-                prep_refs["voice_girl_soft"] = _prepare_ref_wav(refs["voice_girl_soft"], work / "_ref_girl_soft.wav", trim_s)
+                t_soft = _girl_trim_for(refs["voice_girl_soft"])
+                print(f"[REF:GIRL_SOFT] {refs['voice_girl_soft'].name} | trim_start={t_soft:.2f}s")
+                prep_refs["voice_girl_soft"] = _prepare_ref_wav(
+                    refs["voice_girl_soft"], work / "_ref_girl_soft.wav", t_soft
+                )
         except Exception as exc:
             print(f"[WARN] F5-TTS unavailable ({exc}); falling back to edge-tts.")
             actual_mode = "edge"

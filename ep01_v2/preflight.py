@@ -42,9 +42,9 @@ def find_asset_recursive(root: Path, filename: str, index: dict[str, list[Path]]
 
 
 def find_audio_ref_recursive(root: Path, filename: str, index: dict[str, list[Path]] | None = None) -> Path | None:
-    """Match an audio reference accepting BOTH .wav and .mp3 extensions."""
+    """Match an audio reference accepting .wav, .mp3, and .m4a extensions."""
     stem = Path(filename).stem
-    for ext in (Path(filename).suffix, ".wav", ".mp3"):
+    for ext in (Path(filename).suffix, ".wav", ".mp3", ".m4a"):
         if not ext:
             continue
         hit = find_asset_recursive(root, f"{stem}{ext}", index=index)
@@ -54,11 +54,11 @@ def find_audio_ref_recursive(root: Path, filename: str, index: dict[str, list[Pa
 
 
 def find_girl_ref_any(root: Path, index: dict[str, list[Path]] | None = None) -> Path | None:
-    """Fallback finder for any single Ref_GIRL* (.wav/.mp3) reference file."""
+    """Fallback finder for any single Ref_GIRL* / voice_girl* (.wav/.mp3/.m4a) reference file."""
     idx = index if index is not None else _index_files_ci(root)
     matches: list[Path] = []
     for k, paths in idx.items():
-        if (k.startswith("ref_girl") or k.startswith("voice_girl")) and k.endswith((".wav", ".mp3")):
+        if (k.startswith("ref_girl") or k.startswith("voice_girl")) and k.endswith((".wav", ".mp3", ".m4a")):
             matches.extend(paths)
     matches.sort(key=lambda item: (len(str(item)), str(item)))
     return matches[0] if matches else None
