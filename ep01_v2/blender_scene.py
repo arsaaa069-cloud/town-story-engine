@@ -300,7 +300,7 @@ def _lock_hair_to_head_bone(
     tune = config.HAIR_TUNING.get(char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.0, "scale": 1.0})
     f_mn, f_mx = world_bbox(meshes)
     f_size = f_mx - f_mn
-    fit_ratio = (h_size.x * 1.38) / max(1e-4, f_size.x)
+    fit_ratio = (h_size.x * 1.48) / max(1e-4, f_size.x)
     sc = fit_ratio * float(tune["scale"])
 
     for m in meshes:
@@ -511,73 +511,82 @@ def build_r6_character(
 # ---------------------------------------------------------------------------
 # Simple procedural props ONLY (rope, basket, cake fallback, noodle stack, etc.)
 # ---------------------------------------------------------------------------
-def build_procedural_props(col: bpy.types.Collection, manifest: dict[str, Any]) -> dict[str, bpy.types.Object]:
+def build_procedural_props(
+    col: bpy.types.Collection,
+    manifest: dict[str, Any],
+    location_key: str = "bedroom",
+) -> dict[str, bpy.types.Object]:
     props: dict[str, bpy.types.Object] = {}
     assets = manifest.get("assets", {})
 
-    # 1) Rope + plastic basket around bento_box_clean.glb
-    rope_mat = make_bsdf_mat("rope_mat", (0.64, 0.53, 0.36, 1.0), roughness=0.92)
-    bpy.ops.mesh.primitive_cylinder_add(radius=0.012, depth=2.6, location=(0.0, 0.48, 2.35))
-    rope = bpy.context.active_object
-    rope.name = "prop_rope"
-    rope.data.materials.append(rope_mat)
-    _link_only(rope, col)
-    props["rope"] = rope
+    if location_key == "bedroom":
+        # 1) Rope + plastic basket around bento_box_clean.glb (bedroom window only)
+        rope_mat = make_bsdf_mat("rope_mat", (0.64, 0.53, 0.36, 1.0), roughness=0.92)
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.012, depth=2.6, location=(0.0, 0.48, 2.35))
+        rope = bpy.context.active_object
+        rope.name = "prop_rope"
+        rope.data.materials.append(rope_mat)
+        _link_only(rope, col)
+        props["rope"] = rope
 
-    basket_mat = make_bsdf_mat("basket_mat", (0.78, 0.86, 0.94, 0.92), roughness=0.35, alpha=0.92)
-    basket = _make_beveled_box("prop_plastic_basket", (0.34, 0.28, 0.16), basket_mat, col, bevel=0.02)
-    basket.location = (0.0, 0.48, 1.08)
-    props["rope_basket"] = basket
+        basket_mat = make_bsdf_mat("basket_mat", (0.78, 0.86, 0.94, 0.92), roughness=0.35, alpha=0.92)
+        basket = _make_beveled_box("prop_plastic_basket", (0.34, 0.28, 0.16), basket_mat, col, bevel=0.02)
+        basket.location = (0.0, 0.48, 1.08)
+        props["rope_basket"] = basket
 
-    # 2) Fallback cake box with ribbon if cake-opt.glb is missing
+        # Digital clock + wall frames (rule #11: no empty walls)
+        clk_mat = make_bsdf_mat("clock_mat", (0.08, 0.09, 0.12, 1.0), roughness=0.4, emission=(0.25, 0.85, 1.0, 1.0), emission_strength=1.8)
+        clk = _make_beveled_box("prop_digital_clock", (0.22, 0.06, 0.09), clk_mat, col, bevel=0.008)
+        clk.location = (-0.85, 0.85, 1.48)
+        props["clock"] = clk
+
+        frame_mat = make_bsdf_mat("wall_frame_mat", (0.24, 0.20, 0.16, 1.0), roughness=0.7)
+        fr = _make_beveled_box("prop_wall_frame", (0.42, 0.03, 0.56), frame_mat, col, bevel=0.008)
+        fr.location = (-1.15, 1.45, 1.62)
+        props["wall_frames"] = fr
+
+        # Rain streaks (bedroom window foreground atmosphere ONLY)
+        rain_mat = make_bsdf_mat("rain_mat", (0.68, 0.82, 1.0, 0.45), roughness=0.1, emission=(0.55, 0.72, 1.0, 1.0), emission_strength=0.9, alpha=0.45)
+        for i in range(18):
+            x = -0.9 + (i % 6) * 0.36
+            y = 0.65 + (i // 6) * 0.22
+            z = 0.9 + (i % 5) * 0.28
+            bpy.ops.mesh.primitive_cylinder_add(radius=0.003, depth=0.18, location=(x, y, z))
+            drop = bpy.context.active_object
+            drop.name = f"prop_rain_{i:02d}"
+            drop.rotation_euler = (0.08, 0.05, 0.0)
+            drop.visible_shadow = False
+            drop.data.materials.append(rain_mat)
+            _link_only(drop, col)
+            if i == 0:
+                props["rain"] = drop
+
+    if location_key == "kitchen":
+        # Stack of cheap instant noodle packs (kitchen counter only)
+        pack_mat = make_bsdf_mat("noodle_pack_mat", (0.92, 0.36, 0.22, 1.0), roughness=0.45)
+        for i in range(6):
+            pk = _make_beveled_box(f"prop_noodle_pack_{i}", (0.16, 0.13, 0.045), pack_mat, col, bevel=0.008)
+            pk.location = (0.66, 1.15, 0.88 + i * 0.046)
+            pk.rotation_euler = (0, 0, math.radians((i % 3 - 1) * 6.0))
+            if i == 0:
+                props["noodle_stack"] = pk
+
+    # Hand props: created hidden so they NEVER float between characters in Gate 1 / Gate 2
     cake_info = assets.get("cake", {})
     if cake_info.get("found") and Path(cake_info["path"]).is_file():
         c_objs = import_glb(cake_info["path"], col, tag="prop_cake")
         props["cake"] = c_objs[0] if c_objs else _make_cake_fallback(col)
     else:
         props["cake"] = _make_cake_fallback(col)
+    props["cake"].hide_render = True
+    for ch in props["cake"].children_recursive:
+        ch.hide_render = True
 
-    # 3) Paper grocery bag
     bag_mat = make_bsdf_mat("paper_bag_mat", (0.72, 0.56, 0.38, 1.0), roughness=0.90)
     bag = _make_beveled_box("prop_grocery_bag", (0.24, 0.16, 0.32), bag_mat, col, bevel=0.015)
     bag.location = (0.25, -0.35, 0.92)
+    bag.hide_render = True
     props["grocery_bag"] = bag
-
-    # 4) Stack of cheap instant noodle packs
-    pack_mat = make_bsdf_mat("noodle_pack_mat", (0.92, 0.36, 0.22, 1.0), roughness=0.45)
-    for i in range(6):
-        pk = _make_beveled_box(f"prop_noodle_pack_{i}", (0.16, 0.13, 0.045), pack_mat, col, bevel=0.008)
-        pk.location = (0.66, 1.15, 0.88 + i * 0.046)
-        pk.rotation_euler = (0, 0, math.radians((i % 3 - 1) * 6.0))
-        if i == 0:
-            props["noodle_stack"] = pk
-
-    # 5) Digital clock + wall frames (rule #11: no empty walls)
-    clk_mat = make_bsdf_mat("clock_mat", (0.08, 0.09, 0.12, 1.0), roughness=0.4, emission=(0.25, 0.85, 1.0, 1.0), emission_strength=1.8)
-    clk = _make_beveled_box("prop_digital_clock", (0.22, 0.06, 0.09), clk_mat, col, bevel=0.008)
-    clk.location = (-0.85, 0.85, 1.48)
-    props["clock"] = clk
-
-    frame_mat = make_bsdf_mat("wall_frame_mat", (0.24, 0.20, 0.16, 1.0), roughness=0.7)
-    fr = _make_beveled_box("prop_wall_frame", (0.42, 0.03, 0.56), frame_mat, col, bevel=0.008)
-    fr.location = (-1.15, 1.45, 1.62)
-    props["wall_frames"] = fr
-
-    # 6) Rain streaks (foreground atmosphere)
-    rain_mat = make_bsdf_mat("rain_mat", (0.68, 0.82, 1.0, 0.45), roughness=0.1, emission=(0.55, 0.72, 1.0, 1.0), emission_strength=0.9, alpha=0.45)
-    for i in range(18):
-        x = -0.9 + (i % 6) * 0.36
-        y = 0.65 + (i // 6) * 0.22
-        z = 0.9 + (i % 5) * 0.28
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.003, depth=0.18, location=(x, y, z))
-        drop = bpy.context.active_object
-        drop.name = f"prop_rain_{i:02d}"
-        drop.rotation_euler = (0.08, 0.05, 0.0)
-        drop.visible_shadow = False
-        drop.data.materials.append(rain_mat)
-        _link_only(drop, col)
-        if i == 0:
-            props["rain"] = drop
 
     return props
 
@@ -686,7 +695,8 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     """BEZIER idle breath + blink every 3-4s + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
     arm = char["arm"]
     arm.location = Vector(spec["pos"])
-    arm.rotation_euler = Euler((0.0, 0.0, math.radians(spec["yaw_deg"])), "XYZ")
+    # FacePlate faces local -Y, so yaw=180 in storyboard maps to rot_z=0 facing -Y camera
+    arm.rotation_euler = Euler((0.0, 0.0, math.radians(float(spec["yaw_deg"]) - 180.0)), "XYZ")
     set_face_image(char, spec.get("emotion", "neutral"))
     for td in char["tears"]:
         td.hide_render = not bool(spec.get("tears", False))
@@ -852,8 +862,12 @@ def attach_hand_props(
     h_spec = (shot_actors or {}).get("hero", {})
     if h_spec.get("hand_prop") == "cake_and_bag":
         if "cake" in props:
+            props["cake"].hide_render = False
+            for ch in props["cake"].children_recursive:
+                ch.hide_render = False
             _mount("hero", "RightHand", props["cake"], "cake")
         if "grocery_bag" in props:
+            props["grocery_bag"].hide_render = False
             _mount("hero", "LeftHand", props["grocery_bag"], "grocery_bag")
 
 
@@ -916,6 +930,14 @@ def _pick_focus_obj(chars: dict[str, dict[str, Any]], shot: dict[str, Any] | Non
     return None
 
 
+# Measured from Gate 1 real [BBOX:*] logs so each GLB's ACTUAL interior floor lands at Z=0.00!
+LOCATION_FLOOR_Z: dict[str, float] = {
+    "bedroom": 1.29,
+    "hallway": 0.46,
+    "kitchen": 3.57,
+}
+
+
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
     clear_scene()
     setup_render_42()
@@ -928,14 +950,14 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
     env_objs: list[bpy.types.Object] = []
     if loc_info.get("found"):
         env_objs = import_glb(loc_info["path"], col_env, tag=location_key)
-        ground_objects_to_z(env_objs, floor_z=0.0)
+        ground_objects_to_z(env_objs, floor_z=-LOCATION_FLOOR_Z.get(location_key, 0.0))
         if log_bboxes:
             log_scene_landmarks(env_objs, location_key)
     else:
         floor = _make_beveled_box(f"{location_key}_fallback_floor", (6.0, 6.0, 0.1), make_bsdf_mat("fl", (0.22, 0.24, 0.28, 1)), col_env, bevel=0.01)
         floor.location = (0, 0, -0.05)
 
-    props = build_procedural_props(col_fx, manifest)
+    props = build_procedural_props(col_fx, manifest, location_key=location_key)
     if location_key == "kitchen":
         build_fridge_drawings(col_fx, env_objs)
     setup_lighting(col_fx, key_side="left" if location_key == "bedroom" else "right", warm_kitchen=(location_key == "kitchen"))
@@ -959,9 +981,10 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
         chars, _, col_fx = _build_base_scene(loc, manifest, log_bboxes=True)
         chars["hero"]["arm"].location = (-0.42, 0.0, 0.0)
         chars["girl"]["arm"].location = (0.42, 0.0, 0.0)
-        chars["hero"]["arm"].rotation_euler = (0, 0, math.radians(180))
-        chars["girl"]["arm"].rotation_euler = (0, 0, math.radians(180))
-        create_camera([0.0, -3.4, 1.35], [0.0, 0.0, 1.0], 40, 2.8, col_fx, focus_obj=chars["hero"]["eye_focus"])
+        # rot_z = 0 faces -Y (straight toward camera at y=-3.4) so FacePlate & front hair show!
+        chars["hero"]["arm"].rotation_euler = (0, 0, 0.0)
+        chars["girl"]["arm"].rotation_euler = (0, 0, 0.0)
+        create_camera([0.0, -3.4, 1.35], [0.0, 0.0, 1.05], 40, 2.8, col_fx, focus_obj=chars["hero"]["eye_focus"])
         out_p = out_dir / f"gate1_{loc}.png"
         bpy.context.scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
@@ -982,7 +1005,8 @@ def run_gate_2(manifest: dict[str, Any]) -> None:
         for ch in chars[ckey]["arm"].children_recursive:
             ch.hide_render = False
         chars[ckey]["arm"].location = (0.0, 0.0, 0.0)
-        chars[ckey]["arm"].rotation_euler = (0, 0, math.radians(180))
+        # rot_z = 0 faces -Y (straight toward close-up camera at y=-1.65)
+        chars[ckey]["arm"].rotation_euler = (0, 0, 0.0)
         create_camera([0.0, -1.65, 1.32], [0.0, 0.0, 1.28], 68, 2.4, col_fx, focus_obj=chars[ckey]["eye_focus"])
         for preset in config.FACE_PRESETS:
             set_face_image(chars[ckey], preset)
