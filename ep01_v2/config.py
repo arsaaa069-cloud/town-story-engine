@@ -67,8 +67,8 @@ VIEW_LOOK = "AgX - Medium High Contrast"
 
 # Compositor glare (eevee.use_bloom was removed in Blender 4.2)
 GLARE_TYPE = "FOG_GLOW"
-GLARE_THRESHOLD = 1.15
-GLARE_MIX = -0.65
+GLARE_THRESHOLD = 0.95
+GLARE_MIX = -0.45
 GLARE_SIZE = 7
 
 # ---------------------------------------------------------------------------
@@ -131,10 +131,10 @@ OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
 
 # ---------------------------------------------------------------------------
 # Character scale normalization (in meters, matching 0.28-normalized .glb rooms)
-# Target range: 1.45 - 1.55 m
+# ~14.7% height gap matching @tsumazi ref (girl's head reaches hero's chin/shoulder)
 # ---------------------------------------------------------------------------
-HERO_TARGET_HEIGHT_M = 1.52
-GIRL_TARGET_HEIGHT_M = 1.46
+HERO_TARGET_HEIGHT_M = 1.56
+GIRL_TARGET_HEIGHT_M = 1.33
 FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 
 # Quick manual offsets & rotation for Gate 1/2 hair lock tuning (editable in Colab)
@@ -209,16 +209,16 @@ VOICE_MAP: dict[str, str] = {
     "GIRL": VOICE_GIRL_FEMALE,
 }
 
-# Subtitle colors (ASS &HBBGGRR& format)
+# Subtitle colors (ASS &HBBGGRR& format — matched to @tsumazi refs)
 SUBTITLE_COLORS_ASS: dict[str, str] = {
-    "NARRATOR": "&H00FFFFFF&",  # white
-    "GIRL": "&H00BAB3FF&",      # soft pink / peach (#FFB3BA)
-    "HERO": "&H00FFE38F&",      # light blue / mint (#8FE3FF)
-    "ACCENT": "&H0056E1FF&",    # warm yellow (#FFE156)
+    "NARRATOR": "&H00FFFFFF&",  # white (SKY, TO, SHE)
+    "GIRL": "&H00C69BFF&",      # cute soft pink (#FF9BC6 — ME)
+    "HERO": "&H00FFE38F&",      # cool light blue (#8FE3FF)
+    "ACCENT": "&H007BFF64&",    # bright mint/lime green (#64FF7B — PROUD)
 }
-SUBTITLE_Y_PCT = 0.63  # chest level — NEVER over face
+SUBTITLE_Y_PCT = 0.56  # chest level matching @tsumazi — NEVER over face
 WATERMARK_TEXT = os.environ.get("EP01_WATERMARK", "@townstory")
-WATERMARK_Y_PCT = 0.70
+WATERMARK_Y_PCT = 0.61
 
 # Key words highlighted in yellow
 ACCENT_WORDS = {

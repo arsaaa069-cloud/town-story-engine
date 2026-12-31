@@ -788,41 +788,42 @@ def setup_lighting(
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        bg.inputs["Color"].default_value = (0.03, 0.05, 0.11, 1.0) if not warm_kitchen else (0.06, 0.06, 0.10, 1.0)
-        bg.inputs["Strength"].default_value = 0.40 if not warm_kitchen else 0.48
+        # Warm dusty-plum / peach base so shadows stay rich & cozy like @tsumazi (NEVER crushed black)
+        bg.inputs["Color"].default_value = (0.20, 0.13, 0.16, 1.0) if not warm_kitchen else (0.24, 0.16, 0.14, 1.0)
+        bg.inputs["Strength"].default_value = 0.62 if not warm_kitchen else 0.68
 
     sgn = -1.0 if key_side == "left" else 1.0
-    # Strong warm Key Light from one side (Tsumazi moody contrast)
+    # Warm golden-amber Key Light from one side (sunset / warm storefront bounce)
     kd = bpy.data.lights.new("KeyLight", type="AREA")
-    kd.energy = 135.0 if warm_kitchen else 108.0
+    kd.energy = 145.0 if warm_kitchen else 125.0
     kd.color = (1.0, 0.78, 0.52)
-    kd.size = 1.25
+    kd.size = 1.45
     key = bpy.data.objects.new("KeyLight", kd)
     key.location = ctr + Vector((sgn * 2.0, -1.45, 2.35))
-    key_dir = (ctr + Vector((0.0, 0.0, 1.12))) - key.location
+    key_dir = (ctr + Vector((0.0, 0.0, 1.08))) - key.location
     key.rotation_euler = key_dir.to_track_quat("-Z", "Y").to_euler()
     _link_only(key, col)
 
-    # Subtle cool blue fill (low power so shadow side stays deep and cinematic)
+    # Soft dusty lavender-pink fill (keeps shadow side warm & readable like @tsumazi)
     cd = bpy.data.lights.new("CoolFill", type="AREA")
-    cd.energy = 22.0
-    cd.color = (0.36, 0.56, 1.0)
-    cd.size = 2.6
+    cd.energy = 42.0
+    cd.color = (0.68, 0.52, 0.68)
+    cd.size = 2.8
     fill = bpy.data.objects.new("CoolFill", cd)
     fill.location = ctr + Vector((-sgn * 2.3, 1.4, 2.05))
-    fill_dir = (ctr + Vector((0.0, 0.0, 1.05))) - fill.location
+    fill_dir = (ctr + Vector((0.0, 0.0, 1.02))) - fill.location
     fill.rotation_euler = fill_dir.to_track_quat("-Z", "Y").to_euler()
     _link_only(fill, col)
 
-    # Strong crisp Rim Light separating dark hair & hoodie shoulders from background
+    # Strong golden Rim Light creating glowing warm edges on dark hair strands
     rd = bpy.data.lights.new("RimLight", type="SPOT")
-    rd.energy = 210.0
-    rd.color = (0.76, 0.89, 1.0)
-    rd.spot_size = math.radians(52)
-    rd.spot_blend = 0.38
+    rd.energy = 240.0
+    rd.color = (1.0, 0.72, 0.36)
+    rd.spot_size = math.radians(56)
+    rd.spot_blend = 0.45
     rim = bpy.data.objects.new("RimLight", rd)
-    rim.location = ctr + Vector((-sgn * 0.95, 2.1, 2.40))
-    direction = (ctr + Vector((0.0, 0.0, 1.28))) - rim.location
+    rim.location = ctr + Vector((-sgn * 0.95, 2.05, 2.38))
+    direction = (ctr + Vector((0.0, 0.0, 1.24))) - rim.location
     rim.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     _link_only(rim, col)
 
@@ -830,9 +831,9 @@ def setup_lighting(
 def _reposition_lights_around(anchor: Vector, key_side: str = "left") -> None:
     sgn = -1.0 if key_side == "left" else 1.0
     targets = {
-        "KeyLight": (anchor + Vector((sgn * 2.0, -1.45, 2.35)), anchor + Vector((0.0, 0.0, 1.12))),
-        "CoolFill": (anchor + Vector((-sgn * 2.3, 1.4, 2.05)), anchor + Vector((0.0, 0.0, 1.05))),
-        "RimLight": (anchor + Vector((-sgn * 0.95, 2.1, 2.40)), anchor + Vector((0.0, 0.0, 1.28))),
+        "KeyLight": (anchor + Vector((sgn * 2.0, -1.45, 2.35)), anchor + Vector((0.0, 0.0, 1.08))),
+        "CoolFill": (anchor + Vector((-sgn * 2.3, 1.4, 2.05)), anchor + Vector((0.0, 0.0, 1.02))),
+        "RimLight": (anchor + Vector((-sgn * 0.95, 2.05, 2.38)), anchor + Vector((0.0, 0.0, 1.24))),
     }
     for name, (loc, tgt) in targets.items():
         obj = bpy.data.objects.get(name)
@@ -1228,25 +1229,25 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
 _GATE1_PRESETS: dict[str, dict[str, Any]] = {
     # bedroom_Part.013 (bed/desk) occupies x=[-1.22..+0.55], y=[-3.82..-0.02] -> stand right of it with depth behind!
     "bedroom": {
-        "hero_pos": (1.05, 0.45, 0.0),
-        "girl_pos": (1.82, 0.35, 0.0),
-        "cam_pos": (1.42, -2.55, 1.38),
-        "cam_target": (1.44, 0.40, 1.04),
-        "lens_mm": 38.0,
+        "hero_pos": (1.06, 0.45, 0.0),
+        "girl_pos": (1.76, 0.38, 0.0),
+        "cam_pos": (1.42, -2.05, 1.18),
+        "cam_target": (1.41, 0.42, 0.96),
+        "lens_mm": 44.0,
     },
     "hallway": {
-        "hero_pos": (-0.42, 0.0, 0.0),
-        "girl_pos": (0.42, 0.08, 0.0),
-        "cam_pos": (0.18, -3.15, 1.42),
-        "cam_target": (0.0, 0.05, 1.04),
-        "lens_mm": 36.0,
+        "hero_pos": (-0.36, 0.0, 0.0),
+        "girl_pos": (0.36, 0.06, 0.0),
+        "cam_pos": (0.14, -2.35, 1.20),
+        "cam_target": (0.0, 0.04, 0.96),
+        "lens_mm": 44.0,
     },
     "kitchen": {
-        "hero_pos": (-0.38, -0.30, 0.0),
-        "girl_pos": (0.42, -0.22, 0.0),
-        "cam_pos": (0.12, -3.15, 1.40),
-        "cam_target": (0.02, -0.25, 1.04),
-        "lens_mm": 36.0,
+        "hero_pos": (-0.36, -0.28, 0.0),
+        "girl_pos": (0.36, -0.22, 0.0),
+        "cam_pos": (0.10, -2.35, 1.20),
+        "cam_target": (0.0, -0.25, 0.96),
+        "lens_mm": 44.0,
     },
 }
 
