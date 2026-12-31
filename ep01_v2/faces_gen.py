@@ -39,26 +39,27 @@ def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
 
 
 def _eye_centers(size: int = MASTER_SIZE) -> tuple[tuple[float, float], tuple[float, float]]:
-    return (size * 0.305, size * 0.455), (size * 0.695, size * 0.455)
+    return (size * 0.285, size * 0.495), (size * 0.715, size * 0.495)
 
 
 def _draw_iris_orb(draw_img: Image.Image, cx: float, cy: float, rx: float, ry: float, style: str) -> None:
-    """Draw a layered vertical-gradient anime iris with pupil and crisp highlights."""
+    """Draw cool slate/charcoal-grey anime irises matching Hero_face.webp & girl_face.webp."""
     layer = Image.new("RGBA", draw_img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(layer)
     if style == "hero":
-        top_c, mid_c, bot_c = (28, 42, 74, 255), (62, 108, 152, 255), (146, 198, 226, 255)
-        ring_c = (18, 24, 42, 255)
+        # Cool slate-grey gradient matching Hero_face.webp
+        top_c, mid_c, bot_c = (32, 34, 38, 255), (104, 108, 114, 255), (178, 182, 188, 255)
+        ring_c = (18, 20, 24, 255)
     else:
-        top_c, mid_c, bot_c = (78, 36, 24, 255), (168, 92, 48, 255), (242, 186, 112, 255)
-        ring_c = (44, 20, 14, 255)
+        # Smoky charcoal-grey gradient matching girl_face.webp
+        top_c, mid_c, bot_c = (38, 40, 44, 255), (84, 88, 94, 255), (138, 144, 152, 255)
+        ring_c = (24, 24, 28, 255)
 
-    # Outer dark limbal ring
+    # Outer crisp dark limbal ring
     d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=ring_c)
-    # Gradient fill inside clipped mask
     mask = Image.new("L", draw_img.size, 0)
     md = ImageDraw.Draw(mask)
-    irx, iry = rx * 0.88, ry * 0.88
+    irx, iry = rx * 0.89, ry * 0.89
     md.ellipse((cx - irx, cy - iry, cx + irx, cy + iry), fill=255)
 
     grad = Image.new("RGBA", draw_img.size, (0, 0, 0, 0))
@@ -67,11 +68,11 @@ def _draw_iris_orb(draw_img: Image.Image, cx: float, cy: float, rx: float, ry: f
     span = max(1, y1 - y0)
     for y in range(y0, y1 + 1):
         u = (y - y0) / span
-        if u < 0.5:
-            t = u * 2.0
+        if u < 0.52:
+            t = u / 0.52
             c = tuple(int(top_c[i] + (mid_c[i] - top_c[i]) * t) for i in range(4))
         else:
-            t = (u - 0.5) * 2.0
+            t = (u - 0.52) / 0.48
             c = tuple(int(mid_c[i] + (bot_c[i] - mid_c[i]) * t) for i in range(4))
         gd.line((int(cx - irx), y, int(cx + irx), y), fill=c)
 
@@ -79,34 +80,39 @@ def _draw_iris_orb(draw_img: Image.Image, cx: float, cy: float, rx: float, ry: f
     glow = Image.new("RGBA", draw_img.size, (0, 0, 0, 0))
     gld = ImageDraw.Draw(glow)
     gld.ellipse(
-        (cx - irx * 0.65, cy + iry * 0.15, cx + irx * 0.65, cy + iry * 0.92),
-        fill=(255, 245, 210, 130) if style == "girl" else (210, 240, 255, 115),
+        (cx - irx * 0.68, cy + iry * 0.16, cx + irx * 0.68, cy + iry * 0.94),
+        fill=(228, 232, 238, 125) if style == "hero" else (200, 206, 214, 110),
     )
     glow = glow.filter(ImageFilter.GaussianBlur(radius=rx * 0.18))
     grad.alpha_composite(glow)
     layer.paste(grad, (0, 0), mask)
 
-    # Pupil
-    px, py = rx * 0.40, ry * 0.44
-    d.ellipse((cx - px, cy - py * 0.95, cx + px, cy + py * 0.95), fill=(16, 16, 26, 255))
+    # Vertical sleek dark pupil
+    px, py = rx * (0.28 if style == "hero" else 0.24), ry * 0.52
+    d.ellipse((cx - px, cy - py * 0.95, cx + px, cy + py * 0.88), fill=(18, 18, 22, 255))
 
-    # Glossy highlights (large upper + small lower dot)
-    hx1, hy1 = cx - rx * 0.36, cy - ry * 0.38
-    hr1 = rx * 0.27
-    d.ellipse((hx1 - hr1, hy1 - hr1 * 0.92, hx1 + hr1, hy1 + hr1 * 0.92), fill=(255, 255, 255, 255))
-    hx2, hy2 = cx + rx * 0.33, cy + ry * 0.34
-    hr2 = rx * 0.13
-    d.ellipse((hx2 - hr2, hy2 - hr2, hx2 + hr2, hy2 + hr2), fill=(255, 255, 255, 240))
-    if style == "girl":
-        hx3, hy3 = cx + rx * 0.38, cy - ry * 0.36
-        hr3 = rx * 0.08
-        d.ellipse((hx3 - hr3, hy3 - hr3, hx3 + hr3, hy3 + hr3), fill=(255, 248, 232, 235))
+    # Crisp subtle upper lid shadow across top of iris
+    lid_sh = Image.new("RGBA", draw_img.size, (0, 0, 0, 0))
+    ld = ImageDraw.Draw(lid_sh)
+    ld.rectangle((cx - irx, cy - iry, cx + irx, cy - iry * 0.28), fill=(20, 22, 26, 125))
+    lid_sh = lid_sh.filter(ImageFilter.GaussianBlur(radius=rx * 0.12))
+    layer.paste(lid_sh, (0, 0), ImageChops.multiply(lid_sh.split()[3], mask))
+
+    # Clean minimal white highlights (matching references)
+    if style == "hero":
+        hx1, hy1, hr1 = cx - rx * 0.34, cy + ry * 0.28, rx * 0.12
+        d.ellipse((hx1 - hr1, hy1 - hr1 * 0.78, hx1 + hr1, hy1 + hr1 * 0.78), fill=(248, 250, 252, 220))
+    else:
+        hx1, hy1, hr1 = cx + rx * 0.56, cy + ry * 0.28, rx * 0.14
+        d.ellipse((hx1 - hr1, hy1 - hr1, hx1 + hr1, hy1 + hr1), fill=(255, 255, 255, 248))
+        hx2, hy2, hr2 = cx - rx * 0.52, cy + ry * 0.18, rx * 0.09
+        d.ellipse((hx2 - hr2, hy2 - hr2, hx2 + hr2, hy2 + hr2), fill=(255, 255, 255, 232))
 
     draw_img.alpha_composite(layer)
 
 
 def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool = False) -> dict[str, Path]:
-    """Generate 2048px 3-layer RGBA PNGs (white.png, iris.png, lashes.png) if missing."""
+    """Generate 2048px 3-layer RGBA PNGs (white.png, iris.png, lashes.png) matching Hero_face/girl_face refs."""
     base = Path(faces_dir or config.FACES_DIR) / char
     base.mkdir(parents=True, exist_ok=True)
     p_white = base / "white.png"
@@ -125,82 +131,127 @@ def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool
     dl = ImageDraw.Draw(lashes)
 
     if char == "hero":
-        # Calm, slightly half-lidded anime boy eyes + signature double-slit eyebrow
-        rx, ry = S * 0.118, S * 0.102
+        # Hero_face.webp: sharp, calm, stern narrow slate-grey anime eyes + double-slit right brow
+        rx, ry = S * 0.158, S * 0.068
         for side, (cx, cy) in ((-1, lc), (1, rc)):
-            top_y = cy - ry * 0.72
+            inner_x = cx - side * rx
+            outer_x = cx + side * rx
+            top_y = cy - ry * 0.85
             bot_y = cy + ry * 0.92
-            dw.rounded_rectangle((cx - rx, top_y, cx + rx, bot_y), radius=ry * 0.56, fill=(255, 255, 255, 255))
-            _draw_iris_orb(iris, cx, cy + ry * 0.06, rx * 0.62, ry * 0.76, "hero")
-            # Thick calm upper lash line
-            pts = [
-                (cx - rx * 1.06, top_y + ry * 0.18),
-                (cx - rx * 0.35, top_y - ry * 0.08),
-                (cx + rx * 0.45, top_y - ry * 0.06),
-                (cx + rx * 1.06, top_y + ry * 0.22),
+            poly = [
+                (inner_x, cy + ry * 0.25),
+                (cx - side * rx * 0.48, top_y),
+                (cx + side * rx * 0.56, top_y + ry * 0.05),
+                (outer_x + side * rx * 0.08, top_y + ry * 0.22),
+                (outer_x - side * rx * 0.16, bot_y * 0.995),
+                (cx + side * rx * 0.20, bot_y + ry * 0.06),
+                (inner_x + side * rx * 0.18, bot_y - ry * 0.06),
             ]
-            dl.line(pts, fill=(24, 24, 34, 255), width=int(S * 0.022), joint="curve")
-            # Subtle lower lash arc
-            dl.arc(
-                (cx - rx * 0.78, cy + ry * 0.38, cx + rx * 0.78, bot_y + ry * 0.05),
-                start=20,
-                end=160,
-                fill=(42, 42, 56, 220),
-                width=int(S * 0.009),
+            dw.polygon(poly, fill=(248, 250, 252, 255))
+            _draw_iris_orb(iris, cx - side * rx * 0.04, cy - ry * 0.04, rx * 0.46, ry * 1.18, "hero")
+
+            # Crisp winged upper eyeliner
+            eyeliner = [
+                (inner_x, cy + ry * 0.22),
+                (cx - side * rx * 0.48, top_y - ry * 0.08),
+                (cx + side * rx * 0.58, top_y - ry * 0.05),
+                (outer_x + side * rx * 0.26, top_y - ry * 0.12),
+                (outer_x + side * rx * 0.06, top_y + ry * 0.36),
+                (cx + side * rx * 0.45, top_y + ry * 0.28),
+                (cx - side * rx * 0.45, top_y + ry * 0.24),
+            ]
+            dl.polygon(eyeliner, fill=(14, 15, 18, 255))
+            # Thin lower rim outline
+            dl.line(
+                [(inner_x + side * rx * 0.18, bot_y - ry * 0.04), (cx, bot_y + ry * 0.06), (outer_x - side * rx * 0.16, bot_y - ry * 0.02)],
+                fill=(38, 40, 46, 230), width=int(S * 0.008), joint="curve",
             )
-            # Signature brow (double slit on the hero's outer-left brow)
-            by = cy - ry * 1.48
-            b_pts = [(cx - rx * 0.92, by + (8 if side < 0 else 16)), (cx + rx * 0.92, by + (16 if side < 0 else 8))]
-            dl.line(b_pts, fill=(32, 32, 44, 255), width=int(S * 0.017))
+            # Delicate double-lid crease line above eye
+            dl.line(
+                [(inner_x + side * rx * 0.10, top_y - ry * 0.42), (cx, top_y - ry * 0.52), (outer_x - side * rx * 0.14, top_y - ry * 0.42)],
+                fill=(42, 44, 50, 195), width=int(S * 0.006), joint="curve",
+            )
+            # Sleek tapered straight eyebrow
+            by = top_y - ry * 1.65
+            brow_poly = [
+                (inner_x - side * rx * 0.06, by + ry * 0.22),
+                (inner_x + side * rx * 0.08, by - ry * 0.26),
+                (cx + side * rx * 0.58, by - ry * 0.42),
+                (outer_x + side * rx * 0.14, by + ry * 0.20),
+                (cx + side * rx * 0.50, by - ry * 0.04),
+                (inner_x + side * rx * 0.06, by + ry * 0.28),
+            ]
+            dl.polygon(brow_poly, fill=(18, 20, 24, 255))
+            # Signature double-slit notch on viewer's right brow (side == 1)
             if side == 1:
-                skin = SKIN_COLORS["hero"]
-                for sx_off in (rx * 0.28, rx * 0.52):
-                    dl.line((cx + sx_off - 8, by - 28, cx + sx_off + 12, by + 44), fill=skin, width=int(S * 0.011))
+                for sx_off in (rx * 0.34, rx * 0.58):
+                    dl.line(
+                        (cx + sx_off - 10, by - 58, cx + sx_off + 16, by + 58),
+                        fill=(0, 0, 0, 0),
+                        width=int(S * 0.015),
+                    )
     else:
-        # Cat-like anime girl eyes with fluffy lashes & bright honey-amber irises
-        rx, ry = S * 0.125, S * 0.128
+        # girl_face.webp: smoky charcoal-grey eyes + thick fluffy winged spiky outer lashes
+        rx, ry = S * 0.146, S * 0.098
         for side, (cx, cy) in ((-1, lc), (1, rc)):
-            top_y = cy - ry * 0.92
-            bot_y = cy + ry * 0.92
-            # Slightly upturned cat-eye almond sclera
-            dw.ellipse((cx - rx, top_y, cx + rx, bot_y), fill=(255, 255, 255, 255))
-            _draw_iris_orb(iris, cx, cy + ry * 0.04, rx * 0.68, ry * 0.72, "girl")
-            # Winged cat-eye upper lashes
-            wing_x = cx + side * rx * 1.24
-            pts = [
-                (cx - side * rx * 1.02, cy - ry * 0.20),
-                (cx - side * rx * 0.35, top_y - ry * 0.04),
-                (cx + side * rx * 0.50, top_y + ry * 0.04),
-                (wing_x, cy - ry * 0.52),
+            inner_x = cx - side * rx
+            outer_x = cx + side * rx
+            top_y = cy - ry * 0.84
+            bot_y = cy + ry * 0.88
+            poly = [
+                (inner_x, cy + ry * 0.06),
+                (cx - side * rx * 0.42, top_y),
+                (cx + side * rx * 0.46, top_y - ry * 0.06),
+                (outer_x + side * rx * 0.12, top_y - ry * 0.14),
+                (outer_x - side * rx * 0.24, bot_y - ry * 0.04),
+                (cx + side * rx * 0.08, bot_y + ry * 0.10),
+                (inner_x + side * rx * 0.26, bot_y - ry * 0.08),
             ]
-            dl.line(pts, fill=(36, 22, 24, 255), width=int(S * 0.024), joint="curve")
-            # Fluffy outer flick lashes
-            dl.line(
-                [(cx + side * rx * 0.88, cy - ry * 0.24), (cx + side * rx * 1.32, cy - ry * 0.34)],
-                fill=(36, 22, 24, 255),
-                width=int(S * 0.012),
-            )
-            dl.line(
-                [(cx + side * rx * 0.96, cy - ry * 0.02), (cx + side * rx * 1.26, cy - ry * 0.04)],
-                fill=(36, 22, 24, 255),
-                width=int(S * 0.009),
-            )
-            # Soft lower lash curve
+            dw.polygon(poly, fill=(246, 246, 248, 255))
+            _draw_iris_orb(iris, cx + side * rx * 0.02, cy + ry * 0.02, rx * 0.58, ry * 0.92, "girl")
+
+            # Thick smoky upper lash band + dramatic winged spiky flicks
+            band = [
+                (inner_x - side * rx * 0.04, cy + ry * 0.08),
+                (cx - side * rx * 0.45, top_y - ry * 0.20),
+                (cx + side * rx * 0.45, top_y - ry * 0.24),
+                (outer_x + side * rx * 0.38, top_y - ry * 0.48),
+                (outer_x + side * rx * 0.16, top_y + ry * 0.14),
+                (cx + side * rx * 0.38, top_y + ry * 0.18),
+                (cx - side * rx * 0.38, top_y + ry * 0.14),
+            ]
+            dl.polygon(band, fill=(32, 26, 28, 255))
+            # Fluffy spiky outer lash tufts
+            spikes = [
+                ((cx + side * rx * 0.02, top_y - ry * 0.18), (cx + side * rx * 0.18, top_y - ry * 0.54)),
+                ((cx + side * rx * 0.32, top_y - ry * 0.22), (cx + side * rx * 0.58, top_y - ry * 0.56)),
+                ((outer_x + side * rx * 0.02, top_y - ry * 0.28), (outer_x + side * rx * 0.52, top_y - ry * 0.54)),
+                ((outer_x + side * rx * 0.08, top_y - ry * 0.02), (outer_x + side * rx * 0.42, top_y - ry * 0.14)),
+            ]
+            for p0, p1 in spikes:
+                dl.polygon([
+                    (p0[0], p0[1] - int(S * 0.011)),
+                    p1,
+                    (p0[0], p0[1] + int(S * 0.011)),
+                ], fill=(32, 26, 28, 255))
+            # Short lower wispy lashes
             dl.arc(
-                (cx - rx * 0.78, cy + ry * 0.26, cx + rx * 0.78, bot_y + ry * 0.04),
-                start=20,
-                end=160,
-                fill=(58, 36, 36, 215),
-                width=int(S * 0.009),
+                (cx - rx * 0.72, cy + ry * 0.20, cx + rx * 0.72, bot_y + ry * 0.08),
+                start=20, end=160, fill=(58, 48, 50, 210), width=int(S * 0.008),
             )
-            # Delicate brow
-            by = cy - ry * 1.36
+            for lx_off in (-0.30, 0.05, 0.38):
+                lx = cx + side * rx * lx_off
+                dl.line((lx, bot_y + ry * 0.02, lx + side * rx * 0.06, bot_y + ry * 0.26), fill=(48, 40, 42, 210), width=int(S * 0.007))
+            # Double-lid crease
             dl.arc(
-                (cx - rx * 0.82, by - ry * 0.25, cx + rx * 0.82, by + ry * 0.35),
-                start=195,
-                end=345,
-                fill=(64, 42, 36, 245),
-                width=int(S * 0.012),
+                (cx - rx * 0.65, top_y - ry * 0.72, cx + rx * 0.65, top_y + ry * 0.10),
+                start=205, end=335, fill=(78, 62, 64, 175), width=int(S * 0.006),
+            )
+            # Thin soft slightly-tilted brows matching girl_face.webp
+            by = top_y - ry * 1.48
+            dl.line(
+                [(inner_x + side * rx * 0.08, by - ry * 0.18), (outer_x - side * rx * 0.14, by + ry * 0.12)],
+                fill=(46, 38, 38, 240), width=int(S * 0.009),
             )
 
     white.save(p_white)
@@ -210,22 +261,30 @@ def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool
 
 
 def _draw_mouth(draw: ImageDraw.ImageDraw, mouth: str, S: int, char: str) -> None:
-    cx, cy = S * 0.50, S * 0.705
-    ink = (54, 34, 36, 255)
-    lw = max(4, int(S * 0.011))
+    cx, cy = S * 0.50, S * 0.742
+    ink = (42, 32, 34, 255)
+    lw = max(4, int(S * 0.009))
     if mouth == "neutral":
-        draw.arc((cx - S * 0.055, cy - S * 0.015, cx + S * 0.055, cy + S * 0.025), 10, 170, fill=ink, width=lw)
+        if char == "hero":
+            # Minimal flat/slightly-downturned mouth from Hero_face.webp
+            draw.arc((cx - S * 0.058, cy - S * 0.004, cx + S * 0.058, cy + S * 0.042), 198, 342, fill=ink, width=lw)
+        else:
+            # Tiny cute ^ mouth from girl_face.webp
+            draw.line(
+                [(cx - S * 0.032, cy + S * 0.008), (cx, cy - S * 0.010), (cx + S * 0.032, cy + S * 0.008)],
+                fill=ink, width=lw, joint="curve",
+            )
     elif mouth == "smile":
-        draw.arc((cx - S * 0.075, cy - S * 0.04, cx + S * 0.075, cy + S * 0.042), 12, 168, fill=ink, width=lw)
+        draw.arc((cx - S * 0.070, cy - S * 0.038, cx + S * 0.070, cy + S * 0.038), 15, 165, fill=ink, width=lw)
     elif mouth == "open_talk":
-        w, h = S * 0.055, S * 0.048
+        w, h = S * 0.050, S * 0.044
         draw.rounded_rectangle((cx - w, cy - h * 0.65, cx + w, cy + h), radius=h * 0.6, fill=(168, 72, 78, 255), outline=ink, width=lw)
         draw.chord((cx - w * 0.75, cy + h * 0.08, cx + w * 0.75, cy + h * 1.15), 180, 360, fill=(238, 128, 134, 255))
     elif mouth == "shock_o":
-        w, h = S * 0.042, S * 0.056
+        w, h = S * 0.038, S * 0.050
         draw.ellipse((cx - w, cy - h * 0.55, cx + w, cy + h * 0.85), fill=(154, 62, 72, 255), outline=ink, width=lw)
     elif mouth == "smug_cat":
-        r = S * 0.036
+        r = S * 0.032
         draw.arc((cx - r * 1.9, cy - r * 0.7, cx + r * 0.05, cy + r * 0.9), 15, 168, fill=ink, width=lw)
         draw.arc((cx - r * 0.05, cy - r * 0.7, cx + r * 1.9, cy + r * 0.9), 12, 165, fill=ink, width=lw)
     elif mouth == "sad_wobble":
@@ -312,6 +371,8 @@ def compose_face_frame(
     b_val = params["blink"] if blink is None else float(blink)
     m_val = params["mouth"] if mouth is None else mouth
     bl_val = params["blush"] if blush is None else float(blush)
+    if char == "girl" and blush is None and preset in ("neutral", "smug", "happy"):
+        bl_val = max(bl_val, 0.55)
     tr_val = params["tears"] if tears is None else float(tears)
     sq_val = float(params["squint"])
 

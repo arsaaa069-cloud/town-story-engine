@@ -82,11 +82,21 @@ REQUIRED_ASSETS: dict[str, dict[str, str]] = {
     "ramen": {"filename": "ramen.glb", "category": "prop"},
     "apron": {"filename": "apron.glb", "category": "prop"},
     "bento_box": {"filename": "bento_box_clean.glb", "category": "prop"},
-    "hero_hair": {"filename": "ren_hair.glb", "category": "hair"},
+    "hero_hair": {"filename": "hair_emka_temp.glb", "category": "hair"},
     "girl_hair": {"filename": "hair_girl_temp.glb", "category": "hair"},
 }
 
 OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
+    "hero_shirt": {
+        "filename": "hero_shirt.png",
+        "category": "clothing",
+        "fallback": "procedural_hero_hoodie.png",
+    },
+    "girl_shirt": {
+        "filename": "girl_shirt.png",
+        "category": "clothing",
+        "fallback": "procedural_girl_outfit.png",
+    },
     "cake": {
         "filename": "cake-opt.glb",
         "category": "prop",
@@ -127,18 +137,20 @@ HERO_TARGET_HEIGHT_M = 1.52
 GIRL_TARGET_HEIGHT_M = 1.46
 FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 
-# Quick manual offsets for Gate 2 hair lock tuning (editable in Colab too)
+# Quick manual offsets & rotation for Gate 1/2 hair lock tuning (editable in Colab)
 HAIR_TUNING: dict[str, dict[str, float]] = {
     "hero": {
         "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", "0.0")),
         "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.0")),
         "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.0")),
+        "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", "0.0")),
         "scale": float(os.environ.get("HERO_HAIR_SCALE", "1.0")),
     },
     "girl": {
         "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.0")),
-        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.0")),
+        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.02")),
+        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.03")),
+        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "180.0")),
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
     },
 }
@@ -148,8 +160,10 @@ PROP_TUNING: dict[str, dict[str, float]] = {
     "apron": {
         "offset_x": float(os.environ.get("APRON_OFFSET_X", "0.0")),
         "offset_y": float(os.environ.get("APRON_OFFSET_Y", "0.0")),
-        "offset_z": float(os.environ.get("APRON_OFFSET_Z", "0.0")),
-        "scale": float(os.environ.get("APRON_SCALE", "1.0")),
+        "offset_z": float(os.environ.get("APRON_OFFSET_Z", "-0.02")),
+        "rot_z_deg": float(os.environ.get("APRON_ROT_Z", "0.0")),
+        "depth_scale": float(os.environ.get("APRON_DEPTH_SCALE", "0.38")),
+        "scale": float(os.environ.get("APRON_SCALE", "0.86")),
     },
     "ramen": {
         "offset_x": float(os.environ.get("RAMEN_OFFSET_X", "0.0")),
