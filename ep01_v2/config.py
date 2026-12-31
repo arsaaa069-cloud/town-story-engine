@@ -105,7 +105,12 @@ OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
     "voice_girl_soft": {
         "filename": "voice_girl_soft.wav",
         "category": "audio_ref",
-        "fallback": "voice_girl_sassy.wav",
+        "fallback": "voice_girl_sassy / Ref_GIRL*",
+    },
+    "bgm_act1": {
+        "filename": "bgm_act1.mp3",
+        "category": "audio_ref",
+        "fallback": "ambient_rain_bed",
     },
     "bgm_finale": {
         "filename": "bgm_finale.mp3",
@@ -137,6 +142,38 @@ HAIR_TUNING: dict[str, dict[str, float]] = {
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
     },
 }
+
+# Quick manual offsets for Gate 2 apron & hand prop rigid bone attachment
+PROP_TUNING: dict[str, dict[str, float]] = {
+    "apron": {
+        "offset_x": float(os.environ.get("APRON_OFFSET_X", "0.0")),
+        "offset_y": float(os.environ.get("APRON_OFFSET_Y", "0.0")),
+        "offset_z": float(os.environ.get("APRON_OFFSET_Z", "0.0")),
+        "scale": float(os.environ.get("APRON_SCALE", "1.0")),
+    },
+    "ramen": {
+        "offset_x": float(os.environ.get("RAMEN_OFFSET_X", "0.0")),
+        "offset_y": float(os.environ.get("RAMEN_OFFSET_Y", "0.0")),
+        "offset_z": float(os.environ.get("RAMEN_OFFSET_Z", "0.0")),
+        "scale": float(os.environ.get("RAMEN_SCALE", "1.0")),
+    },
+    "cake": {
+        "offset_x": float(os.environ.get("CAKE_OFFSET_X", "0.0")),
+        "offset_y": float(os.environ.get("CAKE_OFFSET_Y", "0.0")),
+        "offset_z": float(os.environ.get("CAKE_OFFSET_Z", "0.0")),
+        "scale": float(os.environ.get("CAKE_SCALE", "1.0")),
+    },
+    "grocery_bag": {
+        "offset_x": float(os.environ.get("BAG_OFFSET_X", "0.0")),
+        "offset_y": float(os.environ.get("BAG_OFFSET_Y", "0.0")),
+        "offset_z": float(os.environ.get("BAG_OFFSET_Z", "0.0")),
+        "scale": float(os.environ.get("BAG_SCALE", "1.0")),
+    },
+}
+
+# YouTube Shorts Safe Zone for all 2D cards (clears right buttons & ~63% Y subtitles)
+CARD_SAFE_X_RANGE = (0.10, 0.82)  # 108px .. 885px on 1080w
+CARD_SAFE_Y_RANGE = (0.15, 0.52)  # 288px .. 998px on 1920h
 
 # ---------------------------------------------------------------------------
 # TTS voices (Colab default: F5-TTS voice cloning + faster-whisper alignment;

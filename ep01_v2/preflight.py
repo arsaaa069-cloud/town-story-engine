@@ -41,6 +41,55 @@ def find_asset_recursive(root: Path, filename: str, index: dict[str, list[Path]]
     return ci[0] if ci else None
 
 
+def find_audio_ref_recursive(root: Path, filename: str, index: dict[str, list[Path]] | None = None) -> Path | None:
+    """Match an audio reference accepting BOTH .wav and .mp3 extensions."""
+    stem = Path(filename).stem
+    for ext in (Path(filename).suffix, ".wav", ".mp3"):
+        if not ext:
+            continue
+        hit = find_asset_recursive(root, f"{stem}{ext}", index=index)
+        if hit is not None:
+            return hit
+    return None
+
+
+def find_girl_ref_any(root: Path, index: dict[str, list[Path]] | None = None) -> Path | None:
+    """Fallback finder for any single Ref_GIRL* (.wav/.mp3) reference file."""
+    idx = index if index is not None else _index_files_ci(root)
+    matches: list[Path] = []
+    for k, paths in idx.items():
+        if (k.startswith("ref_girl") or k.startswith("voice_girl")) and k.endswith((".wav", ".mp3")):
+            matches.extend(paths)
+    matches.sort(key=lambda item: (len(str(item)), str(item)))
+    return matches[0] if matches else None
+
+
+def inspect_glb_landmarks(glb_path: Path) -> list[str]:
+    """Read GLB JSON chunk (pure Python, zero Blender) to list key landmark node/mesh names."""
+    import struct
+
+    keywords = ("window", "desk", "table", "fridge", "refrigerator", "icebox", "door", "counter", "bed", "chair", "wall", "floor")
+    try:
+        data = glb_path.read_bytes()
+        if len(data) < 20 or data[:4] != b"glTF":
+            return []
+        chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+        if chunk_type != 0x4E4F534A:  # JSON
+            return []
+        gltf = json.loads(data[20:20 + chunk_len].decode("utf-8", errors="ignore"))
+        names = [str(n.get("name", "")) for n in (gltf.get("nodes") or []) + (gltf.get("meshes") or []) if n.get("name")]
+        hits = []
+        seen = set()
+        for nm in names:
+            low = nm.lower()
+            if any(k in low for k in keywords) and nm not in seen:
+                hits.append(nm)
+                seen.add(nm)
+        return hits[:16]
+    except Exception:
+        return []
+
+
 def run_preflight(
     asset_root: Path | None = None,
     out_manifest: Path | None = None,
@@ -54,13 +103,14 @@ def run_preflight(
     assets_report: dict[str, dict[str, Any]] = {}
     missing_required: list[str] = []
     fallbacks_active: list[str] = []
+    location_landmarks: dict[str, list[str]] = {}
 
     print("=" * 74)
     print(f"EP01 PRE-FLIGHT ASSET CHECK | ASSET_ROOT = {root}")
     print("=" * 74)
     print(f"Root exists: {root.exists()} | Indexed files: {sum(len(v) for v in index.values())}")
     print("-" * 74)
-    print(f"{'KEY':<12} {'KIND':<9} {'FILE':<24} {'STATUS':<12} {'DETAILS'}")
+    print(f"{'KEY':<17} {'KIND':<10} {'FILE':<24} {'STATUS':<10} {'DETAILS'}")
     print("-" * 74)
 
     for key, spec in config.REQUIRED_ASSETS.items():
@@ -71,6 +121,9 @@ def run_preflight(
             status = "FOUND"
             detail = f"{found.relative_to(root)} ({size_mb:.2f} MB)"
             path_str = str(found)
+            if spec["category"] == "location":
+                lms = inspect_glb_landmarks(found)
+                location_landmarks[key] = lms
         else:
             status = "MISSING"
             detail = "REQUIRED — upload to ASSET_ROOT"
@@ -84,11 +137,17 @@ def run_preflight(
             "path": path_str,
             "fallback": None,
         }
-        print(f"{key:<12} {spec['category']:<9} {fname:<24} {status:<12} {detail}")
+        print(f"{key:<17} {spec['category']:<10} {fname:<24} {status:<10} {detail}")
 
+    any_girl_ref = find_girl_ref_any(root, index=index)
     for key, spec in config.OPTIONAL_ASSETS.items():
         fname = spec["filename"]
-        found = find_asset_recursive(root, fname, index=index)
+        if spec["category"] == "audio_ref":
+            found = find_audio_ref_recursive(root, fname, index=index)
+            if found is None and key in ("voice_girl_sassy", "voice_girl_soft") and any_girl_ref is not None:
+                found = any_girl_ref
+        else:
+            found = find_asset_recursive(root, fname, index=index)
         if found is not None:
             size_mb = found.stat().st_size / (1024 * 1024)
             status = "FOUND"
@@ -109,7 +168,13 @@ def run_preflight(
             "path": path_str,
             "fallback": fb,
         }
-        print(f"{key:<12} {spec['category']:<9} {fname:<24} {status:<12} {detail}")
+        print(f"{key:<17} {spec['category']:<10} {fname:<24} {status:<10} {detail}")
+
+    if location_landmarks:
+        print("-" * 74)
+        print("GLB LANDMARK NODES (exact world bboxes will print in Gate 1/2):")
+        for lk, lms in location_landmarks.items():
+            print(f"  {lk}: {lms if lms else '(no keyword matches — full mesh list in Gate 1)'}")
 
     script_lines = 0
     if s_path.is_file():
@@ -151,6 +216,7 @@ def run_preflight(
             "tear_droplets",
             "procedural_cake_box_with_ribbon (fallback if cake-opt.glb missing)",
         ],
+        "location_landmarks": location_landmarks,
         "script_path": str(s_path),
         "script_lines": script_lines,
         "ok": len(missing_required) == 0 and s_path.is_file(),

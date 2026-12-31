@@ -392,7 +392,41 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         note="Seamless loop back to S01 window & rope",
     ))
 
-    # Flashback double-exposure source range (reuses S01/S05/S10 imagery)
+    # Dedicated short flashback shot (rendered separately and overlaid at 35% opacity on S22)
+    fb_shot = _shot(
+        "S22_FB", "bedroom", 0.0, 2.2, "flashback_double_exposure", 46,
+        [0.85, -1.95, 1.32], [0.0, 0.45, 1.24], 0.10, "left",
+        "window_frame_rain",
+        {"hero": _actor_spec([-0.38, -0.35, 0.0], 155, "neutral", look_dy=-0.35)},
+        ["rope_basket", "bento_box", "rain", "sticky_note_ghost"],
+        note="DEDICATED FLASHBACK SHOT (overlaid at 35% opacity on S22 in FFmpeg)",
+    )
+    fb_shot["is_flashback"] = True
+    shots.append(fb_shot)
+
+    # Attach focus_actor (DoF focus_object) and lip_sync_words ([HERO]/[GIRL] only; NARRATOR=closed!)
+    lip_all = timings.get("lip_sync_words") or {
+        "hero": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in timings.get("words", []) if w.get("role") == "HERO"],
+        "girl": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in timings.get("words", []) if w.get("role") == "GIRL"],
+    }
+    for sh in shots:
+        if "girl" in sh["shot_type"]:
+            sh["focus_actor"] = "girl"
+        elif "hero" in sh["shot_type"] or "hero" in sh["actors"]:
+            sh["focus_actor"] = "hero"
+        elif "girl" in sh["actors"]:
+            sh["focus_actor"] = "girl"
+        else:
+            sh["focus_actor"] = ""
+        if sh.get("is_flashback"):
+            sh["lip_sync_words"] = {"hero": [], "girl": []}
+        else:
+            st, en = float(sh["start"]), float(sh["end"])
+            sh["lip_sync_words"] = {
+                "hero": [w for w in lip_all.get("hero", []) if st - 0.05 <= float(w["start"]) <= en + 0.05],
+                "girl": [w for w in lip_all.get("girl", []) if st - 0.05 <= float(w["start"]) <= en + 0.05],
+            }
+
     fb_start = actions.get("flashback_double_exposure_start", s18)
     fb_end = actions.get("flashback_double_exposure_end", e18)
     if fb_end <= fb_start:
@@ -410,7 +444,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
             "start": round(fb_start, 3),
             "end": round(fb_end, 3),
             "opacity": 0.35,
-            "source_seg": "S05",
+            "source_seg": "S22_FB",
         },
         "climax_silence_start": actions.get("climax_silence_start", s15),
         "piano_enter_my_turn": actions.get("piano_enter_my_turn", s19),

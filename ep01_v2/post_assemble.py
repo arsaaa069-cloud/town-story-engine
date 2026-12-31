@@ -166,7 +166,9 @@ def assemble_final_mp4(
             ],
             check=True,
         )
-        seg_mp4s.append(seg_mp4)
+        # Dedicated flashback shots (e.g. S22_FB) are overlaid via double exposure, not appended
+        if not shot.get("is_flashback", False):
+            seg_mp4s.append(seg_mp4)
 
     concat_list = tmp_dir / "concat.txt"
     concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in seg_mp4s), encoding="utf-8")
@@ -176,12 +178,12 @@ def assemble_final_mp4(
         check=True,
     )
 
-    # 2) Build FFmpeg filtergraph: vignette on climax + 35% double-exposure flashback + ASS subs
+    # 2) Build FFmpeg filtergraph: 35% double-exposure flashback + Shorts-safe 2D cards pop-in + climax vignette + ASS
     fb = sb.get("flashback_double_exposure", {})
     fb_s = float(fb.get("start", 0.0))
     fb_e = float(fb.get("end", 0.0))
     fb_op = float(fb.get("opacity", 0.35))
-    fb_seg = tmp_dir / f"{fb.get('source_seg', 'S05')}.mp4"
+    fb_seg = tmp_dir / f"{fb.get('source_seg', 'S22_FB')}.mp4"
     sil_s = float(sb.get("climax_silence_start", 0.0))
     piano_s = float(sb.get("piano_enter_my_turn", sil_s + 10.0))
 
@@ -199,6 +201,47 @@ def assemble_final_mp4(
         inputs += ["-stream_loop", "-1", "-i", str(fb_seg)]
         fb_idx = idx_next
         idx_next += 1
+
+    # Stage 2D overlay cards inside YouTube Shorts Safe Zone (X:10%-82%, Y:15%-52%)
+    safe_x0 = int(round(config.RES_X * config.CARD_SAFE_X_RANGE[0]))  # 108
+    safe_x1 = int(round(config.RES_X * config.CARD_SAFE_X_RANGE[1]))  # 885
+    safe_y0 = int(round(config.RES_Y * config.CARD_SAFE_Y_RANGE[0]))  # 288
+    safe_y1 = int(round(config.RES_Y * config.CARD_SAFE_Y_RANGE[1]))  # 998
+    safe_cx = (safe_x0 + safe_x1) // 2
+    safe_cy = (safe_y0 + safe_y1) // 2
+    safe_max_w = safe_x1 - safe_x0
+    safe_max_h = safe_y1 - safe_y0
+
+    card_overlays: list[tuple[int, float, float, int, int]] = []
+    from PIL import Image, ImageDraw, ImageFilter
+
+    for shot in sb["shots"]:
+        cname = shot.get("overlay_card")
+        if not cname:
+            continue
+        cpath = cards_dir / cname
+        if not cpath.is_file():
+            continue
+        # Ensure square sticky notes also get placed cleanly in Safe Zone with soft drop shadow
+        im = Image.open(cpath).convert("RGBA")
+        if im.size != (config.RES_X, config.RES_Y):
+            framed = Image.new("RGBA", (config.RES_X, config.RES_Y), (0, 0, 0, 0))
+            side = min(safe_max_w - 60, safe_max_h - 60, 560)
+            sq = im.resize((side, side), Image.Resampling.LANCZOS)
+            px = safe_cx - side // 2
+            py = safe_cy - side // 2
+            sh = Image.new("RGBA", framed.size, (0, 0, 0, 0))
+            ImageDraw.Draw(sh).rounded_rectangle((px + 10, py + 16, px + side + 10, py + side + 16), radius=18, fill=(0, 0, 0, 140))
+            sh = sh.filter(ImageFilter.GaussianBlur(radius=16))
+            framed.alpha_composite(sh)
+            framed.alpha_composite(sq, (px, py))
+            staged_p = tmp_dir / f"card_{shot['id']}_{cname}"
+            framed.save(staged_p)
+            cpath = staged_p
+        inputs += ["-loop", "1", "-t", f"{max(0.2, float(shot['duration'])):.3f}", "-i", str(cpath)]
+        card_overlays.append((idx_next, float(shot["start"]), float(shot["end"]), safe_cx, safe_cy))
+        idx_next += 1
+
     vo_idx = idx_next if vo_wav.is_file() else None
     if vo_idx is not None:
         inputs += ["-i", str(vo_wav)]
@@ -216,14 +259,33 @@ def assemble_final_mp4(
         cur_v = "[v_de]"
     else:
         cur_v = "[0:v]"
+
+    # Smooth scale pop-in (0.82 -> 1.0 over 0.18s) strictly within Shorts Safe Zone
+    for k, (cidx, st, en, cx, cy) in enumerate(card_overlays):
+        lbl_s = f"[cs{k}]"
+        lbl_o = f"[vo{k}]"
+        pop_expr = f"if(lt(t,{st + 0.18:.3f}),0.82+0.18*((t-{st:.3f})/0.18),1.0)"
+        v_filters.append(
+            f"[{cidx}:v]format=rgba,scale=w='iw*({pop_expr})':h='ih*({pop_expr})':eval=frame{lbl_s}"
+        )
+        v_filters.append(
+            f"{cur_v}{lbl_s}overlay=x='(W-w)/2':y='(H-h)/2':enable='between(t,{st:.2f},{en:.2f})':shortest=0{lbl_o}"
+        )
+        cur_v = lbl_o
+
     # Soft climax vignette starting on fridge reveal until "My turn."
     v_filters.append(f"{cur_v}vignette=angle=PI/4:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig]")
     v_filters.append(f"[v_vig]ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
 
-    # Audio chain
+    # Audio chain (seamless 0.00s loop edge trim!)
     a_map = []
     if vo_idx is not None and sfx_idx is not None:
-        v_filters.append(f"[{vo_idx}:a][{sfx_idx}:a]amix=inputs=2:duration=first:dropout_transition=0,loudnorm=I=-14:TP=-1.0:LRA=9[a_out]")
+        v_filters.append(
+            f"[{vo_idx}:a][{sfx_idx}:a]amix=inputs=2:duration=first:dropout_transition=0,"
+            "loudnorm=I=-14:TP=-1.0:LRA=9,"
+            "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.0,"
+            "areverse,silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.0,areverse[a_out]"
+        )
         a_map = ["-map", "[a_out]"]
     elif vo_idx is not None:
         a_map = ["-map", f"{vo_idx}:a"]

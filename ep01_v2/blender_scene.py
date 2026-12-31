@@ -465,21 +465,34 @@ def build_r6_character(
         h_raw = import_glb(hair_glb, col, tag=f"{char_key}_hair")
         hair_locked = _lock_hair_to_head_bone(h_raw, arm, head, char_key)
 
-    # Cafe apron GLB for girl
+    # Eye-level DoF focus target parented rigidly to Head bone
+    eye_focus = bpy.data.objects.new(f"{char_key}_EyeFocus", None)
+    eye_focus.empty_display_type = "PLAIN_AXES"
+    eye_focus.empty_display_size = 0.08 * s
+    eye_focus.location = (0.0, -(head_d * 0.5), sh_z + head_h * 0.56)
+    _link_only(eye_focus, col)
+    _attach_to_bone(eye_focus, "Head")
+
+    # Cafe apron GLB for girl (rigidly attached to Torso + PROP_TUNING offsets)
     if apron_glb is not None and apron_glb.is_file():
         ap_raw = import_glb(apron_glb, col, tag=f"{char_key}_apron")
         ap_meshes = [o for o in ap_raw if o.type == "MESH"]
         if ap_meshes:
+            ap_tune = config.PROP_TUNING["apron"]
             mn, mx = world_bbox(ap_meshes)
             sz = mx - mn
-            ap_sc = (torso_w * 1.15) / max(1e-4, sz.x)
+            ap_sc = ((torso_w * 1.15) / max(1e-4, sz.x)) * float(ap_tune["scale"])
             for m in ap_meshes:
                 m.scale = (m.scale.x * ap_sc, m.scale.y * ap_sc, m.scale.z * ap_sc)
             bpy.context.view_layer.update()
             mn2, mx2 = world_bbox(ap_meshes)
             c2 = (mn2 + mx2) * 0.5
             for m in ap_meshes:
-                m.location += Vector((-c2.x, -(torso_d * 0.5 + 0.025 * s) - c2.y, (hips_z + torso_h * 0.42) - c2.z))
+                m.location += Vector((
+                    -c2.x + float(ap_tune["offset_x"]),
+                    -(torso_d * 0.5 + 0.025 * s) - c2.y + float(ap_tune["offset_y"]),
+                    (hips_z + torso_h * 0.42) - c2.z + float(ap_tune["offset_z"]),
+                ))
                 _attach_to_bone(m, "Torso")
 
     return {
@@ -487,9 +500,11 @@ def build_r6_character(
         "arm": arm,
         "head": head,
         "faceplate": faceplate,
+        "eye_focus": eye_focus,
         "hair": hair_locked,
         "tears": tears_objs,
         "height_m": target_height_m,
+        "attach_to_bone": _attach_to_bone,
     }
 
 
@@ -627,12 +642,22 @@ def setup_lighting(col: bpy.types.Collection, key_side: str = "left", warm_kitch
     _link_only(rim, col)
 
 
-def create_camera(pos: list[float], target: list[float], lens_mm: float, fstop: float, col: bpy.types.Collection) -> bpy.types.Object:
+def create_camera(
+    pos: list[float],
+    target: list[float],
+    lens_mm: float,
+    fstop: float,
+    col: bpy.types.Collection,
+    focus_obj: bpy.types.Object | None = None,
+) -> bpy.types.Object:
     cd = bpy.data.cameras.new("Cam")
     cd.lens = float(lens_mm)
     cd.sensor_width = 36.0
     cd.dof.use_dof = True
-    cd.dof.focus_distance = max(0.3, (Vector(target) - Vector(pos)).length)
+    if focus_obj is not None:
+        cd.dof.focus_object = focus_obj
+    else:
+        cd.dof.focus_distance = max(0.3, (Vector(target) - Vector(pos)).length)
     cd.dof.aperture_fstop = float(fstop)
     cam = bpy.data.objects.new("Cam", cd)
     cam.location = Vector(pos)
@@ -751,7 +776,147 @@ def build_fridge_drawings(col: bpy.types.Collection, env_objs: list[bpy.types.Ob
     return created
 
 
-def _build_base_scene(location_key: str, manifest: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
+def log_scene_landmarks(env_objs: list[bpy.types.Object], location_key: str) -> dict[str, Any]:
+    """Print & save world bounding boxes of key GLB landmarks (window, desk, table, fridge, door, etc.)."""
+    keywords = ("window", "desk", "table", "fridge", "refrigerator", "icebox", "door", "counter", "bed", "chair", "wall", "floor")
+    meshes = [o for o in env_objs if o.type == "MESH"]
+    hits = [o for o in meshes if any(k in o.name.lower() for k in keywords)]
+    if not hits:
+        # Fall back to the 10 largest meshes if GLB nodes have generic names
+        hits = sorted(
+            meshes,
+            key=lambda o: (lambda b: (b[1] - b[0]).length)(world_bbox([o])),
+            reverse=True,
+        )[:10]
+    report: dict[str, Any] = {}
+    print(f"\n[BBOX:{location_key}] Key objects ({len(hits)}):")
+    for o in hits[:20]:
+        mn, mx = world_bbox([o])
+        ctr = (mn + mx) * 0.5
+        sz = mx - mn
+        report[o.name] = {
+            "min": [round(v, 3) for v in mn],
+            "max": [round(v, 3) for v in mx],
+            "center": [round(v, 3) for v in ctr],
+            "size": [round(v, 3) for v in sz],
+        }
+        print(
+            f"  - {o.name}: center=({ctr.x:.2f}, {ctr.y:.2f}, {ctr.z:.2f}) "
+            f"size=({sz.x:.2f}, {sz.y:.2f}, {sz.z:.2f}) z=[{mn.z:.2f}..{mx.z:.2f}]"
+        )
+    bb_path = config.GATES_DIR / "scene_bboxes.json"
+    bb_path.parent.mkdir(parents=True, exist_ok=True)
+    existing: dict[str, Any] = {}
+    if bb_path.is_file():
+        try:
+            existing = json.loads(bb_path.read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    existing[location_key] = report
+    bb_path.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    return report
+
+
+def attach_hand_props(
+    chars: dict[str, dict[str, Any]],
+    props: dict[str, bpy.types.Object],
+    manifest: dict[str, Any],
+    col: bpy.types.Collection,
+    shot_actors: dict[str, dict[str, Any]] | None = None,
+) -> None:
+    """Attach ramen.glb, cake, and grocery_bag rigidly to RightHand/LeftHand bones with PROP_TUNING."""
+    assets = manifest.get("assets", {})
+
+    def _mount(ckey: str, bone_name: str, obj: bpy.types.Object, tune_key: str) -> None:
+        ch = chars[ckey]
+        arm = ch["arm"]
+        pb = arm.pose.bones[bone_name]
+        tune = config.PROP_TUNING.get(tune_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.0, "scale": 1.0})
+        sc = float(tune["scale"])
+        obj.scale = (obj.scale.x * sc, obj.scale.y * sc, obj.scale.z * sc)
+        hand_world = arm.matrix_world @ pb.tail
+        obj.location = hand_world + Vector((float(tune["offset_x"]), float(tune["offset_y"]), float(tune["offset_z"])))
+        ch["attach_to_bone"](obj, bone_name)
+
+    # Girl holds ramen.glb in RightHand when requested
+    g_spec = (shot_actors or {}).get("girl", {})
+    if g_spec.get("hand_prop") == "ramen":
+        r_info = assets.get("ramen", {})
+        if r_info.get("found") and Path(r_info["path"]).is_file():
+            r_objs = import_glb(r_info["path"], col, tag="held_ramen")
+            for m in r_objs:
+                if m.type == "MESH":
+                    _mount("girl", "RightHand", m, "ramen")
+
+    # Hero holds cake (RightHand) and paper grocery bag (LeftHand)
+    h_spec = (shot_actors or {}).get("hero", {})
+    if h_spec.get("hand_prop") == "cake_and_bag":
+        if "cake" in props:
+            _mount("hero", "RightHand", props["cake"], "cake")
+        if "grocery_bag" in props:
+            _mount("hero", "LeftHand", props["grocery_bag"], "grocery_bag")
+
+
+_ACTIVE_LIPSYNC_STATE: dict[str, Any] = {}
+
+
+def _ep01_frame_handler(scene: bpy.types.Scene) -> None:
+    """Per-frame FacePlate swap:
+    - [NARRATOR] keeps hero mouth CLOSED (emotion/blink only).
+    - [HERO] & [GIRL] animate mouth ('talk.png') on spoken words from word_to_action.json.
+    - Subtle 3-frame blink every ~3.5s (suppressed on 'shock').
+    """
+    st = _ACTIVE_LIPSYNC_STATE
+    if not st:
+        return
+    f = int(scene.frame_current)
+    t_abs = float(st["shot_start"]) + (f - 1) / float(config.FPS)
+    chars = st["chars"]
+    actors = st["actors"]
+    lip_words = st["lip_sync_words"]
+
+    for ckey, ch_obj in chars.items():
+        if ckey not in actors:
+            continue
+        emo = actors[ckey].get("emotion", "neutral")
+        # Check if speaker is actively pronouncing a word in [HERO] / [GIRL] lines
+        speaking = any(float(w["start"]) <= t_abs <= float(w["end"]) for w in lip_words.get(ckey, []))
+        # Blink every ~84 frames (3.5s) for 3 frames unless shock or actively speaking
+        blink_now = (emo != "shock") and (not speaking) and ((f % 84) in (40, 41, 42))
+        if blink_now:
+            set_face_image(ch_obj, "blink")
+        elif speaking:
+            set_face_image(ch_obj, "talk")
+        else:
+            set_face_image(ch_obj, emo)
+
+
+def register_lipsync_handler(chars: dict[str, dict[str, Any]], shot: dict[str, Any]) -> None:
+    _ACTIVE_LIPSYNC_STATE.clear()
+    _ACTIVE_LIPSYNC_STATE.update({
+        "chars": chars,
+        "actors": shot.get("actors", {}),
+        "shot_start": float(shot.get("start", 0.0)),
+        "lip_sync_words": shot.get("lip_sync_words", {"hero": [], "girl": []}),
+    })
+    handlers = bpy.app.handlers.frame_change_pre
+    handlers[:] = [h for h in handlers if getattr(h, "__name__", "") != "_ep01_frame_handler"]
+    handlers.append(_ep01_frame_handler)
+
+
+def _pick_focus_obj(chars: dict[str, dict[str, Any]], shot: dict[str, Any] | None) -> bpy.types.Object | None:
+    if not shot:
+        return chars["hero"]["eye_focus"]
+    fk = shot.get("focus_actor") or ""
+    if fk in chars and fk in shot.get("actors", {}):
+        return chars[fk]["eye_focus"]
+    for cand in ("hero", "girl"):
+        if cand in shot.get("actors", {}):
+            return chars[cand]["eye_focus"]
+    return None
+
+
+def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
     clear_scene()
     setup_render_42()
     col_env = _new_collection("env")
@@ -764,6 +929,8 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any]) -> tuple[dict
     if loc_info.get("found"):
         env_objs = import_glb(loc_info["path"], col_env, tag=location_key)
         ground_objects_to_z(env_objs, floor_z=0.0)
+        if log_bboxes:
+            log_scene_landmarks(env_objs, location_key)
     else:
         floor = _make_beveled_box(f"{location_key}_fallback_floor", (6.0, 6.0, 0.1), make_bsdf_mat("fl", (0.22, 0.24, 0.28, 1)), col_env, bevel=0.01)
         floor.location = (0, 0, -0.05)
@@ -785,16 +952,16 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any]) -> tuple[dict
 
 
 def run_gate_1(manifest: dict[str, Any]) -> None:
-    """Gate 1: Scale & location verification stills (bedroom, hallway, kitchen)."""
+    """Gate 1: Scale, location stills & landmark bbox dump (bedroom, hallway, kitchen)."""
     out_dir = config.GATES_DIR / "gate1_locations"
     out_dir.mkdir(parents=True, exist_ok=True)
     for loc in ("bedroom", "hallway", "kitchen"):
-        chars, _, col_fx = _build_base_scene(loc, manifest)
+        chars, _, col_fx = _build_base_scene(loc, manifest, log_bboxes=True)
         chars["hero"]["arm"].location = (-0.42, 0.0, 0.0)
         chars["girl"]["arm"].location = (0.42, 0.0, 0.0)
         chars["hero"]["arm"].rotation_euler = (0, 0, math.radians(180))
         chars["girl"]["arm"].rotation_euler = (0, 0, math.radians(180))
-        create_camera([0.0, -3.4, 1.35], [0.0, 0.0, 1.0], 40, 2.8, col_fx)
+        create_camera([0.0, -3.4, 1.35], [0.0, 0.0, 1.0], 40, 2.8, col_fx, focus_obj=chars["hero"]["eye_focus"])
         out_p = out_dir / f"gate1_{loc}.png"
         bpy.context.scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
@@ -802,10 +969,10 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
 
 
 def run_gate_2(manifest: dict[str, Any]) -> None:
-    """Gate 2: Rigid hair lock check + all 6 FacePlate presets for hero & girl."""
+    """Gate 2: Rigid hair lock check + bbox dump + all 6 FacePlate presets for hero & girl."""
     out_dir = config.GATES_DIR / "gate2_characters"
     out_dir.mkdir(parents=True, exist_ok=True)
-    chars, _, col_fx = _build_base_scene("kitchen", manifest)
+    chars, _, col_fx = _build_base_scene("kitchen", manifest, log_bboxes=True)
     for ckey in ("hero", "girl"):
         other = "girl" if ckey == "hero" else "hero"
         chars[other]["arm"].hide_render = True
@@ -816,7 +983,7 @@ def run_gate_2(manifest: dict[str, Any]) -> None:
             ch.hide_render = False
         chars[ckey]["arm"].location = (0.0, 0.0, 0.0)
         chars[ckey]["arm"].rotation_euler = (0, 0, math.radians(180))
-        create_camera([0.0, -1.65, 1.32], [0.0, 0.0, 1.28], 68, 2.4, col_fx)
+        create_camera([0.0, -1.65, 1.32], [0.0, 0.0, 1.28], 68, 2.4, col_fx, focus_obj=chars[ckey]["eye_focus"])
         for preset in config.FACE_PRESETS:
             set_face_image(chars[ckey], preset)
             out_p = out_dir / f"gate2_{ckey}_{preset}.png"
@@ -833,7 +1000,7 @@ def run_gate_3(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
     for shot in sb["shots"]:
         if only_segs and shot["id"] not in only_segs:
             continue
-        chars, _, col_fx = _build_base_scene(shot["location"], manifest)
+        chars, props, col_fx = _build_base_scene(shot["location"], manifest)
         for ckey, ch_obj in chars.items():
             vis = ckey in shot["actors"]
             ch_obj["arm"].hide_render = not vis
@@ -841,7 +1008,12 @@ def run_gate_3(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
                 c.hide_render = not vis
             if vis:
                 keyframe_acting(ch_obj, 1, 12, shot["actors"][ckey])
-        create_camera(shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx)
+        attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
+        register_lipsync_handler(chars, shot)
+        create_camera(
+            shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
+            focus_obj=_pick_focus_obj(chars, shot),
+        )
         out_p = out_dir / f"{shot['id']}_{shot['location']}.png"
         bpy.context.scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
@@ -863,7 +1035,7 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
             print(f"[SKIP] {sid} already rendered on Drive.")
             continue
 
-        chars, _, col_fx = _build_base_scene(shot["location"], manifest)
+        chars, props, col_fx = _build_base_scene(shot["location"], manifest)
         n_frames = max(6, int(round(shot["duration"] * config.FPS)))
         bpy.context.scene.frame_start = 1
         bpy.context.scene.frame_end = n_frames
@@ -875,7 +1047,12 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
             if vis:
                 keyframe_acting(ch_obj, 1, n_frames, shot["actors"][ckey])
 
-        cam = create_camera(shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx)
+        attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
+        register_lipsync_handler(chars, shot)
+        cam = create_camera(
+            shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
+            focus_obj=_pick_focus_obj(chars, shot),
+        )
         # Smooth BEZIER slow push-in
         p0 = Vector(shot["cam_pos"])
         tgt = Vector(shot["cam_target"])

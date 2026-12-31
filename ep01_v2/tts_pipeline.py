@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ep01_v2 import config
-from ep01_v2.preflight import find_asset_recursive
+from ep01_v2.preflight import find_audio_ref_recursive, find_girl_ref_any
 
 LINE_RE = re.compile(r"^\[([A-Z_]+)\]\s*(.+?)\s*$")
 
@@ -85,7 +85,7 @@ def discover_audio_refs(
     asset_root: Path | None = None,
     manifest_path: Path | None = None,
 ) -> dict[str, Path | None]:
-    """Recursively locate voice_hero/sassy/soft and bgm_finale.mp3 under audio_refs/."""
+    """Recursively locate .mp3/.wav audio refs (incl. bgm_act1 & single Ref_GIRL* fallback)."""
     search_roots = []
     for cand in (
         config.AUDIO_REFS_ROOT,
@@ -108,6 +108,7 @@ def discover_audio_refs(
         "voice_hero": "voice_hero.wav",
         "voice_girl_sassy": "voice_girl_sassy.wav",
         "voice_girl_soft": "voice_girl_soft.wav",
+        "bgm_act1": "bgm_act1.mp3",
         "bgm_finale": "bgm_finale.mp3",
     }
     found: dict[str, Path | None] = {}
@@ -118,15 +119,25 @@ def discover_audio_refs(
             p = Path(m_info["path"])
         else:
             for r in search_roots:
-                hit = find_asset_recursive(r, fname)
+                hit = find_audio_ref_recursive(r, fname)
                 if hit is not None:
                     p = hit
                     break
         found[key] = p
 
-    # Mandatory fallback: if voice_girl_soft.wav missing -> reuse voice_girl_sassy.wav
-    if found["voice_girl_soft"] is None and found["voice_girl_sassy"] is not None:
-        found["voice_girl_soft"] = found["voice_girl_sassy"]
+    # Cross-fallback for female voice: NEVER drop to edge-tts if ANY female ref exists!
+    any_girl = found["voice_girl_sassy"] or found["voice_girl_soft"]
+    if any_girl is None:
+        for r in search_roots:
+            hit = find_girl_ref_any(r)
+            if hit is not None:
+                any_girl = hit
+                break
+    if any_girl is not None:
+        if found["voice_girl_sassy"] is None:
+            found["voice_girl_sassy"] = any_girl
+        if found["voice_girl_soft"] is None:
+            found["voice_girl_soft"] = any_girl
     return found
 
 
@@ -277,21 +288,16 @@ def build_word_to_action(line_ranges: list[dict[str, Any]], words: list[dict[str
     return actions
 
 
-def _load_bgm_finale_array(bgm_path: Path, total_dur: float, sr: int = 44100):
-    """Trim bgm_finale.mp3 strictly from 00:03, convert to mono float32 matching total_dur."""
+def _load_bgm_array(bgm_path: Path, total_dur: float, trim_start_s: float = 0.0, sr: int = 44100):
+    """Trim BGM from trim_start_s, convert to mono float32 matching total_dur (looped if shorter)."""
     import numpy as np
 
-    tmp_wav = bgm_path.parent / "_bgm_finale_trimmed.wav"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-ss", f"{config.BGM_TRIM_START_SEC:.3f}",
-            "-i", str(bgm_path),
-            "-t", f"{total_dur + 1.0:.3f}",
-            "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav),
-        ],
-        check=True,
-    )
+    tmp_wav = bgm_path.parent / f"_bgm_{bgm_path.stem}_trimmed.wav"
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    if trim_start_s > 0.0:
+        cmd += ["-ss", f"{trim_start_s:.3f}"]
+    cmd += ["-i", str(bgm_path), "-t", f"{total_dur + 1.0:.3f}", "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)]
+    subprocess.run(cmd, check=True)
     with wave.open(str(tmp_wav), "rb") as wf:
         raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
     tmp_wav.unlink(missing_ok=True)
@@ -306,28 +312,29 @@ def synthesize_sfx_bed(
     out_wav: Path,
     total_dur: float,
     actions: dict[str, float],
+    bgm_act1_path: Path | None = None,
     bgm_path: Path | None = None,
     sr: int = 44100,
 ) -> tuple[Path, str]:
-    """Rain + door knock + sharp climax silence + real bgm_finale.mp3 (-20 dB, trimmed 00:03,
-    muted at fridge reveal, smooth fade-in strictly on 'My turn.').
-    Procedural piano is used ONLY as fallback if bgm_finale.mp3 is missing.
+    """Act 1 bgm_act1.mp3 (or soft rain/ambient bed) from 0:00 -> sharp cut to silence at fridge reveal
+    -> real bgm_finale.mp3 (trimmed 00:03, -20 dB) faded in strictly on 'My turn.' (piano fallback).
     """
     import numpy as np
 
     n = max(sr, int(round(total_dur * sr)))
     rng = np.random.default_rng(42)
+    duck_gain = float(10.0 ** (config.BGM_DUCK_DB / 20.0))  # -20 dB -> 0.10
 
-    # 1) Soft rainy Tuesday ambience
+    # 1) Soft rainy Tuesday ambience (always present in Act 1, drops sharply at fridge reveal)
     noise = rng.standard_normal(n).astype(np.float32)
     k = np.ones(18, dtype=np.float32) / 18.0
-    rain = np.convolve(noise, k, mode="same") * 0.042
+    rain = np.convolve(noise, k, mode="same") * 0.045
 
     sil_start = actions.get("climax_silence_start")
     piano_t = actions.get("piano_enter_my_turn")
     if sil_start is not None:
         end_sil = piano_t if piano_t is not None else min(total_dur, sil_start + 12.0)
-        fade = int(0.18 * sr)
+        fade = int(0.10 * sr)  # crisp drop into silence
         i0 = max(0, int(sil_start * sr))
         i1 = min(n, int(end_sil * sr))
         if i0 > fade:
@@ -335,6 +342,20 @@ def synthesize_sfx_bed(
         rain[i0:i1] = 0.0
 
     bed = rain.copy()
+
+    # 1b) Optional Act 1 music (0:00 -> fridge reveal sharp silence drop)
+    act1_mode = "ambient_rain"
+    if bgm_act1_path is not None and bgm_act1_path.is_file():
+        act1_mode = f"bgm_act1 ({bgm_act1_path.name}, {config.BGM_DUCK_DB:.0f}dB)"
+        b1 = _load_bgm_array(bgm_act1_path, total_dur, trim_start_s=0.0, sr=sr)
+        env1 = np.full(n, duck_gain, dtype=np.float32)
+        if sil_start is not None:
+            i0 = max(0, int(sil_start * sr))
+            fade_out = int(0.10 * sr)
+            if i0 > fade_out:
+                env1[i0 - fade_out:i0] = np.linspace(duck_gain, 0.0, fade_out, dtype=np.float32)
+            env1[i0:] = 0.0
+        bed += b1[:n] * env1
 
     # 2) Door knock (3 crisp muffled wooden knocks)
     knock_t = actions.get("door_knock_sfx")
@@ -347,28 +368,19 @@ def synthesize_sfx_bed(
                 kn = np.sin(2.0 * math.pi * 145.0 * kt) * np.exp(-kt * 42.0) * 0.28
                 bed[idx:idx + kn_len] += kn
 
-    # 3) Music track: real bgm_finale.mp3 (or procedural piano fallback)
-    duck_gain = float(10.0 ** (config.BGM_DUCK_DB / 20.0))  # -20 dB -> 0.10
-    music_mode = "procedural_piano_fallback"
+    # 3) Finale music track: real bgm_finale.mp3 entering strictly on "My turn." (or procedural piano fallback)
+    fin_mode = "procedural_piano_fallback"
     if bgm_path is not None and bgm_path.is_file():
-        music_mode = f"bgm_finale.mp3 (ss={config.BGM_TRIM_START_SEC:.1f}s, {config.BGM_DUCK_DB:.0f}dB)"
-        bgm = _load_bgm_finale_array(bgm_path, total_dur, sr=sr)
-        # Envelope: quiet -20 dB under dialogue, HARD MUTE on fridge reveal, smooth fade-in on "My turn."
-        env = np.full(n, duck_gain, dtype=np.float32)
-        if sil_start is not None:
-            i_sil = max(0, int(sil_start * sr))
-            i_end = int(piano_t * sr) if piano_t is not None else n
-            fade_out = int(0.15 * sr)
-            if i_sil > fade_out:
-                env[i_sil - fade_out:i_sil] = np.linspace(duck_gain, 0.0, fade_out, dtype=np.float32)
-            env[i_sil:min(n, i_end)] = 0.0
-        if piano_t is not None:
-            i_p = max(0, min(n, int(piano_t * sr)))
-            fade_in = min(int(1.2 * sr), max(0, n - i_p))
-            if fade_in > 0:
-                env[i_p:i_p + fade_in] = np.linspace(0.0, duck_gain * 1.15, fade_in, dtype=np.float32)
-            env[i_p + fade_in:] = duck_gain * 1.15
-        bed += bgm[:n] * env
+        fin_mode = f"bgm_finale ({bgm_path.name}, ss={config.BGM_TRIM_START_SEC:.1f}s, {config.BGM_DUCK_DB:.0f}dB)"
+        bgm = _load_bgm_array(bgm_path, total_dur, trim_start_s=config.BGM_TRIM_START_SEC, sr=sr)
+        env2 = np.zeros(n, dtype=np.float32)
+        enter_t = piano_t if piano_t is not None else (sil_start + 3.0 if sil_start is not None else 0.0)
+        i_p = max(0, min(n, int(enter_t * sr)))
+        fade_in = min(int(1.2 * sr), max(0, n - i_p))
+        if fade_in > 0:
+            env2[i_p:i_p + fade_in] = np.linspace(0.0, duck_gain * 1.15, fade_in, dtype=np.float32)
+        env2[i_p + fade_in:] = duck_gain * 1.15
+        bed += bgm[:n] * env2
     elif piano_t is not None:
         chords = [
             (0.0, (261.63, 329.63, 392.00, 493.88)),
@@ -391,6 +403,7 @@ def synthesize_sfx_bed(
                 sig += 0.16 * np.sin(2.0 * math.pi * (fq * 2.0) * pt) * np.exp(-pt * 2.2)
             bed[st:st + actual] += (sig / len(freqs)) * env_c * 0.22
 
+    music_mode = f"{act1_mode} -> SILENCE -> {fin_mode}"
     bed = np.clip(bed, -0.92, 0.92)
     pcm = (bed * 32767.0).astype(np.int16)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -535,35 +548,57 @@ def run_tts_pipeline(
                 lines_txt.append(f"file '{gap_wav.as_posix()}'")
         concat_txt.write_text("\n".join(lines_txt), encoding="utf-8")
         subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c:a", "pcm_s16le", str(vo_wav)],
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt),
+             "-af", "silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse,silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse",
+             "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(vo_wav)],
             check=True,
         )
         total_dur = _wav_duration(vo_wav)
 
     actions = build_word_to_action(line_ranges, all_words)
+    # Lip-sync words strictly for [HERO] and [GIRL] ([NARRATOR] keeps hero mouth closed!)
+    lip_sync_words = {
+        "hero": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in all_words if w.get("role") == "HERO"],
+        "girl": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in all_words if w.get("role") == "GIRL"],
+    }
     sfx_wav = a_dir / "sfx_bed.wav"
     music_mode = "dry_run"
     if not dry_run:
-        _, music_mode = synthesize_sfx_bed(sfx_wav, total_dur, actions, bgm_path=refs.get("bgm_finale"))
+        _, music_mode = synthesize_sfx_bed(
+            sfx_wav, total_dur, actions,
+            bgm_act1_path=refs.get("bgm_act1"),
+            bgm_path=refs.get("bgm_finale"),
+        )
 
     timings = {
         "episode": "ep01_food_on_a_rope",
         "mode": actual_mode,
         "music_mode": music_mode,
+        "loop_edge_trim_sec": 0.0,
         "girl_sassy_trim_start": config.GIRL_SASSY_TRIM_START,
+        "girl_ref_resolved": str(refs["voice_girl_sassy"]) if refs.get("voice_girl_sassy") else "",
+        "girl_soft_ref_resolved": str(refs["voice_girl_soft"]) if refs.get("voice_girl_soft") else "",
         "voice_hero_male": config.VOICE_HERO_MALE,
         "voice_girl_female": config.VOICE_GIRL_FEMALE,
         "duration": round(total_dur, 3),
         "line_ranges": line_ranges,
         "words": all_words,
+        "lip_sync_words": lip_sync_words,
         "vo_wav": str(vo_wav) if not dry_run else "",
         "sfx_wav": str(sfx_wav) if not dry_run else "",
+        "bgm_act1_path": str(refs["bgm_act1"]) if refs.get("bgm_act1") else "",
         "bgm_finale_path": str(refs["bgm_finale"]) if refs.get("bgm_finale") else "",
     }
     tm_path.parent.mkdir(parents=True, exist_ok=True)
     tm_path.write_text(json.dumps(timings, indent=2, ensure_ascii=False), encoding="utf-8")
-    wa_path.write_text(json.dumps({"duration": round(total_dur, 3), "actions": actions}, indent=2, ensure_ascii=False), encoding="utf-8")
+    wa_payload = {
+        "duration": round(total_dur, 3),
+        "actions": actions,
+        "lip_sync_words": lip_sync_words,
+    }
+    wa_path.write_text(json.dumps(wa_payload, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"[TTS] mode={actual_mode} music={music_mode} lines={len(line_ranges)} words={len(all_words)} dur={total_dur:.2f}s")
+    print(f"[TTS] lip_sync hero={len(lip_sync_words['hero'])} girl={len(lip_sync_words['girl'])} (NARRATOR=closed mouth)")
     print(f"[TTS] Saved {tm_path} and {wa_path} ({len(actions)} action triggers)")
     return timings
 

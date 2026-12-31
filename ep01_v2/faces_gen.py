@@ -489,47 +489,61 @@ def generate_2d_cards(out_dir: Path | None = None) -> dict[str, Path]:
         img.save(p)
         out[fname] = p
 
+    def _add_card_shadow(base_img: Image.Image, box: tuple[int, int, int, int], radius: int = 38) -> Image.Image:
+        sh = Image.new("RGBA", base_img.size, (0, 0, 0, 0))
+        sd = ImageDraw.Draw(sh)
+        x0, y0, x1, y1 = box
+        sd.rounded_rectangle((x0 + 12, y0 + 18, x1 + 12, y1 + 18), radius=radius, fill=(0, 0, 0, 135))
+        sh = sh.filter(ImageFilter.GaussianBlur(radius=18))
+        sh.alpha_composite(base_img)
+        return sh
+
+    # All 2D full-frame cards placed strictly inside YouTube Shorts Safe Zone:
+    # X: 10%-82% (108..885 px), Y: 15%-52% (288..998 px) — clears buttons & ~63% Y subtitles!
     # Bank account card: $1.40
     card = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    b_box = (132, 390, 864, 830)
     cd = ImageDraw.Draw(card)
-    cd.rounded_rectangle((170, 620, 910, 1080), radius=48, fill=(22, 26, 38, 232), outline=(120, 152, 198, 220), width=6)
-    cd.text((230, 680), "CHECKING BALANCE", font=_load_font(38), fill=(158, 176, 204, 255))
-    cd.text((230, 770), "$1.40", font=_load_font(152), fill=(255, 112, 112, 255))
-    cd.text((230, 975), "Tap water & sleep early.", font=_load_font(34), fill=(214, 222, 235, 220))
+    cd.rounded_rectangle(b_box, radius=42, fill=(22, 26, 38, 240), outline=(120, 152, 198, 235), width=6)
+    cd.text((190, 445), "CHECKING BALANCE", font=_load_font(36), fill=(158, 176, 204, 255))
+    cd.text((190, 525), "$1.40", font=_load_font(148), fill=(255, 112, 112, 255))
+    cd.text((190, 725), "Tap water & sleep early.", font=_load_font(32), fill=(214, 222, 235, 225))
     p_bank = dest / "card_bank_140.png"
-    card.save(p_bank)
+    _add_card_shadow(card, b_box, radius=42).save(p_bank)
     out["card_bank_140.png"] = p_bank
 
     # Calendar card: Day 1 -> Day 60
     cal = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    c_box = (128, 308, 868, 968)
     cld = ImageDraw.Draw(cal)
-    cld.rounded_rectangle((150, 560, 930, 1220), radius=42, fill=(248, 246, 240, 242), outline=(44, 52, 68, 255), width=7)
-    cld.rounded_rectangle((150, 560, 930, 700), radius=42, fill=(214, 68, 72, 255))
-    cld.rectangle((150, 645, 930, 700), fill=(214, 68, 72, 255))
-    cld.text((225, 598), "DAY 1  ->  DAY 60", font=_load_font(62), fill=(255, 255, 255, 255))
-    gx0, gy0, cw, ch = 205, 745, 112, 74
+    cld.rounded_rectangle(c_box, radius=40, fill=(248, 246, 240, 245), outline=(44, 52, 68, 255), width=7)
+    cld.rounded_rectangle((128, 308, 868, 438), radius=40, fill=(214, 68, 72, 255))
+    cld.rectangle((128, 390, 868, 438), fill=(214, 68, 72, 255))
+    cld.text((200, 344), "DAY 1  ->  DAY 60", font=_load_font(56), fill=(255, 255, 255, 255))
+    gx0, gy0, cw, ch = 178, 476, 108, 78
     for r in range(5):
         for c in range(6):
             cx0, cy0 = gx0 + c * cw, gy0 + r * ch
             cld.rectangle((cx0, cy0, cx0 + cw - 12, cy0 + ch - 12), fill=(255, 255, 255, 255), outline=(186, 182, 174, 255), width=2)
             cld.line((cx0 + 16, cy0 + 12, cx0 + cw - 28, cy0 + ch - 24), fill=(224, 68, 68, 240), width=6)
             cld.line((cx0 + cw - 28, cy0 + 12, cx0 + 16, cy0 + ch - 24), fill=(224, 68, 68, 240), width=6)
-    cld.text((210, 1125), "60 days in a row. Never missed once.", font=_load_font(34), fill=(44, 48, 58, 255))
+    cld.text((186, 892), "60 days in a row. Never missed once.", font=_load_font(31), fill=(44, 48, 58, 255))
     p_cal = dest / "card_calendar_60.png"
-    cal.save(p_cal)
+    _add_card_shadow(cal, c_box, radius=40).save(p_cal)
     out["card_calendar_60.png"] = p_cal
 
     # First real paycheck stub: $450.00
     pay = Image.new("RGBA", (1080, 1920), (0, 0, 0, 0))
+    p_box = (118, 408, 876, 858)
     pd = ImageDraw.Draw(pay)
-    pd.rounded_rectangle((120, 650, 960, 1100), radius=26, fill=(236, 244, 232, 245), outline=(64, 118, 78, 255), width=6)
-    pd.line((150, 735, 930, 735), fill=(64, 118, 78, 180), width=3)
-    pd.text((165, 678), "PAYCHECK  #001", font=_load_font(40), fill=(42, 86, 56, 255))
-    pd.text((165, 765), "PAY TO:  HERO", font=_load_font(34), fill=(44, 52, 48, 235))
-    pd.text((165, 835), "$450.00", font=_load_font(148), fill=(36, 138, 68, 255))
-    pd.text((165, 1015), "Memo: Cake + Groceries for 4B", font=_load_font(34), fill=(58, 72, 62, 235))
+    pd.rounded_rectangle(p_box, radius=26, fill=(236, 244, 232, 245), outline=(64, 118, 78, 255), width=6)
+    pd.line((150, 492, 844, 492), fill=(64, 118, 78, 180), width=3)
+    pd.text((162, 434), "PAYCHECK  #001", font=_load_font(38), fill=(42, 86, 56, 255))
+    pd.text((162, 522), "PAY TO:  HERO", font=_load_font(32), fill=(44, 52, 48, 235))
+    pd.text((162, 590), "$450.00", font=_load_font(142), fill=(36, 138, 68, 255))
+    pd.text((162, 772), "Memo: Cake + Groceries for 4B", font=_load_font(32), fill=(58, 72, 62, 235))
     p_pay = dest / "card_paycheck_450.png"
-    pay.save(p_pay)
+    _add_card_shadow(pay, p_box, radius=26).save(p_pay)
     out["card_paycheck_450.png"] = p_pay
 
     return out
