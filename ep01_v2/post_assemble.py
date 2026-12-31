@@ -1,0 +1,286 @@
+"""Gate 5: Pillow contact sheet + ASS subtitles + double exposure + FFmpeg final assembly.
+
+Features:
+  - ASS subtitles: strictly 1 word at a time (max 2 very short words), bold Montserrat-900,
+    black outline, centered at chest height (~63% Y, NEVER over face), role-colored:
+      [NARRATOR] white | [GIRL] pink/peach | [HERO] light blue/mint | accents yellow
+  - Tiny translucent watermark just below subtitles (~70% Y)
+  - Climax vignette on fridge reveal + 30-40% opacity double-exposure flashback in FFmpeg
+  - Mixes vo_ep01.wav + sfx_bed.wav (warm piano enters strictly on "My turn.")
+  - Final output: 1080x1920 @ 24 FPS MP4 on Google Drive
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from ep01_v2 import config
+
+
+def _fmt_ass_time(sec: float) -> str:
+    sec = max(0.0, float(sec))
+    h = int(sec // 3600)
+    m = int((sec % 3600) // 60)
+    s = int(sec % 60)
+    cs = int(round((sec - math.floor(sec)) * 100))
+    if cs >= 100:
+        cs -= 100
+        s += 1
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def build_ass_subtitles(timings: dict[str, Any], out_ass: Path) -> Path:
+    """Generate ASS subtitle file: 1 word at a time (max 2 short), chest level, color-coded."""
+    w_res, h_res = config.RES_X, config.RES_Y
+    sub_x, sub_y = w_res // 2, int(round(h_res * config.SUBTITLE_Y_PCT))
+    wm_y = int(round(h_res * config.WATERMARK_Y_PCT))
+    end_all = float(timings.get("duration", 10.0))
+
+    header = f"""[Script Info]
+Title: EP01 Food on a Rope
+ScriptType: v4.00+
+PlayResX: {w_res}
+PlayResY: {h_res}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Word,Montserrat Black,92,&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,1,0,0,0,100,100,1,0,1,7,3,5,40,40,40,1
+Style: Watermark,Montserrat Black,28,&HA6FFFFFF&,&HA6FFFFFF&,&H80000000&,&H00000000&,0,0,0,0,100,100,2,0,1,2,0,5,40,40,40,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = [header.rstrip()]
+    # Tiny translucent watermark just below subtitles
+    lines.append(
+        f"Dialogue: 0,{_fmt_ass_time(0.0)},{_fmt_ass_time(end_all)},Watermark,,0,0,0,,{{\\pos({sub_x},{wm_y})}}{config.WATERMARK_TEXT}"
+    )
+
+    raw_words = list(timings.get("words", []))
+    # Group strictly 1 word at a time, pairing only if both are ultra-short (e.g. "I am", "a")
+    events: list[dict[str, Any]] = []
+    i = 0
+    while i < len(raw_words):
+        cur = raw_words[i]
+        txt = str(cur["word"]).strip()
+        ws = float(cur["start"])
+        we = float(cur["end"])
+        role = str(cur.get("role", "NARRATOR"))
+        if (
+            i + 1 < len(raw_words)
+            and raw_words[i + 1].get("role") == role
+            and len(re.sub(r"[^\w]", "", txt)) <= 2
+            and len(re.sub(r"[^\w]", "", str(raw_words[i + 1]["word"]))) <= 3
+            and (float(raw_words[i + 1]["start"]) - we) <= 0.08
+        ):
+            nxt = raw_words[i + 1]
+            txt = f"{txt} {str(nxt['word']).strip()}"
+            we = float(nxt["end"])
+            i += 2
+        else:
+            i += 1
+        events.append({"text": txt, "start": ws, "end": max(ws + 0.08, we), "role": role})
+
+    for ev in events:
+        clean_toks = {re.sub(r"[^\w']", "", t.lower()) for t in ev["text"].split()}
+        is_accent = any(t in config.ACCENT_WORDS for t in clean_toks)
+        col = config.SUBTITLE_COLORS_ASS["ACCENT"] if is_accent else config.SUBTITLE_COLORS_ASS.get(ev["role"], config.SUBTITLE_COLORS_ASS["NARRATOR"])
+        pop = "{\\pos(" + f"{sub_x},{sub_y}" + ")\\c" + col + "\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
+        safe_txt = ev["text"].replace("{", "").replace("}", "")
+        lines.append(
+            f"Dialogue: 1,{_fmt_ass_time(ev['start'])},{_fmt_ass_time(ev['end'])},Word,,0,0,0,,{pop}{safe_txt}"
+        )
+
+    out_ass.parent.mkdir(parents=True, exist_ok=True)
+    out_ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"[ASS] Wrote {out_ass} ({len(events)} word events)")
+    return out_ass
+
+
+def build_contact_sheet(images_dir: Path, out_png: Path, cols: int = 4, thumb_w: int = 360) -> Path:
+    """Stitch Gate 1 / 2 / 3 preview stills into a clean inspection contact sheet."""
+    from PIL import Image, ImageDraw
+
+    imgs = sorted(images_dir.glob("*.png"))
+    if not imgs:
+        raise FileNotFoundError(f"No PNG stills found in {images_dir}")
+    thumb_h = int(round(thumb_w * (config.RES_Y / config.RES_X)))
+    rows = math.ceil(len(imgs) / cols)
+    sheet = Image.new("RGB", (cols * thumb_w, rows * thumb_h), (18, 20, 26))
+    draw = ImageDraw.Draw(sheet)
+
+    for idx, p in enumerate(imgs):
+        im = Image.open(p).convert("RGB").resize((thumb_w, thumb_h), Image.Resampling.LANCZOS)
+        r, c = divmod(idx, cols)
+        x, y = c * thumb_w, r * thumb_h
+        sheet.paste(im, (x, y))
+        draw.rectangle((x, y, x + thumb_w, y + 30), fill=(0, 0, 0))
+        draw.text((x + 8, y + 8), p.stem, fill=(255, 255, 255))
+
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_png)
+    print(f"[SHEET] Wrote {out_png} ({len(imgs)} tiles)")
+    return out_png
+
+
+def assemble_final_mp4(
+    shots_path: Path,
+    timings_path: Path,
+    segs_dir: Path,
+    audio_dir: Path,
+    cards_dir: Path,
+    out_mp4: Path,
+    nvenc: bool = True,
+) -> Path:
+    sb = json.loads(shots_path.read_text(encoding="utf-8"))
+    timings = json.loads(timings_path.read_text(encoding="utf-8"))
+
+    ass_path = out_mp4.parent / "ep01_subtitles.ass"
+    build_ass_subtitles(timings, ass_path)
+
+    # 1) Encode each segment PNG sequence -> silent temp MP4
+    tmp_dir = out_mp4.parent / "_tmp_segs"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    seg_mp4s: list[Path] = []
+    for shot in sb["shots"]:
+        sid = shot["id"]
+        sdir = segs_dir / sid
+        seg_mp4 = tmp_dir / f"{sid}.mp4"
+        if not (sdir / "f_0001.png").is_file():
+            raise FileNotFoundError(f"Missing rendered frames for {sid} in {sdir}")
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-framerate", str(config.FPS),
+                "-i", str(sdir / "f_%04d.png"),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                str(seg_mp4),
+            ],
+            check=True,
+        )
+        seg_mp4s.append(seg_mp4)
+
+    concat_list = tmp_dir / "concat.txt"
+    concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in seg_mp4s), encoding="utf-8")
+    base_video = tmp_dir / "base_concat.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(base_video)],
+        check=True,
+    )
+
+    # 2) Build FFmpeg filtergraph: vignette on climax + 35% double-exposure flashback + ASS subs
+    fb = sb.get("flashback_double_exposure", {})
+    fb_s = float(fb.get("start", 0.0))
+    fb_e = float(fb.get("end", 0.0))
+    fb_op = float(fb.get("opacity", 0.35))
+    fb_seg = tmp_dir / f"{fb.get('source_seg', 'S05')}.mp4"
+    sil_s = float(sb.get("climax_silence_start", 0.0))
+    piano_s = float(sb.get("piano_enter_my_turn", sil_s + 10.0))
+
+    fonts_dir_path = config.FONT_DIR
+    print(f"[FONT] Using {config.FONT_PATH.name} from fontsdir={fonts_dir_path}")
+    fonts_dir = str(fonts_dir_path).replace("\\", "/").replace(":", "\\:")
+    ass_esc = str(ass_path).replace("\\", "/").replace(":", "\\:")
+
+    inputs = ["-i", str(base_video)]
+    vo_wav = audio_dir / "vo_ep01.wav"
+    sfx_wav = audio_dir / "sfx_bed.wav"
+    has_fb = fb_e > fb_s and fb_seg.is_file()
+    idx_next = 1
+    if has_fb:
+        inputs += ["-stream_loop", "-1", "-i", str(fb_seg)]
+        fb_idx = idx_next
+        idx_next += 1
+    vo_idx = idx_next if vo_wav.is_file() else None
+    if vo_idx is not None:
+        inputs += ["-i", str(vo_wav)]
+        idx_next += 1
+    sfx_idx = idx_next if sfx_wav.is_file() else None
+    if sfx_idx is not None:
+        inputs += ["-i", str(sfx_wav)]
+        idx_next += 1
+
+    # Video chain
+    v_filters: list[str] = []
+    if has_fb:
+        v_filters.append(f"[{fb_idx}:v]format=rgba,colorchannelmixer=aa={fb_op:.2f},setpts=PTS-STARTPTS[fb]")
+        v_filters.append(f"[0:v][fb]overlay=0:0:enable='between(t,{fb_s:.2f},{fb_e:.2f})':shortest=1[v_de]")
+        cur_v = "[v_de]"
+    else:
+        cur_v = "[0:v]"
+    # Soft climax vignette starting on fridge reveal until "My turn."
+    v_filters.append(f"{cur_v}vignette=angle=PI/4:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig]")
+    v_filters.append(f"[v_vig]ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
+
+    # Audio chain
+    a_map = []
+    if vo_idx is not None and sfx_idx is not None:
+        v_filters.append(f"[{vo_idx}:a][{sfx_idx}:a]amix=inputs=2:duration=first:dropout_transition=0,loudnorm=I=-14:TP=-1.0:LRA=9[a_out]")
+        a_map = ["-map", "[a_out]"]
+    elif vo_idx is not None:
+        a_map = ["-map", f"{vo_idx}:a"]
+
+    vcodec = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if nvenc else ["-c:v", "libx264", "-crf", "18", "-preset", "medium"]
+    cmd = [
+        "ffmpeg", "-y",
+        *inputs,
+        "-filter_complex", ";".join(v_filters),
+        "-map", "[v_out]", *a_map,
+        *vcodec,
+        "-pix_fmt", "yuv420p",
+        "-r", str(config.FPS),
+        "-c:a", "aac", "-b:a", "192k",
+        str(out_mp4),
+    ]
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(cmd, check=True)
+    print(f"[FINAL] Exported {out_mp4}")
+    return out_mp4
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="EP01 Gate 5 post-assembly (ASS + double exposure + FFmpeg)")
+    ap.add_argument("--shots", default=str(config.SHOTS_PATH))
+    ap.add_argument("--timings", default=str(config.TIMINGS_PATH))
+    ap.add_argument("--segs-dir", default=str(config.SEGS_DIR))
+    ap.add_argument("--audio-dir", default=str(config.AUDIO_DIR))
+    ap.add_argument("--cards-dir", default=str(config.CARDS_DIR))
+    ap.add_argument("--out", default=str(config.FINAL_MP4))
+    ap.add_argument("--ass-only", action="store_true")
+    ap.add_argument("--sheet-dir", default="", help="Build contact sheet PNG from directory of stills")
+    ap.add_argument("--sheet-out", default="")
+    ap.add_argument("--cpu", action="store_true", help="Use libx264 instead of h264_nvenc")
+    args = ap.parse_args()
+
+    if args.sheet_dir:
+        out_p = Path(args.sheet_out) if args.sheet_out else Path(args.sheet_dir) / "_contact_sheet.png"
+        build_contact_sheet(Path(args.sheet_dir), out_p)
+        return 0
+    if args.ass_only:
+        tm = json.loads(Path(args.timings).read_text(encoding="utf-8"))
+        out_ass = Path(args.out).parent / "ep01_subtitles.ass"
+        build_ass_subtitles(tm, out_ass)
+        return 0
+
+    assemble_final_mp4(
+        Path(args.shots),
+        Path(args.timings),
+        Path(args.segs_dir),
+        Path(args.audio_dir),
+        Path(args.cards_dir),
+        Path(args.out),
+        nvenc=not args.cpu,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

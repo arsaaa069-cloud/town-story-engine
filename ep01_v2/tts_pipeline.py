@@ -1,0 +1,596 @@
+"""Gate 3A: Voice cloning (F5-TTS) + faster-whisper alignment + real BGM (bgm_finale.mp3).
+
+Default in Google Colab (GPU T4):
+  - TTS_ENGINE = "f5": F5-TTS voice cloning loaded ONCE in VRAM + faster-whisper word timestamps
+  - Fallback: TTS_ENGINE = "edge" (edge-tts with WordBoundary events)
+
+Reference audio (searched recursively under audio_refs/ and ASSET_ROOT):
+  - voice_hero.wav       -> [NARRATOR] and [HERO] (same male voice)
+  - voice_girl_sassy.wav -> normal/sassy [GIRL] lines (trimmed by GIRL_SASSY_TRIM_START)
+  - voice_girl_soft.wav  -> emotional [GIRL] free-staff-meal line (fallback: sassy)
+  - bgm_finale.mp3       -> trimmed from 00:03, ducked -20 dB under speech, muted on
+                            fridge reveal, smoothly faded in strictly on "My turn."
+                            (procedural piano kept strictly as fallback)
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import inspect
+import json
+import math
+import re
+import subprocess
+import wave
+from pathlib import Path
+from typing import Any
+
+from ep01_v2 import config
+from ep01_v2.preflight import find_asset_recursive
+
+LINE_RE = re.compile(r"^\[([A-Z_]+)\]\s*(.+?)\s*$")
+
+ACTION_TRIGGERS: list[tuple[str, str]] = [
+    ("tapped on my glass", "rain_window_tap"),
+    ("opened the window", "window_open"),
+    ("Victorian ghost", "sticky_note_ghost_card"),
+    ("one dollar and forty cents", "bank_card_140"),
+    ("Eat the carrots", "sticky_note_carrots_card"),
+    ("Thanks, Grandma", "sticky_note_thanks_card"),
+    ("Sixty days", "calendar_60_card"),
+    ("first real paycheck", "paycheck_450_card"),
+    ("knocked", "door_knock_sfx"),
+    ("door opened", "door_open_4b"),
+    ("fridge", "climax_silence_start"),
+    ("For two whole months", "flashback_double_exposure_start"),
+    ("needed it more", "flashback_double_exposure_end"),
+    ("My turn", "piano_enter_my_turn"),
+    ("backpack", "sticky_note_lunch_card"),
+]
+
+
+def parse_script(script_path: Path | None = None) -> list[dict[str, Any]]:
+    p = Path(script_path or config.SCRIPT_PATH)
+    items: list[dict[str, Any]] = []
+    idx = 0
+    for raw in p.read_text(encoding="utf-8").splitlines():
+        s = raw.strip()
+        if not s:
+            continue
+        m = LINE_RE.match(s)
+        if not m:
+            continue
+        role, text = m.group(1), m.group(2)
+        if role not in config.VOICE_MAP:
+            role = "NARRATOR"
+        ref_key = "voice_hero"
+        if role == "GIRL":
+            if config.GIRL_SOFT_PHRASE in text.lower():
+                ref_key = "voice_girl_soft"
+            else:
+                ref_key = "voice_girl_sassy"
+        items.append({
+            "id": idx,
+            "role": role,
+            "ref_key": ref_key,
+            "voice": config.VOICE_MAP[role],
+            "text": text,
+        })
+        idx += 1
+    return items
+
+
+def discover_audio_refs(
+    asset_root: Path | None = None,
+    manifest_path: Path | None = None,
+) -> dict[str, Path | None]:
+    """Recursively locate voice_hero/sassy/soft and bgm_finale.mp3 under audio_refs/."""
+    search_roots = []
+    for cand in (
+        config.AUDIO_REFS_ROOT,
+        Path(asset_root or config.ASSET_ROOT),
+        config.WORK_ROOT / "audio_refs",
+        config.REPO_ROOT / "audio_refs",
+    ):
+        if cand.exists() and cand not in search_roots:
+            search_roots.append(cand)
+
+    manifest_assets: dict[str, Any] = {}
+    mp = Path(manifest_path or config.MANIFEST_PATH)
+    if mp.is_file():
+        try:
+            manifest_assets = json.loads(mp.read_text(encoding="utf-8")).get("assets", {})
+        except Exception:
+            manifest_assets = {}
+
+    targets = {
+        "voice_hero": "voice_hero.wav",
+        "voice_girl_sassy": "voice_girl_sassy.wav",
+        "voice_girl_soft": "voice_girl_soft.wav",
+        "bgm_finale": "bgm_finale.mp3",
+    }
+    found: dict[str, Path | None] = {}
+    for key, fname in targets.items():
+        p: Path | None = None
+        m_info = manifest_assets.get(key, {})
+        if m_info.get("found") and m_info.get("path") and Path(m_info["path"]).is_file():
+            p = Path(m_info["path"])
+        else:
+            for r in search_roots:
+                hit = find_asset_recursive(r, fname)
+                if hit is not None:
+                    p = hit
+                    break
+        found[key] = p
+
+    # Mandatory fallback: if voice_girl_soft.wav missing -> reuse voice_girl_sassy.wav
+    if found["voice_girl_soft"] is None and found["voice_girl_sassy"] is not None:
+        found["voice_girl_soft"] = found["voice_girl_sassy"]
+    return found
+
+
+def _prepare_ref_wav(src: Path, dst: Path, trim_start_s: float = 0.0) -> Path:
+    """Convert reference audio to clean 24kHz mono WAV, optionally trimming initial gasp."""
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    if trim_start_s > 0.0:
+        cmd += ["-ss", f"{trim_start_s:.3f}"]
+    cmd += ["-i", str(src), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst)]
+    subprocess.run(cmd, check=True)
+    return dst
+
+
+def _wav_duration(path: Path) -> float:
+    with wave.open(str(path), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate())
+
+
+def _trim_silence_wav(src_wav: Path, dst_wav: Path, sr: int = 44100) -> float:
+    """Resample to 44.1kHz mono PCM WAV and hard-trim leading/trailing dead air."""
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error", "-i", str(src_wav),
+            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.035,areverse",
+            "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav),
+        ],
+        check=True,
+    )
+    return _wav_duration(dst_wav)
+
+
+def _f5_synth_line(tts_model: Any, ref_wav: Path, text: str, out_raw_wav: Path) -> None:
+    """Call F5TTS.infer safely across f5-tts versions (file_wave vs returned ndarray)."""
+    sig = inspect.signature(tts_model.infer)
+    kwargs: dict[str, Any] = {
+        "ref_file": str(ref_wav),
+        "ref_text": "",
+        "gen_text": text,
+    }
+    if "file_wave" in sig.parameters:
+        kwargs["file_wave"] = str(out_raw_wav)
+    res = tts_model.infer(**kwargs)
+    if not out_raw_wav.is_file() and isinstance(res, tuple) and len(res) >= 2:
+        import soundfile as sf
+        sf.write(str(out_raw_wav), res[0], int(res[1]))
+
+
+async def _edge_synth_line(text: str, voice: str, out_mp3: Path, rate: str = "+6%") -> list[dict[str, Any]]:
+    import edge_tts
+
+    words: list[dict[str, Any]] = []
+    comm = edge_tts.Communicate(text=text, voice=voice, rate=rate, boundary="WordBoundary")
+    with out_mp3.open("wb") as f:
+        async for chunk in comm.stream():
+            ctype = chunk.get("type")
+            if ctype == "audio":
+                f.write(chunk["data"])
+            elif ctype == "WordBoundary":
+                offset_s = float(chunk["offset"]) / 10_000_000.0
+                dur_s = float(chunk["duration"]) / 10_000_000.0
+                words.append({
+                    "word": str(chunk["text"]),
+                    "start": round(offset_s, 3),
+                    "end": round(offset_s + max(0.04, dur_s), 3),
+                })
+    return words
+
+
+def _load_whisper_model() -> Any:
+    """Load faster-whisper on CUDA float16 with automatic CPU int8 fallback."""
+    from faster_whisper import WhisperModel
+
+    try:
+        return WhisperModel("small.en", device="cuda", compute_type="float16")
+    except Exception as exc:
+        print(f"[WHISPER] CUDA unavailable ({exc}); falling back to CPU int8.")
+        return WhisperModel("small.en", device="cpu", compute_type="int8")
+
+
+def _whisper_align_wav(model: Any, wav_path: Path, t_offset: float, role: str) -> list[dict[str, Any]]:
+    """Decode WAV via soundfile/scipy to float32 16kHz numpy array (safe on Python 3.13 / PyAV)."""
+    import numpy as np
+    import soundfile as sf
+    from scipy.signal import resample_poly
+
+    audio, sr = sf.read(str(wav_path), dtype="float32")
+    if audio.ndim > 1:
+        audio = audio.mean(axis=1)
+    if sr != 16000:
+        g = math.gcd(sr, 16000)
+        audio = resample_poly(audio, 16000 // g, sr // g).astype(np.float32)
+    segments, _ = model.transcribe(audio, word_timestamps=True, language="en")
+    out: list[dict[str, Any]] = []
+    for seg in segments:
+        for w in seg.words or []:
+            tok = w.word.strip()
+            if tok:
+                out.append({
+                    "word": tok,
+                    "role": role,
+                    "start": round(t_offset + float(w.start), 3),
+                    "end": round(t_offset + max(float(w.start) + 0.04, float(w.end)), 3),
+                })
+    return out
+
+
+def _estimate_words(text: str, t0: float, t1: float, role: str) -> list[dict[str, Any]]:
+    tokens = text.split()
+    if not tokens:
+        return []
+    weights = [max(1.0, len(re.sub(r"[^\w]", "", tok)) * 0.75 + 1.0) for tok in tokens]
+    total_w = sum(weights)
+    dur = max(0.1, t1 - t0)
+    cur = t0
+    out: list[dict[str, Any]] = []
+    for tok, w in zip(tokens, weights):
+        wd = dur * (w / total_w)
+        out.append({"word": tok, "role": role, "start": round(cur, 3), "end": round(cur + wd, 3)})
+        cur += wd
+    return out
+
+
+def build_word_to_action(line_ranges: list[dict[str, Any]], words: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute exact 0.0s action timestamps matched directly to script phrases & words."""
+    actions: dict[str, float] = {}
+    for lr in line_ranges:
+        txt_low = lr["text"].lower()
+        for phrase, key in ACTION_TRIGGERS:
+            if key in actions:
+                continue
+            p_low = phrase.lower()
+            pos = txt_low.find(p_low)
+            if pos >= 0:
+                first_tok = re.sub(r"[^\w']", "", p_low.split()[0])
+                hit_t = None
+                for w in words:
+                    if lr["start"] - 0.05 <= w["start"] <= lr["end"] + 0.05:
+                        wt = re.sub(r"[^\w']", "", w["word"].lower())
+                        if wt == first_tok:
+                            hit_t = w["start"]
+                            break
+                if hit_t is None:
+                    frac = pos / max(1, len(txt_low))
+                    hit_t = lr["start"] + (lr["end"] - lr["start"]) * frac
+                actions[key] = round(float(hit_t), 3)
+    if "climax_silence_start" in actions and "piano_enter_my_turn" in actions:
+        actions["climax_silence_end"] = actions["piano_enter_my_turn"]
+    return actions
+
+
+def _load_bgm_finale_array(bgm_path: Path, total_dur: float, sr: int = 44100):
+    """Trim bgm_finale.mp3 strictly from 00:03, convert to mono float32 matching total_dur."""
+    import numpy as np
+
+    tmp_wav = bgm_path.parent / "_bgm_finale_trimmed.wav"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-ss", f"{config.BGM_TRIM_START_SEC:.3f}",
+            "-i", str(bgm_path),
+            "-t", f"{total_dur + 1.0:.3f}",
+            "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav),
+        ],
+        check=True,
+    )
+    with wave.open(str(tmp_wav), "rb") as wf:
+        raw = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16).astype(np.float32) / 32768.0
+    tmp_wav.unlink(missing_ok=True)
+    n = int(round(total_dur * sr))
+    if len(raw) < n:
+        reps = int(math.ceil(n / max(1, len(raw))))
+        raw = np.tile(raw, reps)
+    return raw[:n]
+
+
+def synthesize_sfx_bed(
+    out_wav: Path,
+    total_dur: float,
+    actions: dict[str, float],
+    bgm_path: Path | None = None,
+    sr: int = 44100,
+) -> tuple[Path, str]:
+    """Rain + door knock + sharp climax silence + real bgm_finale.mp3 (-20 dB, trimmed 00:03,
+    muted at fridge reveal, smooth fade-in strictly on 'My turn.').
+    Procedural piano is used ONLY as fallback if bgm_finale.mp3 is missing.
+    """
+    import numpy as np
+
+    n = max(sr, int(round(total_dur * sr)))
+    rng = np.random.default_rng(42)
+
+    # 1) Soft rainy Tuesday ambience
+    noise = rng.standard_normal(n).astype(np.float32)
+    k = np.ones(18, dtype=np.float32) / 18.0
+    rain = np.convolve(noise, k, mode="same") * 0.042
+
+    sil_start = actions.get("climax_silence_start")
+    piano_t = actions.get("piano_enter_my_turn")
+    if sil_start is not None:
+        end_sil = piano_t if piano_t is not None else min(total_dur, sil_start + 12.0)
+        fade = int(0.18 * sr)
+        i0 = max(0, int(sil_start * sr))
+        i1 = min(n, int(end_sil * sr))
+        if i0 > fade:
+            rain[i0 - fade:i0] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        rain[i0:i1] = 0.0
+
+    bed = rain.copy()
+
+    # 2) Door knock (3 crisp muffled wooden knocks)
+    knock_t = actions.get("door_knock_sfx")
+    if knock_t is not None:
+        for dt in (0.0, 0.24, 0.48):
+            idx = int((knock_t + dt) * sr)
+            kn_len = int(0.09 * sr)
+            if 0 <= idx < n - kn_len:
+                kt = np.arange(kn_len, dtype=np.float32) / sr
+                kn = np.sin(2.0 * math.pi * 145.0 * kt) * np.exp(-kt * 42.0) * 0.28
+                bed[idx:idx + kn_len] += kn
+
+    # 3) Music track: real bgm_finale.mp3 (or procedural piano fallback)
+    duck_gain = float(10.0 ** (config.BGM_DUCK_DB / 20.0))  # -20 dB -> 0.10
+    music_mode = "procedural_piano_fallback"
+    if bgm_path is not None and bgm_path.is_file():
+        music_mode = f"bgm_finale.mp3 (ss={config.BGM_TRIM_START_SEC:.1f}s, {config.BGM_DUCK_DB:.0f}dB)"
+        bgm = _load_bgm_finale_array(bgm_path, total_dur, sr=sr)
+        # Envelope: quiet -20 dB under dialogue, HARD MUTE on fridge reveal, smooth fade-in on "My turn."
+        env = np.full(n, duck_gain, dtype=np.float32)
+        if sil_start is not None:
+            i_sil = max(0, int(sil_start * sr))
+            i_end = int(piano_t * sr) if piano_t is not None else n
+            fade_out = int(0.15 * sr)
+            if i_sil > fade_out:
+                env[i_sil - fade_out:i_sil] = np.linspace(duck_gain, 0.0, fade_out, dtype=np.float32)
+            env[i_sil:min(n, i_end)] = 0.0
+        if piano_t is not None:
+            i_p = max(0, min(n, int(piano_t * sr)))
+            fade_in = min(int(1.2 * sr), max(0, n - i_p))
+            if fade_in > 0:
+                env[i_p:i_p + fade_in] = np.linspace(0.0, duck_gain * 1.15, fade_in, dtype=np.float32)
+            env[i_p + fade_in:] = duck_gain * 1.15
+        bed += bgm[:n] * env
+    elif piano_t is not None:
+        chords = [
+            (0.0, (261.63, 329.63, 392.00, 493.88)),
+            (3.2, (220.00, 261.63, 329.63, 392.00)),
+            (6.4, (174.61, 220.00, 261.63, 329.63)),
+            (9.6, (196.00, 246.94, 293.66, 392.00)),
+            (12.8, (261.63, 329.63, 392.00, 523.25)),
+        ]
+        for off, freqs in chords:
+            st = int((piano_t + off) * sr)
+            ln = int(3.8 * sr)
+            if st >= n:
+                break
+            actual = min(ln, n - st)
+            pt = np.arange(actual, dtype=np.float32) / sr
+            env_c = (1.0 - np.exp(-pt * 35.0)) * np.exp(-pt * 0.85)
+            sig = np.zeros(actual, dtype=np.float32)
+            for fq in freqs:
+                sig += 0.5 * np.sin(2.0 * math.pi * fq * pt)
+                sig += 0.16 * np.sin(2.0 * math.pi * (fq * 2.0) * pt) * np.exp(-pt * 2.2)
+            bed[st:st + actual] += (sig / len(freqs)) * env_c * 0.22
+
+    bed = np.clip(bed, -0.92, 0.92)
+    pcm = (bed * 32767.0).astype(np.int16)
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    return out_wav, music_mode
+
+
+def run_tts_pipeline(
+    script_path: Path | None = None,
+    audio_dir: Path | None = None,
+    timings_path: Path | None = None,
+    word_action_path: Path | None = None,
+    asset_root: Path | None = None,
+    engine: str | None = None,
+    use_whisper: bool = True,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    s_path = Path(script_path or config.SCRIPT_PATH)
+    a_dir = Path(audio_dir or config.AUDIO_DIR)
+    tm_path = Path(timings_path or config.TIMINGS_PATH)
+    wa_path = Path(word_action_path or config.WORD_ACTION_PATH)
+    chosen_engine = (engine or config.TTS_ENGINE).strip().lower()
+    a_dir.mkdir(parents=True, exist_ok=True)
+    work = a_dir / "lines"
+    work.mkdir(parents=True, exist_ok=True)
+
+    refs = discover_audio_refs(asset_root=asset_root)
+    print(
+        "[REFS]",
+        {k: (str(v) if v else "MISSING") for k, v in refs.items()},
+        f"| engine={chosen_engine} | sassy_trim_start={config.GIRL_SASSY_TRIM_START}s",
+    )
+
+    items = parse_script(s_path)
+    line_ranges: list[dict[str, Any]] = []
+    all_words: list[dict[str, Any]] = []
+    wav_parts: list[Path] = []
+    cur_t = 0.0
+    gap_s = 0.08  # tight Tsumazi pacing (empty pauses trimmed hard)
+
+    # Load F5-TTS & Whisper once when running real F5 synthesis
+    tts_model = None
+    whisper_model = None
+    prep_refs: dict[str, Path] = {}
+    actual_mode = "dry_run" if dry_run else chosen_engine
+
+    if not dry_run and chosen_engine == "f5":
+        try:
+            from f5_tts.api import F5TTS
+
+            print("[F5-TTS] Loading resident model once...")
+            tts_model = F5TTS()
+            # Prepare 24kHz mono reference WAVs (trim initial gasp on voice_girl_sassy.wav)
+            if refs["voice_hero"]:
+                prep_refs["voice_hero"] = _prepare_ref_wav(refs["voice_hero"], work / "_ref_hero.wav", 0.0)
+            if refs["voice_girl_sassy"]:
+                prep_refs["voice_girl_sassy"] = _prepare_ref_wav(
+                    refs["voice_girl_sassy"], work / "_ref_girl_sassy.wav", config.GIRL_SASSY_TRIM_START
+                )
+            if refs["voice_girl_soft"]:
+                # If soft fell back to sassy, also apply trim_start
+                is_same = refs["voice_girl_soft"] == refs["voice_girl_sassy"]
+                trim_s = config.GIRL_SASSY_TRIM_START if is_same else 0.0
+                prep_refs["voice_girl_soft"] = _prepare_ref_wav(refs["voice_girl_soft"], work / "_ref_girl_soft.wav", trim_s)
+        except Exception as exc:
+            print(f"[WARN] F5-TTS unavailable ({exc}); falling back to edge-tts.")
+            actual_mode = "edge"
+            tts_model = None
+
+    if not dry_run and use_whisper and (actual_mode == "f5" or tts_model is not None):
+        try:
+            whisper_model = _load_whisper_model()
+            print("[WHISPER] Loaded faster-whisper for exact word_timestamps=True")
+        except Exception as exc:
+            print(f"[WARN] faster-whisper unavailable ({exc}); will estimate word timings.")
+
+    for item in items:
+        lid = item["id"]
+        role = item["role"]
+        ref_key = item["ref_key"]
+        voice = item["voice"]
+        text = item["text"]
+        if dry_run:
+            est = max(1.1, len(text.split()) / 2.95)
+            t0, t1 = cur_t, cur_t + est
+            all_words.extend(_estimate_words(text, t0, t1, role))
+            line_ranges.append({
+                "id": lid, "role": role, "ref_key": ref_key, "voice": voice,
+                "text": text, "start": round(t0, 3), "end": round(t1, 3),
+            })
+            cur_t = t1 + gap_s
+            continue
+
+        raw_p = work / f"line_{lid:02d}_{role}_raw.wav"
+        mp3_p = work / f"line_{lid:02d}_{role}.mp3"
+        wav_p = work / f"line_{lid:02d}_{role}.wav"
+        t0 = cur_t
+        line_words: list[dict[str, Any]] = []
+
+        if actual_mode == "f5" and tts_model is not None and ref_key in prep_refs:
+            _f5_synth_line(tts_model, prep_refs[ref_key], text, raw_p)
+            dur = _trim_silence_wav(raw_p, wav_p)
+            if whisper_model is not None:
+                line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
+        else:
+            edge_words = asyncio.run(_edge_synth_line(text, voice, mp3_p))
+            dur = _trim_silence_wav(mp3_p, wav_p)
+            if edge_words:
+                line_words = [
+                    {"word": w["word"], "role": role, "start": round(t0 + w["start"], 3), "end": round(min(t0 + dur, t0 + w["end"]), 3)}
+                    for w in edge_words
+                ]
+            elif whisper_model is not None:
+                line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
+
+        t1 = cur_t + dur
+        all_words.extend(line_words if line_words else _estimate_words(text, t0, t1, role))
+        line_ranges.append({
+            "id": lid, "role": role, "ref_key": ref_key, "voice": voice,
+            "text": text, "start": round(t0, 3), "end": round(t1, 3),
+        })
+        wav_parts.append(wav_p)
+        cur_t = t1 + gap_s
+
+    total_dur = max(0.5, cur_t - gap_s)
+    vo_wav = a_dir / "vo_ep01.wav"
+    if not dry_run and wav_parts:
+        concat_txt = work / "concat.txt"
+        gap_wav = work / "_gap.wav"
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{gap_s:.3f}", "-c:a", "pcm_s16le", str(gap_wav)],
+            check=True,
+        )
+        lines_txt = []
+        for idx, wp in enumerate(wav_parts):
+            lines_txt.append(f"file '{wp.as_posix()}'")
+            if idx < len(wav_parts) - 1:
+                lines_txt.append(f"file '{gap_wav.as_posix()}'")
+        concat_txt.write_text("\n".join(lines_txt), encoding="utf-8")
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c:a", "pcm_s16le", str(vo_wav)],
+            check=True,
+        )
+        total_dur = _wav_duration(vo_wav)
+
+    actions = build_word_to_action(line_ranges, all_words)
+    sfx_wav = a_dir / "sfx_bed.wav"
+    music_mode = "dry_run"
+    if not dry_run:
+        _, music_mode = synthesize_sfx_bed(sfx_wav, total_dur, actions, bgm_path=refs.get("bgm_finale"))
+
+    timings = {
+        "episode": "ep01_food_on_a_rope",
+        "mode": actual_mode,
+        "music_mode": music_mode,
+        "girl_sassy_trim_start": config.GIRL_SASSY_TRIM_START,
+        "voice_hero_male": config.VOICE_HERO_MALE,
+        "voice_girl_female": config.VOICE_GIRL_FEMALE,
+        "duration": round(total_dur, 3),
+        "line_ranges": line_ranges,
+        "words": all_words,
+        "vo_wav": str(vo_wav) if not dry_run else "",
+        "sfx_wav": str(sfx_wav) if not dry_run else "",
+        "bgm_finale_path": str(refs["bgm_finale"]) if refs.get("bgm_finale") else "",
+    }
+    tm_path.parent.mkdir(parents=True, exist_ok=True)
+    tm_path.write_text(json.dumps(timings, indent=2, ensure_ascii=False), encoding="utf-8")
+    wa_path.write_text(json.dumps({"duration": round(total_dur, 3), "actions": actions}, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[TTS] mode={actual_mode} music={music_mode} lines={len(line_ranges)} words={len(all_words)} dur={total_dur:.2f}s")
+    print(f"[TTS] Saved {tm_path} and {wa_path} ({len(actions)} action triggers)")
+    return timings
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="EP01 F5-TTS / edge-tts pipeline + faster-whisper + bgm_finale.mp3")
+    ap.add_argument("--script", default=str(config.SCRIPT_PATH))
+    ap.add_argument("--audio-dir", default=str(config.AUDIO_DIR))
+    ap.add_argument("--timings", default=str(config.TIMINGS_PATH))
+    ap.add_argument("--word-action", default=str(config.WORD_ACTION_PATH))
+    ap.add_argument("--asset-root", default=str(config.ASSET_ROOT))
+    ap.add_argument("--engine", default=config.TTS_ENGINE, choices=["f5", "edge"])
+    ap.add_argument("--no-whisper", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="Estimate timings without calling TTS/FFmpeg")
+    args = ap.parse_args()
+    run_tts_pipeline(
+        Path(args.script),
+        Path(args.audio_dir),
+        Path(args.timings),
+        Path(args.word_action),
+        asset_root=Path(args.asset_root),
+        engine=args.engine,
+        use_whisper=not args.no_whisper,
+        dry_run=args.dry_run,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
