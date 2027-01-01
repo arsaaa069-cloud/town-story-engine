@@ -1849,10 +1849,88 @@ def attach_hand_props(
                 flush=True,
             )
 
-    # 1) Girl holds crisp instant ramen cup visibly in front of her cream apron (S13 & S22_FB_TOP)
+    # 1) Girl holds crisp instant ramen cup in ONE hand (RightArm), LeftArm relaxed at rest pose (S13 & S22_FB_TOP)
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
-        pos = _torso_front_pos("girl", 0.0, -0.25, 0.03)
+        g_arm = chars["girl"]["arm"]
+        char_fwd_w = (g_arm.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
+
+        # Remove all constraints on both girl arms and reset LeftArm to pure rest pose
+        for bn in ("LeftArm", "RightArm"):
+            pb_g = g_arm.pose.bones.get(bn)
+            if pb_g is not None:
+                for c in list(pb_g.constraints):
+                    pb_g.constraints.remove(c)
+                pb_g.rotation_mode = "XYZ"
+                pb_g.rotation_euler = (0.0, 0.0, 0.0)
+                pb_g.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        bpy.context.view_layer.update()
+
+        def _find_girl_rarm_mesh() -> bpy.types.Object | None:
+            for ch in g_arm.children_recursive:
+                if ch.type == "MESH" and ("rightarm" in ch.name.lower() or "right arm" in ch.name.lower()):
+                    return ch
+            return None
+
+        def _eval_mesh_bbox_world(obj: bpy.types.Object) -> tuple[Vector, Vector, list[Vector]]:
+            dg = bpy.context.evaluated_depsgraph_get()
+            oe = obj.evaluated_get(dg)
+            corners = [oe.matrix_world @ Vector(c) for c in oe.bound_box]
+            xs, ys, zs = [p.x for p in corners], [p.y for p in corners], [p.z for p in corners]
+            return Vector((min(xs), min(ys), min(zs))), Vector((max(xs), max(ys), max(zs))), corners
+
+        r_pb = g_arm.pose.bones.get("RightArm")
+        r_mesh = _find_girl_rarm_mesh()
+        pos = _torso_front_pos("girl", -0.22, -0.26, 0.01)
+
+        if r_pb is not None and r_mesh is not None:
+            rest_bmin, rest_bmax, _ = _eval_mesh_bbox_world(r_mesh)
+            rest_ctr = (rest_bmin + rest_bmax) * 0.5
+            ang = math.radians(52.0)
+            candidates = [
+                (ang, 0.0, 0.0),
+                (-ang, 0.0, 0.0),
+                (0.0, ang, 0.0),
+                (0.0, -ang, 0.0),
+                (0.0, 0.0, ang),
+                (0.0, 0.0, -ang),
+            ]
+            best_euler = None
+            best_fwd = -999.0
+            for cand in candidates:
+                r_pb.rotation_mode = "XYZ"
+                r_pb.rotation_euler = cand
+                bpy.context.view_layer.update()
+                bmin, bmax, _ = _eval_mesh_bbox_world(r_mesh)
+                ctr = (bmin + bmax) * 0.5
+                fwd_delta = (ctr - rest_ctr).dot(char_fwd_w)
+                # Keep upper edge of arm at shoulder level (never over head)
+                shoulder_ok = bmax.z <= (rest_bmax.z + 0.08)
+                deg_t = tuple(round(math.degrees(a), 1) for a in cand)
+                print(
+                    f"[GIRL_RARM_TRY] euler_deg={deg_t} fwd_delta={fwd_delta:+.3f} "
+                    f"top_z={bmax.z:.3f} rest_top_z={rest_bmax.z:.3f} ok={shoulder_ok}",
+                    flush=True,
+                )
+                if shoulder_ok and fwd_delta > best_fwd:
+                    best_fwd = fwd_delta
+                    best_euler = cand
+
+            if best_euler is not None and best_fwd > 0.01:
+                r_pb.rotation_euler = best_euler
+                bpy.context.view_layer.update()
+                _, _, win_corners = _eval_mesh_bbox_world(r_mesh)
+                # Lower front edge (hand) of the extended right arm mesh
+                hand_sorted = sorted(win_corners, key=lambda p: p.dot(char_fwd_w) - 0.85 * p.z, reverse=True)
+                hand_pt = (hand_sorted[0] + hand_sorted[1]) * 0.5
+                pos = hand_pt + Vector((0.0, 0.0, 0.075))
+                deg_w = tuple(round(math.degrees(a), 1) for a in best_euler)
+                print(f"[GIRL_RARM_WIN] euler_deg={deg_w} fwd_delta={best_fwd:+.3f} hand=({hand_pt.x:.2f},{hand_pt.y:.2f},{hand_pt.z:.2f})", flush=True)
+            else:
+                r_pb.rotation_euler = (0.0, 0.0, 0.0)
+                bpy.context.view_layer.update()
+                print("[GIRL_RARM_WIN] FALLBACK rest pose (0, 0, 0)", flush=True)
+
         cup_m = make_bsdf_mat("held_ramen_cup_m", (0.98, 0.96, 0.92, 1.0), roughness=0.45)
         band_m = make_bsdf_mat("held_ramen_band_m", (0.92, 0.24, 0.16, 1.0), roughness=0.40)
         lid_m = make_bsdf_mat("held_ramen_lid_m", (0.98, 0.78, 0.22, 1.0), roughness=0.35)
@@ -1868,7 +1946,6 @@ def attach_hand_props(
         ch1.rotation_euler = (math.radians(12.0), math.radians(-18.0), 0.0)
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
-        _attach_arm_damped_track("girl", cup, half_w_x=0.24, y_off=0.0, z_off=-0.01)
         print(f"[PROP_POS:girl:ramen] ({pos.x:.2f}, {pos.y:.2f}, {pos.z:.2f})", flush=True)
 
     # 2) Hero holds cake box visibly in front of his chest + kraft grocery bag at right side (S13)
