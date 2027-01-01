@@ -1886,7 +1886,7 @@ def attach_hand_props(
         if r_pb is not None and r_mesh is not None:
             rest_bmin, rest_bmax, _ = _eval_mesh_bbox_world(r_mesh)
             rest_ctr = (rest_bmin + rest_bmax) * 0.5
-            ang = math.radians(52.0)
+            ang = math.radians(24.0)
             candidates = [
                 (ang, 0.0, 0.0),
                 (-ang, 0.0, 0.0),
@@ -1923,7 +1923,7 @@ def attach_hand_props(
                 # Lower front edge (hand) of the extended right arm mesh
                 hand_sorted = sorted(win_corners, key=lambda p: p.dot(char_fwd_w) - 0.85 * p.z, reverse=True)
                 hand_pt = (hand_sorted[0] + hand_sorted[1]) * 0.5
-                pos = hand_pt + Vector((0.0, 0.0, 0.075))
+                pos = hand_pt + Vector((0.0, 0.0, 0.12))
                 deg_w = tuple(round(math.degrees(a), 1) for a in best_euler)
                 print(f"[GIRL_RARM_WIN] euler_deg={deg_w} fwd_delta={best_fwd:+.3f} hand=({hand_pt.x:.2f},{hand_pt.y:.2f},{hand_pt.z:.2f})", flush=True)
             else:
