@@ -1492,24 +1492,65 @@ POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
 }
 
 
-# Roll-independent (fwd_deg, inward_deg) arm targets in character space (-Y forward, inward toward x=0).
-# Positive fwd_deg swings arm forward toward camera (-Y); positive inward_deg angles hand toward chest center.
+# Natural gentle (fwd_deg, inward_deg) arm targets from straight down (-Z) toward character front (-Y).
+# Verified at runtime by [ARM_CHECK] in world coordinates: tail.z < head.z - 0.15 and tail in front of shoulder.
 ARM_HOLD_ANGLES: dict[str, dict[str, tuple[float, float]]] = {
-    "hold_cake_and_bag": {"RightArm": (62.0, 22.0), "LeftArm": (62.0, 22.0)},
-    "hold_ramen_cup": {"RightArm": (58.0, 28.0), "LeftArm": (58.0, 28.0)},
-    "sit_eat_table": {"RightArm": (58.0, 24.0), "LeftArm": (58.0, 24.0)},
+    "hold_cake_and_bag": {"RightArm": (38.0, 12.0), "LeftArm": (38.0, 12.0)},
+    "hold_ramen_cup": {"RightArm": (36.0, 14.0), "LeftArm": (36.0, 14.0)},
+    "sit_eat_table": {"RightArm": (38.0, 12.0), "LeftArm": (38.0, 12.0)},
 }
 
 
-def _arm_euler_fwd_in(pb: bpy.types.PoseBone, bn: str, fwd_deg: float, inward_deg: float) -> Euler:
-    """Compute exact bone-local Euler rotation pointing arm forward (-Y) & inward toward torso center."""
-    d_fwd = math.radians(fwd_deg)
-    d_in = math.radians(inward_deg)
-    # RightArm is at -X (inward is +X); LeftArm is at +X (inward is -X)
+def _arm_check_world(arm: bpy.types.Object, pb: bpy.types.PoseBone) -> tuple[bool, bool, float, float, float]:
+    """Return (below_ok, fwd_ok, head_z, tail_z, fwd_proj) in world space."""
+    head_w = arm.matrix_world @ pb.head
+    tail_w = arm.matrix_world @ pb.tail
+    char_fwd_w = (arm.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
+    fwd_proj = (tail_w - head_w).dot(char_fwd_w)
+    below_ok = tail_w.z < (head_w.z - 0.15)
+    fwd_ok = fwd_proj > 0.04
+    return below_ok, fwd_ok, float(head_w.z), float(tail_w.z), float(fwd_proj)
+
+
+def _aim_arm_checked(arm: bpy.types.Object, pb: bpy.types.PoseBone, bn: str, fwd_deg: float, inward_deg: float) -> Euler:
+    """Aim arm using live pb.vector -> target_dir rotation in armature space, verified by world [ARM_CHECK]."""
+    pb.rotation_mode = "XYZ"
+    pb.rotation_euler = (0.0, 0.0, 0.0)
+    bpy.context.view_layer.update()
+
+    m_rest_3 = pb.matrix.to_3x3().copy()
+    t_rest = pb.matrix.to_translation().copy()
+    v_cur = (pb.tail - pb.head).normalized()
+
     s_in = 1.0 if bn == "RightArm" else -1.0
-    dir_char = Vector((s_in * math.sin(d_in), -math.sin(d_fwd), -math.cos(d_fwd) * math.cos(d_in))).normalized()
-    dir_bone = (pb.bone.matrix_local.to_3x3().inverted() @ dir_char).normalized()
-    return Vector((0.0, 1.0, 0.0)).rotation_difference(dir_bone).to_euler("XYZ")
+
+    def _apply_dir(fwd_d: float, in_d: float) -> tuple[bool, bool, float, float, float]:
+        rf = math.radians(fwd_d)
+        ri = math.radians(in_d)
+        # Strictly downward (-Z), moderately forward (-Y), gently inward toward torso center
+        v_tgt = Vector((s_in * math.sin(ri), -math.sin(rf), -math.cos(rf) * math.cos(ri))).normalized()
+        q_arm = v_cur.rotation_difference(v_tgt)
+        r_new = q_arm.to_matrix() @ m_rest_3
+        pb.matrix = Matrix.Translation(t_rest) @ r_new.to_4x4()
+        bpy.context.view_layer.update()
+        return _arm_check_world(arm, pb)
+
+    below_ok, fwd_ok, hz, tz, fp = _apply_dir(fwd_deg, inward_deg)
+    if not (below_ok and fwd_ok):
+        # Auto-try inverted pitch/inward signs cleanly before ever failing
+        for alt_f, alt_i in ((-fwd_deg, inward_deg), (fwd_deg, -inward_deg), (-fwd_deg, -inward_deg)):
+            below_ok, fwd_ok, hz, tz, fp = _apply_dir(alt_f, alt_i)
+            if below_ok and fwd_ok:
+                print(f"[ARM_CHECK:AUTO_FLIP] {arm.name}:{bn} used ({alt_f:+.1f}, {alt_i:+.1f})", flush=True)
+                break
+
+    if not (below_ok and fwd_ok):
+        raise RuntimeError(
+            f"[ARM_CHECK:FAIL] {arm.name}:{bn} head_z={hz:.3f} tail_z={tz:.3f} fwd_proj={fp:+.3f} "
+            f"(require tail_z < head_z - 0.15 and fwd_proj > 0.04)"
+        )
+    print(f"[ARM_CHECK:PASS] {arm.name}:{bn} head_z={hz:.3f} tail_z={tz:.3f} fwd={fp:+.3f}", flush=True)
+    return pb.rotation_euler.copy()
 
 
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
@@ -1560,8 +1601,9 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     torso_pb.keyframe_insert("rotation_euler", frame=f_sh)
     torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
     torso_pb.keyframe_insert("rotation_euler", frame=f1)
+    bpy.context.view_layer.update()
 
-    # Expressive arm poses (roll-independent exact forward+inward cradling for hold poses!)
+    # Expressive arm poses (live pb.matrix solver + hard world [ARM_CHECK] for hold poses!)
     hold_cfg = ARM_HOLD_ANGLES.get(pose_name)
     for bn in ("RightArm", "LeftArm"):
         pb = arm.pose.bones.get(bn)
@@ -1569,8 +1611,8 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
             pb.rotation_mode = "XYZ"
             if hold_cfg and bn in hold_cfg:
                 fwd_d, in_d = hold_cfg[bn]
-                e0 = _arm_euler_fwd_in(pb, bn, fwd_d, in_d)
-                e1 = _arm_euler_fwd_in(pb, bn, fwd_d + 1.5, in_d)
+                e0 = _aim_arm_checked(arm, pb, bn, fwd_d, in_d)
+                e1 = _aim_arm_checked(arm, pb, bn, fwd_d + 1.5, in_d)
                 pb.rotation_euler = e0
                 pb.keyframe_insert("rotation_euler", frame=f0)
                 pb.rotation_euler = e1
@@ -1740,14 +1782,14 @@ def attach_hand_props(
         o.matrix_parent_inverse = parent.matrix_world.inverted()
         return o
 
-    def _hands_midpoint(ckey: str, frac: float = 0.82, y_fwd: float = 0.0, z_off: float = 0.0) -> Vector:
+    def _hands_midpoint(ckey: str, frac: float = 1.0, y_fwd: float = 0.0, z_off: float = 0.0) -> Vector:
         bpy.context.view_layer.update()
         arm = chars[ckey]["arm"]
         pts = []
         for bn in ("RightArm", "LeftArm"):
             pb = arm.pose.bones.get(bn)
             if pb is not None:
-                p_local = pb.head.lerp(pb.tail, frac)
+                p_local = pb.tail if frac >= 0.999 else pb.head.lerp(pb.tail, frac)
                 pts.append(arm.matrix_world @ p_local)
         if pts:
             mid = sum(pts, Vector((0.0, 0.0, 0.0))) / float(len(pts))
@@ -1756,10 +1798,10 @@ def attach_hand_props(
             return mid + (rot @ Vector((0.0, y_fwd, z_off)))
         return _torso_front_pos(ckey, 0.0, -0.32 + y_fwd, 0.02 + z_off)
 
-    # 1) Girl holds crisp instant ramen cup right between both hands in front of her apron
+    # 1) Girl holds crisp instant ramen cup right between both hands (pb.tail midpoint)
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
-        pos = _hands_midpoint("girl", frac=0.80, y_fwd=0.02, z_off=0.02)
+        pos = _hands_midpoint("girl", frac=1.0, y_fwd=-0.02, z_off=0.04)
         cup_m = make_bsdf_mat("held_ramen_cup_m", (0.98, 0.96, 0.92, 1.0), roughness=0.45)
         band_m = make_bsdf_mat("held_ramen_band_m", (0.92, 0.24, 0.16, 1.0), roughness=0.40)
         lid_m = make_bsdf_mat("held_ramen_lid_m", (0.98, 0.78, 0.22, 1.0), roughness=0.35)
@@ -1776,10 +1818,10 @@ def attach_hand_props(
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
 
-    # 2) Hero holds cake box (right between both hands!) + kraft grocery bag tucked beside right hip/arm
+    # 2) Hero holds cake box (exact pb.tail midpoint) + kraft grocery bag tucked beside right hip/arm
     h_spec = (shot_actors or {}).get("hero", {})
     if h_spec.get("hand_prop") == "cake_and_bag":
-        c_pos = _hands_midpoint("hero", frac=0.82, y_fwd=0.01, z_off=0.01)
+        c_pos = _hands_midpoint("hero", frac=1.0, y_fwd=-0.02, z_off=0.04)
         box_m = make_bsdf_mat("held_cake_box_m", (0.98, 0.96, 0.93, 1.0), roughness=0.48)
         rib_m = make_bsdf_mat("held_cake_rib_m", (0.90, 0.22, 0.34, 1.0), roughness=0.35)
         berry_m = make_bsdf_mat("held_cake_berry_m", (0.94, 0.16, 0.22, 1.0), roughness=0.28)
@@ -1794,7 +1836,7 @@ def attach_hand_props(
 
         # Kraft paper grocery bag tucked snugly beside hero's right arm (viewer-left side, clear of girl!)
         rot_h = Matrix.Rotation(chars["hero"]["arm"].rotation_euler.z, 3, "Z")
-        b_pos = c_pos + (rot_h @ Vector((-0.26, 0.04, -0.06)))
+        b_pos = c_pos + (rot_h @ Vector((-0.26, 0.04, -0.05)))
         bag_m = make_bsdf_mat("held_bag_kraft_m", (0.76, 0.57, 0.36, 1.0), roughness=0.86)
         leaf_m = make_bsdf_mat("held_bag_green_m", (0.34, 0.72, 0.34, 1.0), roughness=0.62)
         bag = _make_beveled_box("held_grocery_bag", (0.20, 0.15, 0.28), bag_m, col, bevel=0.010)
@@ -1807,7 +1849,7 @@ def attach_hand_props(
 
     # 3) Hero holds warm ceramic bowl of rice & curry cradled cleanly between both hands
     elif h_spec.get("hand_prop") == "meal_bowl":
-        m_pos = _hands_midpoint("hero", frac=0.82, y_fwd=0.01, z_off=0.02)
+        m_pos = _hands_midpoint("hero", frac=1.0, y_fwd=-0.02, z_off=0.03)
         bowl_m = make_bsdf_mat("held_bowl_m", (0.22, 0.24, 0.30, 1.0), roughness=0.38)
         rice_m = make_bsdf_mat("held_rice_m", (0.98, 0.96, 0.92, 1.0), roughness=0.72)
         curry_m = make_bsdf_mat("held_curry_m", (0.78, 0.44, 0.14, 1.0), roughness=0.34)
