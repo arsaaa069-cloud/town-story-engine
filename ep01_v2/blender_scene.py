@@ -719,31 +719,6 @@ def _lock_hair_to_head_bone(
         m.location += delta
     bpy.context.view_layer.update()
 
-    # Step 5b: Gently part & lift girl's viewer-left front bang strand so BOTH eyes are open symmetrically
-    # (smooth bell-curve falloff — leaves heart ahoge & long pink-hoodie curls 100% intact!)
-    if char_key == "girl":
-        moved_v = 0
-        eye_z_lo = h_mn.z + 0.16 * h_size.z
-        eye_z_hi = h_mx.z - 0.04 * h_size.z
-        for m in meshes:
-            mw_i = m.matrix_world.inverted()
-            mw_f = m.matrix_world
-            for v in m.data.vertices:
-                wp = mw_f @ v.co
-                # Only front hair (-Y) on viewer-left side (x < +0.02m) in eye band
-                if wp.y < (h_center.y - 0.06 * h_size.y) and (h_mn.x - 0.06) <= wp.x <= (h_center.x + 0.02) and eye_z_lo <= wp.z <= eye_z_hi:
-                    # Smooth falloff peaking right over viewer-left eye (-0.06m, center of eye band)
-                    tx = max(0.0, 1.0 - abs(wp.x - (h_center.x - 0.065)) / 0.13)
-                    tz = max(0.0, 1.0 - abs(wp.z - (h_mn.z + 0.50 * h_size.z)) / 0.16)
-                    w = (tx * tz) ** 1.35
-                    if w > 0.01:
-                        wp.x -= 0.075 * w  # part outward to viewer-left (-X)
-                        wp.z += 0.058 * w  # lift gently upward (+Z)
-                        v.co = mw_i @ wp
-                        moved_v += 1
-            m.data.update()
-        print(f"[GIRL_BANG_PART] Smoothly parted {moved_v} viewer-left eye-zone verts (-X/+Z)")
-
     # Step 6: Bake final rotation & scale cleanly (keep world location for bone pivot math)
     bpy.ops.object.select_all(action="DESELECT")
     for m in meshes:
