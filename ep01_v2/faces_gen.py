@@ -447,30 +447,39 @@ def _detect_feature_boxes(alpha_img: Image.Image) -> dict[str, tuple[int, int, i
     x0, y0, x1, y1 = bbox
     fw = max(1, x1 - x0)
     fh = max(1, y1 - y0)
-    # Find row gap separating upper eyes/brows from lower mouth (scan 55%..90% height)
+    # Find row gap separating upper eyes/brows from lower mouth.
+    # Scan strictly in the LOWER band (68%..92% height) so inter-eye/brow gaps never fool split_y!
     px = alpha_img.load()
     min_density = 10**9
-    split_y = int(y0 + fh * 0.72)
-    for y in range(int(y0 + fh * 0.55), min(y1, int(y0 + fh * 0.90))):
+    split_y = int(y0 + fh * 0.78)
+    y_lo = int(y0 + fh * 0.68)
+    y_hi = min(y1 - 1, int(y0 + fh * 0.92))
+    gap_rows: list[int] = []
+    for y in range(y_lo, max(y_lo + 1, y_hi)):
         d = sum(1 for x in range(x0, x1, max(1, fw // 64)) if px[x, y] > 30)
+        if d == 0:
+            gap_rows.append(y)
         if d < min_density:
             min_density = d
             split_y = y
-            if d == 0:
-                # pick middle of clean gap
-                pass
-    # Refine mouth bbox below split_y
-    lower = alpha_img.crop((x0, split_y, x1, y1))
-    lb = lower.getbbox()
-    if lb is not None:
-        mouth_box = (x0 + lb[0], split_y + lb[1], x0 + lb[2], split_y + lb[3])
-    else:
-        mouth_box = (int(x0 + fw * 0.38), int(y0 + fh * 0.78), int(x0 + fw * 0.62), int(y0 + fh * 0.92))
+    if gap_rows:
+        split_y = gap_rows[len(gap_rows) // 2]
 
-    # Eye band above split_y (skip top brows slightly by finding vertical center of dense ink)
+    # Refine mouth bbox strictly inside the CENTRAL 46% width below split_y
+    # so _erase_rect(mb) can MATHEMATICALLY NEVER touch either eye!
+    mid_x = (x0 + x1) // 2
+    mx_lo = max(x0, int(mid_x - fw * 0.23))
+    mx_hi = min(x1, int(mid_x + fw * 0.23))
+    lower = alpha_img.crop((mx_lo, split_y, mx_hi, y1))
+    lb = lower.getbbox()
+    if lb is not None and (lb[3] - lb[1]) < fh * 0.24:
+        mouth_box = (mx_lo + lb[0], split_y + lb[1], mx_lo + lb[2], split_y + lb[3])
+    else:
+        mouth_box = (int(mid_x - fw * 0.08), int(y0 + fh * 0.84), int(mid_x + fw * 0.08), int(y0 + fh * 0.92))
+
+    # Eye band strictly above split_y
     eye_top = y0
     eye_bot = max(y0 + 10, split_y - int(fh * 0.02))
-    mid_x = (x0 + x1) // 2
     left_crop = alpha_img.crop((x0, eye_top, mid_x, eye_bot)).getbbox()
     right_crop = alpha_img.crop((mid_x, eye_top, x1, eye_bot)).getbbox()
     l_eye = (x0 + left_crop[0], eye_top + left_crop[1], x0 + left_crop[2], eye_top + left_crop[3]) if left_crop else (x0, eye_top, mid_x, eye_bot)
