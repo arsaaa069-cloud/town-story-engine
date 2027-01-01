@@ -176,6 +176,10 @@ def run_aura(
     skip_pull: bool = False,
     with_sound: bool = False,
     project_name: str = "",
+    audio: str = "",
+    timings: str = "",
+    no_bgm: bool = False,
+    preview_sec: float = 0.0,
 ) -> int:
     if not skip_pull and (REPO_ROOT / ".git").is_dir():
         print(">>> [git] git pull --ff-only", flush=True)
@@ -190,8 +194,26 @@ def run_aura(
         avail = sorted(p.stem for p in (ENGINE_ROOT / "aura" / "films").glob("*.py"))
         raise FileNotFoundError(f"Film '{film}' not found. Available: {', '.join(avail)}")
 
+    # Auto-resolve default EP01 VO & timings paths when running ep01_rope
+    if film == "ep01_rope":
+        if not audio:
+            cand_a = "/content/drive/MyDrive/ep01_food_on_a_rope/audio/my_vo.wav"
+            if Path(cand_a).is_file():
+                audio = cand_a
+        if not timings:
+            cand_t = "/content/drive/MyDrive/ep01_food_on_a_rope/timings.json"
+            if Path(cand_t).is_file():
+                timings = cand_t
+        if audio:
+            no_bgm = True
+
     rt_enabled = final if raytracing is None else raytracing
     env = build_env(blender_bin=blender_bin, raytracing=rt_enabled, watermark=watermark)
+    if audio:
+        env["AURA_AUDIO_PATH"] = str(audio)
+    if timings:
+        env["AURA_TIMINGS_PATH"] = str(timings)
+
     proj = project_name or film
     out_dir = ENGINE_ROOT / "aura" / "out" / film
     frames_dir = out_dir / "frames"
@@ -206,27 +228,33 @@ def run_aura(
         if restored:
             print(f"[AURA] Restored {restored} cached frames from Drive -> {frames_dir}", flush=True)
 
-    if with_sound:
+    if with_sound and not no_bgm and not audio:
         rc = _stream_cmd([sys.executable, "-u", "aura/sound.py", film], ENGINE_ROOT, env, "sound")
         if rc != 0:
             print("[AURA] WARNING: sound step failed; continuing without generated audio.", flush=True)
 
+    max_frames_cap = int(round(preview_sec * 24)) if (preview_sec and preview_sec > 0) else 0
     print(
-        f"[AURA] film={film} res={res} samples={samples} part={part} "
-        f"raytracing={rt_enabled} watermark={watermark} drive_out={drive_dir}",
+        f"[AURA] film={film} res={res} samples={samples} part={part} raytracing={rt_enabled} "
+        f"preview_sec={preview_sec} no_bgm={no_bgm} watermark={watermark} "
+        f"audio={audio or 'NONE'} timings={timings or 'NONE'} drive_out={drive_dir}",
         flush=True,
     )
 
-    # Render in resumable chunks (--part 240)
+    # Render in resumable chunks (--part 240), capped cleanly when --preview-sec is set
     total_frames = None
     while True:
         before = len(list(frames_dir.glob("*.png")))
+        if max_frames_cap and before >= max_frames_cap:
+            print(f"[AURA] Preview cap reached ({before}/{max_frames_cap} frames).", flush=True)
+            break
+        chunk = min(part, max_frames_cap - before) if max_frames_cap else part
         cmd = [
             sys.executable, "-u", "aura/film.py",
             f"aura/films/{film}.py",
             "--res", res,
             "--samples", str(samples),
-            "--part", str(part),
+            "--part", str(chunk),
         ]
         rc = _stream_cmd(cmd, ENGINE_ROOT, env, f"render:{film}")
         now = len(list(frames_dir.glob("*.png")))
@@ -234,9 +262,10 @@ def run_aura(
         bake_p = out_dir / "bake.json"
         if total_frames is None and bake_p.is_file():
             try:
-                total_frames = len(json.loads(bake_p.read_text(encoding="utf-8")).get("frames", []))
+                baked_len = len(json.loads(bake_p.read_text(encoding="utf-8")).get("frames", []))
+                total_frames = min(baked_len, max_frames_cap) if max_frames_cap else baked_len
             except Exception:
-                total_frames = None
+                total_frames = max_frames_cap or None
 
         if drive_frames != frames_dir:
             pushed = _sync_dir(frames_dir, drive_frames)
@@ -252,19 +281,24 @@ def run_aura(
         if total_frames is not None and now >= total_frames:
             break
 
-    # Finish: lens + film_look + fx + captions + @SakuTtaa watermark -> MP4
-    final_mp4 = drive_dir / f"{proj}.mp4"
-    rc = _stream_cmd(
-        [
-            sys.executable, "-u", "aura/finish.py",
-            "finish", film,
-            "--watermark", watermark,
-            "--out", str(final_mp4),
-        ],
-        ENGINE_ROOT,
-        env,
-        "finish",
-    )
+    # Finish: lens + film_look + fx + 2-4 word karaoke subtitles + @SakuTtaa watermark -> MP4
+    suffix = f"_preview{int(round(preview_sec))}s" if (preview_sec and preview_sec > 0) else ""
+    final_mp4 = drive_dir / f"{proj}{suffix}.mp4"
+    finish_cmd = [
+        sys.executable, "-u", "aura/finish.py",
+        "finish", film,
+        "--watermark", watermark,
+        "--out", str(final_mp4),
+    ]
+    if audio:
+        finish_cmd += ["--audio", audio]
+    if timings:
+        finish_cmd += ["--timings", timings]
+    if no_bgm:
+        finish_cmd.append("--no-bgm")
+    if preview_sec and preview_sec > 0:
+        finish_cmd += ["--preview-sec", str(preview_sec)]
+    rc = _stream_cmd(finish_cmd, ENGINE_ROOT, env, "finish")
     if rc != 0:
         raise RuntimeError(f"aura/finish.py failed with exit={rc}")
 
@@ -289,6 +323,10 @@ def main() -> int:
     ap.add_argument("--raytracing", action="store_true", help="Force EEVEE raytracing ON")
     ap.add_argument("--no-raytracing", action="store_true", help="Force EEVEE raytracing OFF")
     ap.add_argument("--with-sound", action="store_true", help="Generate stereo audio bed via aura/sound.py")
+    ap.add_argument("--no-bgm", action="store_true", help="Disable Aura orchestra BGM (custom VO + SFX accents only)")
+    ap.add_argument("--audio", default="", help="Path to custom VO WAV/MP3 (e.g. my_vo.wav)")
+    ap.add_argument("--timings", default="", help="Path to timings.json for lip-sync & 2-4 word karaoke subtitles")
+    ap.add_argument("--preview-sec", type=float, default=0.0, help="Render only the first N seconds (e.g. 10 -> 240 frames)")
     ap.add_argument("--watermark", default="@SakuTtaa", help="Corner watermark text (default: @SakuTtaa)")
     ap.add_argument("--skip-pull", action="store_true", help="Skip git pull --ff-only")
     args = ap.parse_args()
@@ -310,6 +348,10 @@ def main() -> int:
         skip_pull=args.skip_pull,
         with_sound=args.with_sound,
         project_name=args.project_name,
+        audio=args.audio,
+        timings=args.timings,
+        no_bgm=args.no_bgm,
+        preview_sec=args.preview_sec,
     )
 
 

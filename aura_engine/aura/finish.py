@@ -206,45 +206,172 @@ def film_look(img, f):
     g = np.random.default_rng(f).normal(0, 3.2, (h, w, 1)).astype(np.float32); return np.clip(img.astype(np.float32) * _V[(h, w)] + g, 0, 255).astype(np.uint8)
 
 
+def load_karaoke_phrases(timings_path):
+    """Group timings.json words into crisp 2-4 word karaoke phrases."""
+    if not timings_path or not os.path.isfile(timings_path):
+        return []
+    import re
+    data = json.load(open(timings_path, encoding="utf-8"))
+    raw = list(data.get("words", []))
+    phrases, cur = [], []
+    for w in raw:
+        txt = str(w.get("word", "")).strip()
+        if not txt:
+            continue
+        ws = float(w.get("start", 0.0))
+        we = max(ws + 0.08, float(w.get("end", ws + 0.12)))
+        role = str(w.get("role", "NARRATOR"))
+        if cur:
+            pt, _, pe, pr = cur[-1]
+            if len(cur) >= 4 or role != pr or (ws - pe) > 0.32 or pt.rstrip().endswith((".", "!", "?", ",", ":", ";", "—")):
+                phrases.append(cur)
+                cur = []
+        cur.append((txt, ws, we, role))
+    if cur:
+        phrases.append(cur)
+    return phrases
+
+
+def _montserrat_font(px):
+    key = ("karaoke_m800", px)
+    if key not in _F:
+        p = os.path.join(ROOT, "assets", "fonts", "Montserrat-800.ttf")
+        if not os.path.isfile(p):
+            return font("bold", px)
+        _F[key] = ImageFont.truetype(p, px)
+    return _F[key]
+
+
+def draw_karaoke_caption(img, t, phrases):
+    """Render 2-4 word karaoke subtitles: white words + warm golden-orange (#FFB830) active word."""
+    active_ph = None
+    for ph in phrases:
+        if ph[0][1] - 0.04 <= t <= ph[-1][2] + 0.12:
+            active_ph = ph
+            break
+    if not active_ph:
+        return img
+    H, W = img.shape[:2]
+    t0 = active_ph[0][1]
+    pop_u = min(1.0, max(0.0, (t - t0) / 0.065))
+    scale = 1.08 - 0.08 * pop_u
+    ft = _montserrat_font(max(16, int(W * 0.068 * scale)))
+    words = [x[0] for x in active_ph]
+    # Find currently active spoken word index
+    act_idx = 0
+    for i, (_, ws, we, _) in enumerate(active_ph):
+        if t >= ws - 0.02:
+            act_idx = i
+    space_w = ft.getlength(" ")
+    widths = [ft.getlength(w) for w in words]
+    total_w = sum(widths) + space_w * max(0, len(words) - 1)
+    # Wrap to 2 lines if phrase is wider than 86% of frame
+    if total_w > W * 0.86 and len(words) >= 3:
+        mid = len(words) // 2
+        lines_idx = [list(range(0, mid)), list(range(mid, len(words)))]
+    else:
+        lines_idx = [list(range(len(words)))]
+    lh = int(ft.size * 1.18)
+    y_center = int(H * 0.68) - lh * (len(lines_idx) - 1) // 2
+    sw = max(2, int(W * 0.0055))
+    im = Image.fromarray(img[..., ::-1]).convert("RGBA")
+    ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(ov)
+    for row_i, idxs in enumerate(lines_idx):
+        rw = sum(widths[j] for j in idxs) + space_w * max(0, len(idxs) - 1)
+        x = (W - rw) * 0.5
+        y = y_center + row_i * lh
+        for j in idxs:
+            fill = (255, 184, 48, 255) if j == act_idx else (255, 255, 255, 255)  # #FFB830 active / white
+            d.text((x, y), words[j], font=ft, anchor="lm", fill=fill, stroke_width=sw, stroke_fill=(0, 0, 0, 235))
+            x += widths[j] + space_w
+    im.alpha_composite(ov)
+    return np.asarray(im.convert("RGB"))[..., ::-1].copy()
+
+
 def draw_watermark(img, text="@SakuTtaa"):
     """Subtle translucent corner watermark (default: @SakuTtaa)."""
     if not text:
         return img
     H, W = img.shape[:2]
-    ft = font("bold", max(12, int(W * 0.026)))
+    ft = _montserrat_font(max(12, int(W * 0.026)))
     im = Image.fromarray(img[..., ::-1]).convert("RGBA")
     ov = Image.new("RGBA", im.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     pad_x, pad_y = int(W * 0.035), int(H * 0.025)
     x, y = W - pad_x, H - pad_y
     d.text((x + 1, y + 2), text, font=ft, anchor="rd", fill=(0, 0, 0, 145))
-    d.text((x, y), text, font=ft, anchor="rd", fill=(255, 255, 255, 165))
+    d.text((x, y), text, font=ft, anchor="rd", fill=(255, 255, 255, 175))
     im.alpha_composite(ov)
     return np.asarray(im.convert("RGB"))[..., ::-1].copy()
 
 
-def picture(path, f, fps, A, caps, watermark="@SakuTtaa"):
+def picture(path, f, fps, A, caps, watermark="@SakuTtaa", karaoke=None):
     img = cv2.LUT(cv2.imread(path), np.uint8(255 * (np.arange(256) / 255) ** (1 / A.get("bright", 1.12)) + .5))
     img = lens(img) if A.get("lens", True) else img
-    img = caption(effects(film_look(img, f), f / fps, A.get("fx", []), f), f / fps, caps)
+    img = effects(film_look(img, f), f / fps, A.get("fx", []), f)
+    if karaoke:
+        img = draw_karaoke_caption(img, f / fps, karaoke)
+    else:
+        img = caption(img, f / fps, caps)
     return draw_watermark(img, watermark)
 
 
-def cmd_finish(clip, A, watermark="@SakuTtaa", out_mp4=None):
+def _mix_sfx_accents(base_audio, sfx_list, out_wav, dur_s):
+    """Mix lightweight SFX accents from assets/sfx/ onto an existing audio track (no BGM)."""
+    if not base_audio or not os.path.isfile(base_audio):
+        return None
+    if not sfx_list:
+        return base_audio
+    inputs = ["-i", base_audio]
+    fg = [f"[0:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=0:{dur_s:.3f}[a0]"]
+    labels = ["[a0]"]
+    idx = 1
+    for item in sfx_list:
+        sfx_p = os.path.join(ROOT, "assets", "sfx", f"{item['name']}.ogg")
+        if not os.path.isfile(sfx_p):
+            continue
+        at_ms = max(0, int(round(float(item.get("at", 0.0)) * 1000)))
+        gain = float(item.get("gain", 0.25))
+        if float(item.get("at", 0.0)) > dur_s:
+            continue
+        inputs += ["-i", sfx_p]
+        fg.append(f"[{idx}:a]aresample={SR},aformat=sample_fmts=fltp:channel_layouts=stereo,volume={gain:.3f},adelay={at_ms}|{at_ms}[s{idx}]")
+        labels.append(f"[s{idx}]")
+        idx += 1
+    if idx == 1:
+        return base_audio
+    fg.append(f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:normalize=0:dropout_transition=0,alimiter=limit=0.95[aout]")
+    subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex", ";".join(fg), "-map", "[aout]", "-t", f"{dur_s:.3f}", out_wav], check=True)
+    return out_wav
+
+
+def cmd_finish(clip, A, watermark="@SakuTtaa", out_mp4=None, timings_path=None, audio_path=None, no_bgm=False, preview_sec=0.0):
     from concurrent.futures import ThreadPoolExecutor
-    fps, fr, miss = raw_frames(clip); caps = parts(A) if A.get("_T") else []
+    fps, fr, miss = raw_frames(clip)
+    karaoke = load_karaoke_phrases(timings_path) if timings_path else []
+    caps = [] if karaoke else (parts(A) if A.get("_T") else [])
     for m in miss: print(m)
     if not fr: sys.exit("nothing drawn yet")
     od = os.path.join(clip, "finished"); os.makedirs(od, exist_ok=True)
     for p in glob.glob(os.path.join(od, "*.jpg")): os.remove(p)
-    ks = sorted(fr); font("bold", 20)
+    ks = sorted(fr)
+    if preview_sec and preview_sec > 0:
+        ks = ks[:max(1, int(round(preview_sec * fps)))]
+    font("bold", 20)
     with ThreadPoolExecutor(2) as ex:
-        list(ex.map(lambda q: cv2.imwrite(os.path.join(od, "%05d.jpg" % (q[0] + 1)), picture(fr[q[1]], q[1], fps, A, caps, watermark), [1, 97]), enumerate(ks)))
-    out = out_mp4 or os.path.join(clip, "film.mp4"); fw = os.path.join(clip, "audio", "film.wav")
+        list(ex.map(lambda q: cv2.imwrite(os.path.join(od, "%05d.jpg" % (q[0] + 1)), picture(fr[q[1]], q[1], fps, A, caps, watermark, karaoke=karaoke), [1, 97]), enumerate(ks)))
+    out = out_mp4 or os.path.join(clip, "film.mp4")
     dur = len(ks) / fps
+    fw = audio_path if (audio_path and os.path.isfile(audio_path)) else os.path.join(clip, "audio", "film.wav")
+    if not no_bgm and not audio_path:
+        au = fw if os.path.isfile(fw) else None
+    else:
+        mix_p = os.path.join(clip, "_mixed_vo_sfx.wav")
+        au = _mix_sfx_accents(fw, A.get("sfx_accents", A.get("sound", [])), mix_p, dur) if os.path.isfile(fw) else None
     cmd = ["ffmpeg", "-v", "error", "-y", "-framerate", str(fps), "-i", os.path.join(od, "%05d.jpg")]
-    if os.path.isfile(fw):
-        cmd += ["-i", fw, "-c:a", "aac", "-b:a", "192k"]
+    if au and os.path.isfile(au):
+        cmd += ["-i", au, "-c:a", "aac", "-b:a", "192k"]
     else:
         cmd += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-shortest", "-c:a", "aac", "-b:a", "128k"]
     cmd += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "17", "-preset", "medium", "-t", "%.3f" % dur, out]
@@ -254,14 +381,21 @@ def cmd_finish(clip, A, watermark="@SakuTtaa", out_mp4=None):
     for s in range(0, len(th), 36):
         c = th[s:s + 36] + [np.zeros_like(th[0])] * (-len(th[s:s + 36]) % 12)
         cv2.imwrite(os.path.join(clip, "sheet_%d.jpg" % (s // 36 + 1)), np.vstack([np.hstack(c[i:i + 12]) for i in range(0, len(c), 12)]), [1, 85])
-    print("done ->", out)
+    print(f"done -> {out} (dur={dur:.2f}s karaoke_phrases={len(karaoke)} watermark={watermark})")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(); ap.add_argument("cmd", choices=["finish", "still"]); ap.add_argument("film"); ap.add_argument("sec", nargs="?", type=float)
     ap.add_argument("--watermark", default=os.environ.get("AURA_WATERMARK", "@SakuTtaa"), help="Corner watermark text (default: @SakuTtaa)")
     ap.add_argument("--out", default="", help="Optional output MP4 path")
+    ap.add_argument("--timings", default=os.environ.get("AURA_TIMINGS_PATH", ""), help="Optional timings.json for 2-4 word karaoke subtitles")
+    ap.add_argument("--audio", default=os.environ.get("AURA_AUDIO_PATH", ""), help="Optional custom VO WAV/MP3 path")
+    ap.add_argument("--no-bgm", action="store_true", help="Use custom VO + SFX accents only (no orchestra BGM)")
+    ap.add_argument("--preview-sec", type=float, default=0.0, help="Limit finished MP4 to first N seconds")
     a = ap.parse_args(); A = load(a.film); clip = os.path.join(ROOT, "aura", "out", a.film)
-    if a.cmd == "finish": cmd_finish(clip, A, watermark=a.watermark, out_mp4=a.out or None)
+    if a.cmd == "finish":
+        cmd_finish(clip, A, watermark=a.watermark, out_mp4=a.out or None, timings_path=a.timings or None, audio_path=a.audio or None, no_bgm=bool(a.no_bgm), preview_sec=a.preview_sec)
     else:
-        fps, fr, _ = raw_frames(clip); f = int(round(a.sec * fps)); p = os.path.join(clip, "still_%.2f.jpg" % a.sec); cv2.imwrite(p, picture(fr[f], f, fps, A, parts(A) if A.get("_T") else [], watermark=a.watermark)); print(p)
+        fps, fr, _ = raw_frames(clip); f = int(round(a.sec * fps)); p = os.path.join(clip, "still_%.2f.jpg" % a.sec)
+        karaoke = load_karaoke_phrases(a.timings) if a.timings else []
+        cv2.imwrite(p, picture(fr[f], f, fps, A, [] if karaoke else (parts(A) if A.get("_T") else []), watermark=a.watermark, karaoke=karaoke)); print(p)

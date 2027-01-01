@@ -42,7 +42,7 @@ def problems(c):
     def col(what, v):
         if not (isinstance(v, str) and len(v) == 7 and v[0] == "#" and all(q in "0123456789abcdefABCDEF" for q in v[1:])): bad.append("%s must be a colour like #1f8a70, not %r" % (what, v))
     n = c["name"]
-    if not n.isidentifier() or n != n.lower() or "_" in n: bad.append("the name must be one small word without spaces, like 'kai'")
+    if not n.isidentifier() or n != n.lower(): bad.append("the name must be one small word without spaces, like 'kai'")
     if n in OLD: bad.append("'%s' is one of the example people. Take another name" % n)
     known = set(DEFAULT) | {"name", "about", "secret", "custom"}; bad += ["nobody knows the word '%s' in the card" % k for k in c if k not in known]
     for k, v in DEFAULT.items():

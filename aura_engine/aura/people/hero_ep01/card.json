@@ -1,0 +1,51 @@
+{
+ "name": "hero_ep01",
+ "about": "A tired 19-year-old student in a dark hoodie with subtle light trim. Messy dark hair, calm eyes, warms up and smiles by the finale.",
+ "secret": "He lived on noodles for two months and thought his upstairs neighbor was an eighty-year-old grandma.",
+ "role": "hero",
+ "size": 1.0,
+ "build": "slim",
+ "skin": "#f2cfb6",
+ "hair": {
+  "style": "messy_anime",
+  "color": "#1e2028",
+  "tips": "#353b4a"
+ },
+ "face": {
+  "eyes": "sharp",
+  "iris": "#3a4a6b",
+  "brows": "#1e2028"
+ },
+ "head": [],
+ "top": {
+  "type": "hoodie",
+  "color": "#232630",
+  "material": "cloth",
+  "inside": "#3a3f4e",
+  "trim": "#d8dde8",
+  "shirt": "#eceff5"
+ },
+ "arms": {
+  "sleeves": "long",
+  "gloves": "none",
+  "gloves_color": "#f2cfb6"
+ },
+ "legs": {
+  "type": "pants",
+  "color": "#1b1e26",
+  "boots": "sneakers",
+  "boots_color": "#d6dbe4"
+ },
+ "extras": [],
+ "aura": {
+  "color": "#64a8ff",
+  "light": "#e6f2ff",
+  "sign": "none"
+ },
+ "voice": {
+  "free": "am_puck",
+  "speed": 1.0,
+  "sound": "hero"
+ },
+ "emblem": null
+}
