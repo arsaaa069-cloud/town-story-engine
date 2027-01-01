@@ -1765,11 +1765,17 @@ def attach_hand_props(
             if pb is not None:
                 pb.rotation_mode = "XYZ"
                 pb.rotation_euler = (0.0, 0.0, 0.0)
+                track_axis = "TRACK_Y" if pb.bone.tail_local.z < pb.bone.head_local.z else "TRACK_NEGATIVE_Y"
                 con = pb.constraints.new("DAMPED_TRACK")
                 con.name = "ep01_hold_track"
                 con.target = emp
-                con.track_axis = "TRACK_Y"
-                con.influence = 1.0
+                con.track_axis = track_axis
+                con.influence = 0.55
+                print(
+                    f"[ARM_TRACK] {ckey}:{bn} axis={track_axis} "
+                    f"tail_local_z={pb.bone.tail_local.z:.3f} head_local_z={pb.bone.head_local.z:.3f}",
+                    flush=True,
+                )
 
         bpy.context.view_layer.update()
         char_fwd_w = (arm_o.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
@@ -1810,7 +1816,7 @@ def attach_hand_props(
         ch1.rotation_euler = (math.radians(12.0), math.radians(-18.0), 0.0)
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
-        _attach_arm_damped_track("girl", cup, half_w_x=0.082, y_off=0.0, z_off=-0.01)
+        _attach_arm_damped_track("girl", cup, half_w_x=0.24, y_off=0.0, z_off=-0.01)
         print(f"[PROP_POS:girl:ramen] ({pos.x:.2f}, {pos.y:.2f}, {pos.z:.2f})", flush=True)
 
     # 2) Hero holds cake box visibly in front of his chest + kraft grocery bag at right side (S13)
@@ -1840,7 +1846,7 @@ def attach_hand_props(
         gr2 = _make_part_child(bag, "held_bag_veg2", "cyl", (0.035, 0.01, 0.165), (0.020, 0.020, 0.085), leaf_m)
         chars["hero"]["attach_to_bone"](bag, "Torso")
         temp_objs.extend([bag, gr1, gr2])
-        _attach_arm_damped_track("hero", cake_box, half_w_x=0.155, y_off=0.0, z_off=-0.02)
+        _attach_arm_damped_track("hero", cake_box, half_w_x=0.24, y_off=0.0, z_off=-0.02)
         print(f"[PROP_POS:hero:cake_and_bag] cake=({c_pos.x:.2f},{c_pos.y:.2f},{c_pos.z:.2f}) bag=({b_pos.x:.2f},{b_pos.y:.2f},{b_pos.z:.2f})", flush=True)
 
     # 3) Hero holds warm ceramic bowl of rice & curry visibly in front of chest (S22_FB_BOT)
@@ -1861,7 +1867,7 @@ def attach_hand_props(
         ch.rotation_euler = (math.radians(52.0), math.radians(-18.0), 0.0)
         chars["hero"]["attach_to_bone"](bowl, "Torso")
         temp_objs.extend([bowl, rice, curry, ch])
-        _attach_arm_damped_track("hero", bowl, half_w_x=0.125, y_off=0.0, z_off=-0.01)
+        _attach_arm_damped_track("hero", bowl, half_w_x=0.24, y_off=0.0, z_off=-0.01)
         print(f"[PROP_POS:hero:meal_bowl] ({m_pos.x:.2f}, {m_pos.y:.2f}, {m_pos.z:.2f})", flush=True)
 
     return temp_objs
