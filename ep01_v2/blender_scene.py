@@ -1736,10 +1736,10 @@ def attach_hand_props(
             return mid + (rot @ Vector((0.0, y_fwd, z_off)))
         return _torso_front_pos(ckey, 0.0, -0.32 + y_fwd, 0.02 + z_off)
 
-    # 1) Girl holds crisp instant ramen cup right between both hands (pb.tail midpoint)
+    # 1) Girl holds crisp instant ramen cup visibly in front of her cream apron (S13 & S22_FB_TOP)
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
-        pos = _hands_midpoint("girl", frac=1.0, y_fwd=-0.02, z_off=0.04)
+        pos = _torso_front_pos("girl", 0.0, -0.25, 0.03)
         cup_m = make_bsdf_mat("held_ramen_cup_m", (0.98, 0.96, 0.92, 1.0), roughness=0.45)
         band_m = make_bsdf_mat("held_ramen_band_m", (0.92, 0.24, 0.16, 1.0), roughness=0.40)
         lid_m = make_bsdf_mat("held_ramen_lid_m", (0.98, 0.78, 0.22, 1.0), roughness=0.35)
@@ -1755,11 +1755,12 @@ def attach_hand_props(
         ch1.rotation_euler = (math.radians(12.0), math.radians(-18.0), 0.0)
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
+        print(f"[PROP_POS:girl:ramen] ({pos.x:.2f}, {pos.y:.2f}, {pos.z:.2f})", flush=True)
 
-    # 2) Hero holds cake box (exact pb.tail midpoint) + kraft grocery bag tucked beside right hip/arm
+    # 2) Hero holds cake box visibly in front of his chest + kraft grocery bag at right side (S13)
     h_spec = (shot_actors or {}).get("hero", {})
     if h_spec.get("hand_prop") == "cake_and_bag":
-        c_pos = _hands_midpoint("hero", frac=1.0, y_fwd=-0.02, z_off=0.04)
+        c_pos = _torso_front_pos("hero", -0.02, -0.30, 0.02)
         box_m = make_bsdf_mat("held_cake_box_m", (0.98, 0.96, 0.93, 1.0), roughness=0.48)
         rib_m = make_bsdf_mat("held_cake_rib_m", (0.90, 0.22, 0.34, 1.0), roughness=0.35)
         berry_m = make_bsdf_mat("held_cake_berry_m", (0.94, 0.16, 0.22, 1.0), roughness=0.28)
@@ -1772,9 +1773,8 @@ def attach_hand_props(
         chars["hero"]["attach_to_bone"](cake_box, "Torso")
         temp_objs.extend([cake_box, rx, ry, berry])
 
-        # Kraft paper grocery bag tucked snugly beside hero's right arm (viewer-left side, clear of girl!)
-        rot_h = Matrix.Rotation(chars["hero"]["arm"].rotation_euler.z, 3, "Z")
-        b_pos = c_pos + (rot_h @ Vector((-0.26, 0.04, -0.05)))
+        # Kraft paper grocery bag tucked snugly beside hero's right side (viewer-left, clear of girl!)
+        b_pos = _torso_front_pos("hero", -0.26, -0.22, -0.02)
         bag_m = make_bsdf_mat("held_bag_kraft_m", (0.76, 0.57, 0.36, 1.0), roughness=0.86)
         leaf_m = make_bsdf_mat("held_bag_green_m", (0.34, 0.72, 0.34, 1.0), roughness=0.62)
         bag = _make_beveled_box("held_grocery_bag", (0.20, 0.15, 0.28), bag_m, col, bevel=0.010)
@@ -1784,10 +1784,11 @@ def attach_hand_props(
         gr2 = _make_part_child(bag, "held_bag_veg2", "cyl", (0.035, 0.01, 0.165), (0.020, 0.020, 0.085), leaf_m)
         chars["hero"]["attach_to_bone"](bag, "Torso")
         temp_objs.extend([bag, gr1, gr2])
+        print(f"[PROP_POS:hero:cake_and_bag] cake=({c_pos.x:.2f},{c_pos.y:.2f},{c_pos.z:.2f}) bag=({b_pos.x:.2f},{b_pos.y:.2f},{b_pos.z:.2f})", flush=True)
 
-    # 3) Hero holds warm ceramic bowl of rice & curry cradled cleanly between both hands
+    # 3) Hero holds warm ceramic bowl of rice & curry visibly in front of chest (S22_FB_BOT)
     elif h_spec.get("hand_prop") == "meal_bowl":
-        m_pos = _hands_midpoint("hero", frac=1.0, y_fwd=-0.02, z_off=0.03)
+        m_pos = _torso_front_pos("hero", 0.0, -0.29, 0.04)
         bowl_m = make_bsdf_mat("held_bowl_m", (0.22, 0.24, 0.30, 1.0), roughness=0.38)
         rice_m = make_bsdf_mat("held_rice_m", (0.98, 0.96, 0.92, 1.0), roughness=0.72)
         curry_m = make_bsdf_mat("held_curry_m", (0.78, 0.44, 0.14, 1.0), roughness=0.34)
@@ -1803,6 +1804,7 @@ def attach_hand_props(
         ch.rotation_euler = (math.radians(52.0), math.radians(-18.0), 0.0)
         chars["hero"]["attach_to_bone"](bowl, "Torso")
         temp_objs.extend([bowl, rice, curry, ch])
+        print(f"[PROP_POS:hero:meal_bowl] ({m_pos.x:.2f}, {m_pos.y:.2f}, {m_pos.z:.2f})", flush=True)
 
     return temp_objs
 
