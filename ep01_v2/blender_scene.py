@@ -1492,6 +1492,26 @@ POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
 }
 
 
+# Roll-independent (fwd_deg, inward_deg) arm targets in character space (-Y forward, inward toward x=0).
+# Positive fwd_deg swings arm forward toward camera (-Y); positive inward_deg angles hand toward chest center.
+ARM_HOLD_ANGLES: dict[str, dict[str, tuple[float, float]]] = {
+    "hold_cake_and_bag": {"RightArm": (62.0, 22.0), "LeftArm": (62.0, 22.0)},
+    "hold_ramen_cup": {"RightArm": (58.0, 28.0), "LeftArm": (58.0, 28.0)},
+    "sit_eat_table": {"RightArm": (58.0, 24.0), "LeftArm": (58.0, 24.0)},
+}
+
+
+def _arm_euler_fwd_in(pb: bpy.types.PoseBone, bn: str, fwd_deg: float, inward_deg: float) -> Euler:
+    """Compute exact bone-local Euler rotation pointing arm forward (-Y) & inward toward torso center."""
+    d_fwd = math.radians(fwd_deg)
+    d_in = math.radians(inward_deg)
+    # RightArm is at -X (inward is +X); LeftArm is at +X (inward is -X)
+    s_in = 1.0 if bn == "RightArm" else -1.0
+    dir_char = Vector((s_in * math.sin(d_in), -math.sin(d_fwd), -math.cos(d_fwd) * math.cos(d_in))).normalized()
+    dir_bone = (pb.bone.matrix_local.to_3x3().inverted() @ dir_char).normalized()
+    return Vector((0.0, 1.0, 0.0)).rotation_difference(dir_bone).to_euler("XYZ")
+
+
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
     """BEZIER idle breath + expressive pose + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
     arm = char["arm"]
@@ -1509,6 +1529,8 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
             pose_name = "hold_cake_and_bag"
         elif hp == "ramen":
             pose_name = "hold_ramen_cup"
+        elif hp == "meal_bowl":
+            pose_name = "sit_eat_table"
         else:
             pose_name = "relaxed"
     pose_def = POSE_LIBRARY.get(pose_name, POSE_LIBRARY["relaxed"])
@@ -1539,18 +1561,30 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
     torso_pb.keyframe_insert("rotation_euler", frame=f1)
 
-    # Expressive arm poses (avoid stiff toy-soldier straight-down arms!)
+    # Expressive arm poses (roll-independent exact forward+inward cradling for hold poses!)
+    hold_cfg = ARM_HOLD_ANGLES.get(pose_name)
     for bn in ("RightArm", "LeftArm"):
         pb = arm.pose.bones.get(bn)
         if pb is not None and bn in pose_def:
             pb.rotation_mode = "XYZ"
-            a_base = tuple(math.radians(v) for v in pose_def[bn])
-            pb.rotation_euler = a_base
-            pb.keyframe_insert("rotation_euler", frame=f0)
-            pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
-            pb.keyframe_insert("rotation_euler", frame=f_sh)
-            pb.rotation_euler = a_base
-            pb.keyframe_insert("rotation_euler", frame=f1)
+            if hold_cfg and bn in hold_cfg:
+                fwd_d, in_d = hold_cfg[bn]
+                e0 = _arm_euler_fwd_in(pb, bn, fwd_d, in_d)
+                e1 = _arm_euler_fwd_in(pb, bn, fwd_d + 1.5, in_d)
+                pb.rotation_euler = e0
+                pb.keyframe_insert("rotation_euler", frame=f0)
+                pb.rotation_euler = e1
+                pb.keyframe_insert("rotation_euler", frame=f_sh)
+                pb.rotation_euler = e0
+                pb.keyframe_insert("rotation_euler", frame=f1)
+            else:
+                a_base = tuple(math.radians(v) for v in pose_def[bn])
+                pb.rotation_euler = a_base
+                pb.keyframe_insert("rotation_euler", frame=f0)
+                pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
+                pb.keyframe_insert("rotation_euler", frame=f_sh)
+                pb.rotation_euler = a_base
+                pb.keyframe_insert("rotation_euler", frame=f1)
 
     if arm.animation_data and arm.animation_data.action:
         for fc in arm.animation_data.action.fcurves:
@@ -1706,10 +1740,26 @@ def attach_hand_props(
         o.matrix_parent_inverse = parent.matrix_world.inverted()
         return o
 
-    # 1) Girl holds crisp instant ramen cup right in front of her cream apron (visible in S13 & S22_FB_TOP!)
+    def _hands_midpoint(ckey: str, frac: float = 0.82, y_fwd: float = 0.0, z_off: float = 0.0) -> Vector:
+        bpy.context.view_layer.update()
+        arm = chars[ckey]["arm"]
+        pts = []
+        for bn in ("RightArm", "LeftArm"):
+            pb = arm.pose.bones.get(bn)
+            if pb is not None:
+                p_local = pb.head.lerp(pb.tail, frac)
+                pts.append(arm.matrix_world @ p_local)
+        if pts:
+            mid = sum(pts, Vector((0.0, 0.0, 0.0))) / float(len(pts))
+            yaw = arm.rotation_euler.z
+            rot = Matrix.Rotation(yaw, 3, "Z")
+            return mid + (rot @ Vector((0.0, y_fwd, z_off)))
+        return _torso_front_pos(ckey, 0.0, -0.32 + y_fwd, 0.02 + z_off)
+
+    # 1) Girl holds crisp instant ramen cup right between both hands in front of her apron
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
-        pos = _torso_front_pos("girl", 0.0, -0.25, 0.03)
+        pos = _hands_midpoint("girl", frac=0.80, y_fwd=0.02, z_off=0.02)
         cup_m = make_bsdf_mat("held_ramen_cup_m", (0.98, 0.96, 0.92, 1.0), roughness=0.45)
         band_m = make_bsdf_mat("held_ramen_band_m", (0.92, 0.24, 0.16, 1.0), roughness=0.40)
         lid_m = make_bsdf_mat("held_ramen_lid_m", (0.98, 0.78, 0.22, 1.0), roughness=0.35)
@@ -1726,25 +1776,25 @@ def attach_hand_props(
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
 
-    # 2) Hero holds cake box (with red ribbon + cream/strawberry top) + kraft grocery bag with greens
+    # 2) Hero holds cake box (right between both hands!) + kraft grocery bag tucked beside right hip/arm
     h_spec = (shot_actors or {}).get("hero", {})
     if h_spec.get("hand_prop") == "cake_and_bag":
-        # Cake box right in front of hero's chest/stomach
-        c_pos = _torso_front_pos("hero", -0.02, -0.30, 0.01)
+        c_pos = _hands_midpoint("hero", frac=0.82, y_fwd=0.01, z_off=0.01)
         box_m = make_bsdf_mat("held_cake_box_m", (0.98, 0.96, 0.93, 1.0), roughness=0.48)
         rib_m = make_bsdf_mat("held_cake_rib_m", (0.90, 0.22, 0.34, 1.0), roughness=0.35)
         berry_m = make_bsdf_mat("held_cake_berry_m", (0.94, 0.16, 0.22, 1.0), roughness=0.28)
-        cake_box = _make_beveled_box("held_cake_box", (0.28, 0.25, 0.14), box_m, col, bevel=0.012)
+        cake_box = _make_beveled_box("held_cake_box", (0.30, 0.24, 0.14), box_m, col, bevel=0.012)
         cake_box.location = c_pos
         cake_box.rotation_euler = (0.0, 0.0, chars["hero"]["arm"].rotation_euler.z)
-        rx = _make_part_child(cake_box, "held_cake_rib_x", "box", (0.0, 0.0, 0.005), (0.29, 0.032, 0.148), rib_m, bevel=0.003)
-        ry = _make_part_child(cake_box, "held_cake_rib_y", "box", (0.0, 0.0, 0.005), (0.032, 0.26, 0.148), rib_m, bevel=0.003)
+        rx = _make_part_child(cake_box, "held_cake_rib_x", "box", (0.0, 0.0, 0.005), (0.31, 0.032, 0.148), rib_m, bevel=0.003)
+        ry = _make_part_child(cake_box, "held_cake_rib_y", "box", (0.0, 0.0, 0.005), (0.032, 0.25, 0.148), rib_m, bevel=0.003)
         berry = _make_part_child(cake_box, "held_cake_berry", "sphere", (0.0, -0.02, 0.095), (0.036, 1.0, 1.05), berry_m)
         chars["hero"]["attach_to_bone"](cake_box, "Torso")
         temp_objs.extend([cake_box, rx, ry, berry])
 
-        # Kraft paper grocery bag cleanly beside hero's right side (never blocking girl!)
-        b_pos = _torso_front_pos("hero", -0.25, -0.22, -0.02)
+        # Kraft paper grocery bag tucked snugly beside hero's right arm (viewer-left side, clear of girl!)
+        rot_h = Matrix.Rotation(chars["hero"]["arm"].rotation_euler.z, 3, "Z")
+        b_pos = c_pos + (rot_h @ Vector((-0.26, 0.04, -0.06)))
         bag_m = make_bsdf_mat("held_bag_kraft_m", (0.76, 0.57, 0.36, 1.0), roughness=0.86)
         leaf_m = make_bsdf_mat("held_bag_green_m", (0.34, 0.72, 0.34, 1.0), roughness=0.62)
         bag = _make_beveled_box("held_grocery_bag", (0.20, 0.15, 0.28), bag_m, col, bevel=0.010)
@@ -1755,20 +1805,20 @@ def attach_hand_props(
         chars["hero"]["attach_to_bone"](bag, "Torso")
         temp_objs.extend([bag, gr1, gr2])
 
-    # 3) Hero holds warm ceramic bowl of rice & curry (S22_FB_BOT / sit_eat_table)
+    # 3) Hero holds warm ceramic bowl of rice & curry cradled cleanly between both hands
     elif h_spec.get("hand_prop") == "meal_bowl":
-        m_pos = _torso_front_pos("hero", 0.0, -0.29, 0.04)
+        m_pos = _hands_midpoint("hero", frac=0.82, y_fwd=0.01, z_off=0.02)
         bowl_m = make_bsdf_mat("held_bowl_m", (0.22, 0.24, 0.30, 1.0), roughness=0.38)
         rice_m = make_bsdf_mat("held_rice_m", (0.98, 0.96, 0.92, 1.0), roughness=0.72)
         curry_m = make_bsdf_mat("held_curry_m", (0.78, 0.44, 0.14, 1.0), roughness=0.34)
         chop_m = make_bsdf_mat("held_meal_chop_m", (0.78, 0.58, 0.36, 1.0), roughness=0.65)
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.115, depth=0.092, location=m_pos)
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.118, depth=0.094, location=m_pos)
         bowl = bpy.context.active_object
         bowl.name = "held_meal_bowl"
         bowl.data.materials.append(bowl_m)
         _link_only(bowl, col)
-        rice = _make_part_child(bowl, "held_meal_rice", "cyl", (-0.022, 0.0, 0.048), (0.092, 0.092, 0.020), rice_m)
-        curry = _make_part_child(bowl, "held_meal_curry", "cyl", (0.028, 0.0, 0.050), (0.072, 0.072, 0.018), curry_m)
+        rice = _make_part_child(bowl, "held_meal_rice", "cyl", (-0.022, 0.0, 0.048), (0.094, 0.094, 0.020), rice_m)
+        curry = _make_part_child(bowl, "held_meal_curry", "cyl", (0.028, 0.0, 0.050), (0.074, 0.074, 0.018), curry_m)
         ch = _make_part_child(bowl, "held_meal_chop", "box", (0.045, -0.02, 0.088), (0.010, 0.010, 0.15), chop_m, bevel=0.002)
         ch.rotation_euler = (math.radians(52.0), math.radians(-18.0), 0.0)
         chars["hero"]["attach_to_bone"](bowl, "Torso")
