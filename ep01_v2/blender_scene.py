@@ -966,7 +966,7 @@ def build_r6_character(
         _attach_to_bone(obj, bone_name)
         return obj
 
-    _place_part("Torso", "Torso", shirt_mat, shirt_uv_part="Torso")
+    torso = _place_part("Torso", "Torso", shirt_mat, shirt_uv_part="Torso")
     head = _place_part("Head", "Head", head_mat, shirt_uv_part=None)
     if char_key == "girl":
         # Sculpt ONLY girl's Head into a compact, softly tapered Roblox Woman / Female R15-style head
@@ -1002,19 +1002,33 @@ def build_r6_character(
         _nmn, _nmx = _mesh_world_bbox([head])
         _nsz = _nmx - _nmn
         print(f"[GIRL_WOMAN_HEAD] size=({_nsz.x:.3f}, {_nsz.y:.3f}, {_nsz.z:.3f})m z=[{_nmn.z:.3f}..{_nmx.z:.3f}]")
-    _place_part("Left Arm", "LeftArm", shirt_mat, shirt_uv_part="LeftArm")
-    _place_part("Right Arm", "RightArm", shirt_mat, shirt_uv_part="RightArm")
-    _place_part("Left Leg", "LeftLeg", pants_mat, shirt_uv_part=None)
-    _place_part("Right Leg", "RightLeg", pants_mat, shirt_uv_part=None)
+    l_arm = _place_part("Left Arm", "LeftArm", shirt_mat, shirt_uv_part="LeftArm")
+    r_arm = _place_part("Right Arm", "RightArm", shirt_mat, shirt_uv_part="RightArm")
+    l_leg = _place_part("Left Leg", "LeftLeg", pants_mat, shirt_uv_part=None)
+    r_leg = _place_part("Right Leg", "RightLeg", pants_mat, shirt_uv_part=None)
+
+    # Slim ONLY girl's body width (X) by ~9% (arms & legs shifted inward identically -> zero shoulder gap!)
+    # Depth (Y) and height (Z) stay untouched so hoodie curls rest naturally and feet stay flush on Z=0.00.
+    body_sx = 0.91 if char_key == "girl" else 1.0
+    if body_sx != 1.0:
+        bpy.context.view_layer.update()
+        for part_obj in (torso, l_arm, r_arm, l_leg, r_leg):
+            pmw = part_obj.matrix_world.copy()
+            # Uniformly compress X around character center (x=0) so shoulders & hips stay flush with ZERO gap
+            sx_mat = Matrix.Diagonal((body_sx, 1.0, 1.0, 1.0))
+            part_obj.matrix_world = sx_mat @ pmw
+        bpy.context.view_layer.update()
+        print(f"[GIRL_BODY_SLIM] scale_x={body_sx:.2f} (torso/arms/legs only; head, Y-depth, Z-height & hair untouched)")
 
     # Clean simple low-top sneakers seated flush on Z=0.00 over bottom of R6 legs
-    leg_w = 1.0 * stud_to_m
+    leg_w = 1.0 * stud_to_m * body_sx
     leg_d = 1.0 * stud_to_m
     sole_h = 0.11 * stud_to_m
     upper_h = 0.18 * stud_to_m
     for rbx_name, bone_name in (("Left Leg", "LeftLeg"), ("Right Leg", "RightLeg")):
         cx, _cy, cz = parts_data[rbx_name]["center"]
         lx, ly, _ = _pt(cx, -3.0, cz)
+        lx *= body_sx
         sole = _make_beveled_box(f"{char_key}_{bone_name}_Sole", (leg_w * 1.02, leg_d * 1.14, sole_h), shoe_sole_mat, col, bevel=0.008 * stud_to_m * 3.0)
         sole.location = (lx, ly - 0.07 * stud_to_m, sole_h * 0.5)
         _attach_to_bone(sole, bone_name)
