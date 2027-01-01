@@ -1526,26 +1526,49 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     head_pb.rotation_mode = "XYZ"
     torso_pb.rotation_mode = "XYZ"
 
-    # Lag order: pupils (+0) -> head (+5) -> shoulders (+10)
+    # Lag order: pupils (+0) -> head (+5) -> shoulders (+10), plus continuous living breathing & head turns
     f_head = min(f1, f0 + 5)
     f_sh = min(f1, f0 + 10)
     head_tilt = math.radians(float(spec.get("look_dx", 0.0)) * 9.0)
     head_nod = math.radians(float(spec.get("look_dy", 0.0)) * 11.0)
     h_base = tuple(math.radians(v) for v in pose_def["Head"])
     t_base = tuple(math.radians(v) for v in pose_def["Torso"])
+    base_loc = Vector(spec["pos"])
+    phase = 0.0 if char["key"] == "hero" else 1.7
 
-    head_pb.rotation_euler = h_base
-    head_pb.keyframe_insert("rotation_euler", frame=f0)
-    head_pb.rotation_euler = (h_base[0] + head_nod, h_base[1], h_base[2] + head_tilt)
-    head_pb.keyframe_insert("rotation_euler", frame=f_head)
+    total_f = max(1, f1 - f0)
+    breath_step = max(2, min(8, total_f // 10))
+    breath_frames = sorted(set(list(range(f0, f1 + 1, breath_step)) + [f0, f_head, f_sh, f1]))
+    for fr in breath_frames:
+        t_sec = (fr - f0) / float(config.FPS)
+        breath = math.sin(t_sec * 1.95 + phase)
+        sway = math.sin(t_sec * 1.15 + phase * 0.7)
+        lag_u = min(1.0, max(0.0, (fr - f0) / float(max(1, f_head - f0))))
+        lag_u = lag_u * lag_u * (3.0 - 2.0 * lag_u)
+        sh_u = min(1.0, max(0.0, (fr - f0) / float(max(1, f_sh - f0))))
+        sh_u = sh_u * sh_u * (3.0 - 2.0 * sh_u)
 
-    # Idle breathing on torso layered on top of named pose
-    torso_pb.rotation_euler = t_base
-    torso_pb.keyframe_insert("rotation_euler", frame=f0)
-    torso_pb.rotation_euler = (t_base[0] + math.radians(2.0), t_base[1], t_base[2] + head_tilt * 0.35)
-    torso_pb.keyframe_insert("rotation_euler", frame=f_sh)
-    torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
-    torso_pb.keyframe_insert("rotation_euler", frame=f1)
+        # Subtle living head drift (1.5-3.2 deg)
+        h_yaw_d = math.radians(2.4) * sway
+        h_pitch_d = math.radians(1.6) * breath
+        h_roll_d = math.radians(1.3) * math.sin(t_sec * 0.85 + phase + 0.6)
+        head_pb.rotation_euler = (
+            h_base[0] + head_nod * lag_u + h_pitch_d,
+            h_base[1] + h_roll_d,
+            h_base[2] + head_tilt * lag_u + h_yaw_d,
+        )
+        head_pb.keyframe_insert("rotation_euler", frame=fr)
+
+        # Gentle torso breath + subtle vertical chest rise
+        torso_pb.rotation_euler = (
+            t_base[0] + math.radians(1.2) * (0.5 + 0.5 * breath) + math.radians(0.8) * sh_u,
+            t_base[1] + math.radians(0.6) * sway,
+            t_base[2] + head_tilt * 0.30 * sh_u + math.radians(1.1) * sway,
+        )
+        torso_pb.keyframe_insert("rotation_euler", frame=fr)
+
+        arm.location = base_loc + Vector((0.0, 0.0, 0.008 * (0.5 + 0.5 * breath)))
+        arm.keyframe_insert("location", frame=fr)
 
     # Remove stale DAMPED_TRACK hold constraints before setting pose
     for bn in ("RightArm", "LeftArm"):
@@ -2879,13 +2902,17 @@ def run_gate_3(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
 
 
 def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> None:
-    """Gate 4: Render shot segments to Google Drive with checkpointing & RENDER_ONLY_SEGS."""
+    """Gate 4: Render shot segments to local SSD (/tmp/ep01_render), bulk-copy to Drive, live frame progress."""
+    import shutil
+
     sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
     config.SEGS_DIR.mkdir(parents=True, exist_ok=True)
+    local_root = Path("/tmp/ep01_render")
+    local_root.mkdir(parents=True, exist_ok=True)
     all_shots = sb["shots"]
     done_n = sum(1 for sh in all_shots if (config.SEGS_DIR / sh["id"] / "_DONE").is_file())
-    print(f"[RESUME] {done_n}/{len(all_shots)} shots already rendered on Drive (skipping completed unless --only-segs).")
-    for shot in all_shots:
+    print(f"[RESUME] {done_n}/{len(all_shots)} shots already rendered on Drive (skipping completed unless --only-segs).", flush=True)
+    for shot_idx, shot in enumerate(all_shots):
         sid = shot["id"]
         if only_segs and sid not in only_segs:
             continue
@@ -2893,12 +2920,14 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         seg_dir.mkdir(parents=True, exist_ok=True)
         done_marker = seg_dir / "_DONE"
         if done_marker.is_file() and not only_segs:
-            print(f"[SKIP] {sid} already rendered on Drive.")
+            print(f"[SKIP] {sid} already rendered on Drive.", flush=True)
             continue
 
         chars, props, col_fx = _build_base_scene(shot["location"], manifest)
         n_frames = max(6, int(round(shot["duration"] * config.FPS)))
-        _apply_act_lighting_mood(str(shot.get("lighting_mood", "gate1_warm_bright")))
+        mood = str(shot.get("lighting_mood", "gate1_warm_bright"))
+        stype = str(shot.get("shot_type", ""))
+        _apply_act_lighting_mood(mood)
         apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=n_frames)
         bpy.context.scene.frame_start = 1
         bpy.context.scene.frame_end = n_frames
@@ -2915,26 +2944,46 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         cam = create_camera(
             shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
             focus_obj=_pick_focus_obj(chars, shot),
-            shot_type=str(shot.get("shot_type", "")),
+            shot_type=stype,
         )
-        # Smooth BEZIER slow push-in
         p0 = Vector(shot["cam_pos"])
         tgt = Vector(shot["cam_target"])
-        fwd = (tgt - p0).normalized()
-        cam.location = p0
-        cam.keyframe_insert("location", frame=1)
-        cam.location = p0 + fwd * float(shot.get("push_in_m", 0.0))
-        cam.keyframe_insert("location", frame=n_frames)
-        apply_handheld_sway(cam, 1, n_frames, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
-        if cam.animation_data and cam.animation_data.action:
-            for fc in cam.animation_data.action.fcurves:
-                for kp in fc.keyframe_points:
-                    kp.interpolation = "BEZIER"
+        animate_cinematic_camera(
+            cam, p0, tgt, 1, n_frames,
+            shot_type=stype, seg_id=sid, shot_idx=shot_idx,
+            base_push_in=float(shot.get("push_in_m", 0.0)),
+        )
+        spawn_atmospheric_particles(cam, tgt, mood, 1, n_frames, col_fx)
 
-        bpy.context.scene.render.filepath = str(seg_dir / "f_")
-        bpy.ops.render.render(animation=True)
+        # Render to fast local SSD first, then bulk-copy to Drive (lossless, zero quality drop!)
+        local_dir = local_root / sid
+        if local_dir.exists():
+            shutil.rmtree(local_dir, ignore_errors=True)
+        local_dir.mkdir(parents=True, exist_ok=True)
+
+        state = {"count": 0}
+
+        def _on_render_post(_scene, _depsgraph=None):
+            state["count"] += 1
+            fr_cur = bpy.context.scene.frame_current
+            print(f"[SEG {sid}] frame {state['count']}/{n_frames} (f={fr_cur})", flush=True)
+
+        bpy.app.handlers.render_post.append(_on_render_post)
+        try:
+            bpy.context.scene.render.filepath = str(local_dir / "f_")
+            bpy.ops.render.render(animation=True)
+        finally:
+            if _on_render_post in bpy.app.handlers.render_post:
+                bpy.app.handlers.render_post.remove(_on_render_post)
+
+        # Bulk-copy completed shot frames from SSD to Google Drive and mark _DONE
+        copied = 0
+        for png in sorted(local_dir.glob("*.png")):
+            shutil.copy2(png, seg_dir / png.name)
+            copied += 1
+        shutil.rmtree(local_dir, ignore_errors=True)
         done_marker.write_text(f"{n_frames}\n", encoding="utf-8")
-        print(f"[GATE 4] Finished {sid} ({n_frames} frames) -> {seg_dir}")
+        print(f"[GATE 4] Finished {sid} ({copied}/{n_frames} frames via SSD) -> {seg_dir}", flush=True)
 
 
 def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
@@ -3232,6 +3281,204 @@ def apply_handheld_sway(
         ), "XYZ")
         cam_obj.keyframe_insert(data_path="location", frame=fr)
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
+
+
+def animate_cinematic_camera(
+    cam_obj: bpy.types.Object,
+    p0: Vector,
+    tgt: Vector,
+    f0: int,
+    f1: int,
+    shot_type: str = "",
+    seg_id: str = "",
+    shot_idx: int = 0,
+    base_push_in: float = 0.0,
+) -> None:
+    """Tsumazi-style living camera:
+    - Alternating push-in (8-12%) or lateral parallax truck/orbit (0.18-0.30m)
+    - Energetic ease-out fly-in over the first 10-12 frames
+    - Organic handheld drift (+-0.018m X/Z, +-0.35 deg roll)
+    - 4-6 frame impact micro-shake on S01, door 4B (S11/S12), and fridge reveal (S18/S19)
+    - Calm slow 6% push-in on macro_insert / pov_* so text stays razor sharp
+    """
+    if cam_obj is None or f1 <= f0:
+        return
+    st = (shot_type or "").lower()
+    is_macro = st == "macro_insert" or st.startswith("pov_")
+    vec_to_tgt = tgt - p0
+    dist = max(0.35, vec_to_tgt.length)
+    fwd = vec_to_tgt.normalized()
+    right = fwd.cross(Vector((0.0, 0.0, 1.0)))
+    right = right.normalized() if right.length > 1e-5 else Vector((1.0, 0.0, 0.0))
+
+    if is_macro:
+        move_mode = "macro_push"
+        push_dist = max(float(base_push_in), dist * 0.06)
+        truck_dist = 0.0
+        drift_loc = 0.002
+        drift_roll_deg = 0.06
+    elif shot_idx % 2 == 0:
+        move_mode = "push_in"
+        push_dist = max(float(base_push_in), dist * 0.10)
+        truck_dist = (0.06 if (shot_idx // 2) % 2 == 0 else -0.06)
+        drift_loc = 0.018
+        drift_roll_deg = 0.35
+    else:
+        move_mode = "parallax_truck"
+        push_dist = max(float(base_push_in), dist * 0.05)
+        truck_dist = 0.22 if (shot_idx // 2) % 2 == 0 else -0.22
+        drift_loc = 0.018
+        drift_roll_deg = 0.35
+
+    impact_start = None
+    if seg_id == "S01":
+        impact_start = f0 + 4
+    elif seg_id in ("S11", "S12", "S18", "S19"):
+        impact_start = f0 + 2
+
+    total = max(1, f1 - f0)
+    step = max(2, total // 20)
+    frames_set = set(range(f0, f1 + 1, step))
+    frames_set.update(range(f0, min(f1, f0 + 12) + 1, 2))
+    if impact_start is not None:
+        frames_set.update(range(impact_start, min(f1, impact_start + 6) + 1))
+    frames_set.update((f0, f1))
+    frames = sorted(frames_set)
+
+    for fr in frames:
+        u = (fr - f0) / float(total)
+        # Energetic ease-out fly-in over the first ~10-12 frames blended with smooth progression
+        eased = 1.0 - (1.0 - u) ** 2.15
+        # Smooth loop damping only on very start of S01 and very end of S27
+        loop_env = 1.0
+        if seg_id == "S01":
+            lu = min(1.0, u / 0.18)
+            loop_env = lu * lu * (3.0 - 2.0 * lu)
+        elif seg_id == "S27":
+            lu = min(1.0, (1.0 - u) / 0.22)
+            loop_env = lu * lu * (3.0 - 2.0 * lu)
+
+        t = fr / float(config.FPS)
+        sx = (math.sin(t * 1.73 + shot_idx) * 0.62 + math.sin(t * 3.91 + 0.8) * 0.38) * loop_env
+        sz = (math.sin(t * 1.37 + 1.9 + shot_idx) * 0.68 + math.sin(t * 3.17 + 0.3) * 0.32) * loop_env
+        sr = (math.sin(t * 1.11 + 2.4 + shot_idx) * 0.70 + math.sin(t * 2.83 + 1.1) * 0.30) * loop_env
+
+        shake_x = 0.0
+        shake_z = 0.0
+        shake_r = 0.0
+        if impact_start is not None and impact_start <= fr <= impact_start + 5:
+            k = fr - impact_start
+            decay = (1.0 - k / 6.0) ** 1.4
+            sgn = 1.0 if k % 2 == 0 else -1.0
+            shake_x = sgn * 0.015 * decay
+            shake_z = -sgn * 0.012 * decay
+            shake_r = math.radians(0.42 * sgn * decay)
+
+        cam_pos = (
+            p0
+            + fwd * (push_dist * eased)
+            + right * (truck_dist * eased + sx * drift_loc + shake_x)
+            + Vector((0.0, 0.0, sz * drift_loc + shake_z))
+        )
+        look_tgt = tgt + right * (sx * drift_loc * 0.35) + Vector((0.0, 0.0, sz * drift_loc * 0.35))
+        base_rot = (look_tgt - cam_pos).to_track_quat("-Z", "Y").to_euler("XYZ")
+        cam_obj.location = cam_pos
+        cam_obj.rotation_euler = Euler((base_rot.x, base_rot.y + math.radians(drift_roll_deg) * sr + shake_r, base_rot.z), "XYZ")
+        cam_obj.keyframe_insert(data_path="location", frame=fr)
+        cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
+
+    if cam_obj.animation_data and cam_obj.animation_data.action:
+        for fc in cam_obj.animation_data.action.fcurves:
+            for kp in fc.keyframe_points:
+                kp.interpolation = "BEZIER"
+    print(f"[CAM_DYN] {seg_id} mode={move_mode} push={push_dist:.2f}m truck={truck_dist:+.2f}m impact={impact_start}", flush=True)
+
+
+def spawn_atmospheric_particles(
+    cam_obj: bpy.types.Object,
+    tgt: Vector,
+    mood: str,
+    f0: int,
+    f1: int,
+    col: bpy.types.Collection,
+) -> list[bpy.types.Object]:
+    """Spawn lightweight semi-transparent 'living air' particles in front of camera.
+    - Night moods: slanted cool rain streaks / night motes drifting diagonally downward.
+    - Warm/day moods: soft slowly drifting warm dust motes.
+    """
+    import random
+
+    for old in list(bpy.data.objects):
+        if old.name.startswith("ep01_atmo_"):
+            bpy.data.objects.remove(old, do_unlink=True)
+
+    is_night = mood in ("cool_night_one_side", "split_warm_bedroom")
+    count = 20 if is_night else 16
+    rng = random.Random(42 + (1 if is_night else 2))
+
+    fwd = (tgt - cam_obj.location).normalized()
+    right = fwd.cross(Vector((0.0, 0.0, 1.0)))
+    right = right.normalized() if right.length > 1e-5 else Vector((1.0, 0.0, 0.0))
+    up = right.cross(fwd).normalized()
+
+    mat_name = "ep01_atmo_night_m" if is_night else "ep01_atmo_dust_m"
+    mat = bpy.data.materials.get(mat_name)
+    if mat is None:
+        mat = bpy.data.materials.new(mat_name)
+        mat.use_nodes = True
+        nt = mat.node_tree
+        nt.nodes.clear()
+        out = nt.nodes.new("ShaderNodeOutputMaterial")
+        bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+        if is_night:
+            col_rgba = (0.72, 0.84, 1.0, 1.0)
+            em_str = 1.4
+            alpha_v = 0.24
+        else:
+            col_rgba = (1.0, 0.94, 0.78, 1.0)
+            em_str = 1.2
+            alpha_v = 0.20
+        bsdf.inputs["Base Color"].default_value = col_rgba
+        if "Emission Color" in bsdf.inputs:
+            bsdf.inputs["Emission Color"].default_value = col_rgba
+        if "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = em_str
+        bsdf.inputs["Alpha"].default_value = alpha_v
+        nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    created: list[bpy.types.Object] = []
+    dur_s = max(0.5, (f1 - f0) / float(config.FPS))
+    for i in range(count):
+        d = rng.uniform(1.05, 3.6)
+        ox = rng.uniform(-0.85, 0.85) * (d * 0.65)
+        oz = rng.uniform(-0.95, 1.05) * (d * 0.75)
+        p_start = cam_obj.location + fwd * d + right * ox + up * oz
+        if is_night:
+            bpy.ops.mesh.primitive_plane_add(size=1.0, location=p_start)
+            obj = bpy.context.active_object
+            obj.scale = (0.004, 0.085, 1.0)
+            obj.rotation_euler = (cam_obj.location - p_start).to_track_quat("Z", "Y").to_euler()
+            obj.rotation_euler.rotate_axis("Z", math.radians(14.0))
+            drift = Vector((0.18 * dur_s, 0.0, -0.55 * dur_s))
+        else:
+            bpy.ops.mesh.primitive_plane_add(size=rng.uniform(0.008, 0.016), location=p_start)
+            obj = bpy.context.active_object
+            obj.rotation_euler = (cam_obj.location - p_start).to_track_quat("Z", "Y").to_euler()
+            drift = Vector((rng.uniform(-0.08, 0.08) * dur_s, rng.uniform(-0.03, 0.03) * dur_s, rng.uniform(0.05, 0.14) * dur_s))
+
+        obj.name = f"ep01_atmo_{i:02d}"
+        obj.visible_shadow = False
+        obj.data.materials.append(mat)
+        _link_only(obj, col)
+
+        obj.location = p_start
+        obj.keyframe_insert("location", frame=f0)
+        obj.location = p_start + drift
+        obj.keyframe_insert("location", frame=f1)
+        created.append(obj)
+
+    print(f"[ATMO] Spawned {len(created)} {'night_rain_motes' if is_night else 'warm_dust_motes'}", flush=True)
+    return created
 
 
 def run_gate_storyboard(

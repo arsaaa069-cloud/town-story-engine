@@ -74,56 +74,136 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     )
 
     raw_words = list(timings.get("words", []))
-    # Group 1 word at a time (or pair 2 ultra-short words); emit sequential active-word karaoke states
-    # so the current spoken word pops in warm golden-orange (#FFB830 -> ASS BGR &H0030B8FF&) while others stay white.
+    # Group into crisp readable phrases of 2-4 words (break on punctuation, role change, or pause > 0.32s).
+    # Inside each phrase, normal words stay white (&H00FFFFFF&) and the active spoken word pops in
+    # warm golden-orange (#FFB830 -> ASS BGR &H0030B8FF&). Pop-in (108% -> 100% over 60ms) fires on phrase start.
     active_col = "&H0030B8FF&"
     white_col = "&H00FFFFFF&"
-    events: list[dict[str, Any]] = []
-    i = 0
-    while i < len(raw_words):
-        cur = raw_words[i]
-        t0 = str(cur["word"]).strip()
-        ws = float(cur["start"])
-        we = max(ws + 0.08, float(cur["end"]))
-        role = str(cur.get("role", "NARRATOR"))
-        if (
-            i + 1 < len(raw_words)
-            and raw_words[i + 1].get("role") == role
-            and len(re.sub(r"[^\w]", "", t0)) <= 2
-            and len(re.sub(r"[^\w]", "", str(raw_words[i + 1]["word"]))) <= 3
-            and (float(raw_words[i + 1]["start"]) - we) <= 0.08
-        ):
-            nxt = raw_words[i + 1]
-            t1 = str(nxt["word"]).strip()
-            w1s = float(nxt["start"])
-            w1e = max(w1s + 0.08, float(nxt["end"]))
-            events.append({"tokens": [(t0, ws, max(ws + 0.06, w1s)), (t1, w1s, w1e)], "role": role})
-            i += 2
-        else:
-            events.append({"tokens": [(t0, ws, we)], "role": role})
-            i += 1
+    phrases: list[list[tuple[str, float, float, str]]] = []
+    cur_phrase: list[tuple[str, float, float, str]] = []
+    for idx_w, w in enumerate(raw_words):
+        txt = str(w["word"]).strip()
+        if not txt:
+            continue
+        ws = float(w["start"])
+        we = max(ws + 0.08, float(w["end"]))
+        role = str(w.get("role", "NARRATOR"))
+        if cur_phrase:
+            prev_txt, _, prev_end, prev_role = cur_phrase[-1]
+            gap = ws - prev_end
+            ends_sent = prev_txt.rstrip().endswith((".", "!", "?", ",", ":", ";", "—"))
+            if len(cur_phrase) >= 4 or role != prev_role or gap > 0.32 or ends_sent:
+                phrases.append(cur_phrase)
+                cur_phrase = []
+        cur_phrase.append((txt, ws, we, role))
+    if cur_phrase:
+        phrases.append(cur_phrase)
 
     emitted = 0
-    for ev in events:
-        toks = ev["tokens"]
-        safe_toks = [t[0].replace("{", "").replace("}", "") for t in toks]
-        for active_idx, (_, ts, te) in enumerate(toks):
+    for ph in phrases:
+        safe_toks = [t[0].replace("{", "").replace("}", "") for t in ph]
+        for active_idx, (_, ts, te, _) in enumerate(ph):
+            # Hold each word cleanly until the next word starts (no flicker between words in a phrase)
+            t_end = ph[active_idx + 1][1] if (active_idx + 1 < len(ph) and ph[active_idx + 1][1] > ts + 0.05) else te
+            t_end = max(ts + 0.06, t_end)
             in_split = split_window is not None and split_window[0] <= ts <= split_window[1]
             wy = split_y if in_split else sub_y
-            parts = []
-            for j, stxt in enumerate(safe_toks):
-                col = active_col if j == active_idx else white_col
-                parts.append(f"{{\\c{col}}}{stxt}")
-            pop = "{\\pos(" + f"{sub_x},{wy}" + ")\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
+            parts = [
+                f"{{\\c{active_col if j == active_idx else white_col}}}{stxt}"
+                for j, stxt in enumerate(safe_toks)
+            ]
+            if active_idx == 0:
+                anim = f"{{\\pos({sub_x},{wy})\\fscx108\\fscy108\\t(0,60,\\fscx100\\fscy100)}}"
+            else:
+                anim = f"{{\\pos({sub_x},{wy})\\fscx100\\fscy100}}"
             lines.append(
-                f"Dialogue: 1,{_fmt_ass_time(ts)},{_fmt_ass_time(te)},Word,,0,0,0,,{pop}{' '.join(parts)}"
+                f"Dialogue: 1,{_fmt_ass_time(ts)},{_fmt_ass_time(t_end)},Word,,0,0,0,,{anim}{' '.join(parts)}"
             )
             emitted += 1
 
     out_ass.parent.mkdir(parents=True, exist_ok=True)
     out_ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[ASS] Wrote {out_ass} ({emitted} karaoke word events, active=#FFB830, default_y={config.SUBTITLE_Y_PCT:.2f}, split_y=0.50)")
+    print(f"[ASS] Wrote {out_ass} ({len(phrases)} phrases, {emitted} karaoke events, 2-4 words, active=#FFB830, default_y={config.SUBTITLE_Y_PCT:.2f}, split_y=0.50)")
     return out_ass
+
+
+def _generate_sfx_accents_wav(
+    out_wav: Path,
+    duration_s: float,
+    whoosh_times: list[float],
+    boom_times: list[float],
+    knock_times: list[float],
+    sr: int = 48000,
+) -> Path:
+    """Synthesize subtle procedural cinema SFX accents (pure stdlib, zero external deps):
+    - whoosh (-18 dB) on act transitions
+    - sub-bass boom (-14 dB) on fridge reveal / before "My turn."
+    - knock/click (-16 dB) on basket appearance & door 4B
+    """
+    import array
+    import random
+    import wave
+
+    n_samp = max(1, int(round(duration_s * sr)))
+    buf = [0.0] * n_samp
+    rng = random.Random(101)
+
+    def _add_whoosh(t0: float, amp: float = 0.126, dur: float = 0.28) -> None:  # ~ -18 dB
+        i0 = max(0, int(round(t0 * sr)))
+        m = int(round(dur * sr))
+        lp = 0.0
+        for k in range(m):
+            idx = i0 + k
+            if idx >= n_samp:
+                break
+            u = k / float(max(1, m))
+            env = math.sin(math.pi * u) ** 1.6
+            alpha = 0.06 + 0.24 * math.sin(math.pi * u)
+            lp = lp + alpha * (rng.uniform(-1.0, 1.0) - lp)
+            buf[idx] += lp * env * amp * 2.2
+
+    def _add_boom(t0: float, amp: float = 0.20, dur: float = 0.85) -> None:  # ~ -14 dB
+        i0 = max(0, int(round(t0 * sr)))
+        m = int(round(dur * sr))
+        phase = 0.0
+        for k in range(m):
+            idx = i0 + k
+            if idx >= n_samp:
+                break
+            t = k / float(sr)
+            freq = 34.0 + 34.0 * math.exp(-t * 5.2)
+            phase += 2.0 * math.pi * freq / float(sr)
+            env = min(1.0, t / 0.015) * math.exp(-t * 3.1)
+            buf[idx] += math.sin(phase) * env * amp
+
+    def _add_knock(t0: float, amp: float = 0.158, dur: float = 0.08) -> None:  # ~ -16 dB
+        i0 = max(0, int(round(t0 * sr)))
+        m = int(round(dur * sr))
+        for k in range(m):
+            idx = i0 + k
+            if idx >= n_samp:
+                break
+            t = k / float(sr)
+            env = math.exp(-t * 58.0)
+            sig = math.sin(2.0 * math.pi * 195.0 * t) * 0.75 + math.sin(2.0 * math.pi * 420.0 * t) * 0.25
+            buf[idx] += sig * env * amp
+
+    for tw in whoosh_times:
+        _add_whoosh(tw)
+    for tb in boom_times:
+        _add_boom(tb)
+    for tk in knock_times:
+        _add_knock(tk)
+
+    pcm = array.array("h", (max(-32767, min(32767, int(v * 32767.0))) for v in buf))
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm.tobytes())
+    print(f"[SFX_ACCENTS] Wrote {out_wav.name} (whoosh={len(whoosh_times)} boom={len(boom_times)} knock={len(knock_times)})", flush=True)
+    return out_wav
 
 
 def build_split_screen_still(
@@ -358,6 +438,23 @@ def assemble_final_mp4(
         inputs += ["-i", str(sfx_wav)]
         idx_next += 1
 
+    # Gather key shot timestamps for act-pivot transitions & procedural SFX accents
+    shot_map_f = {s["id"]: s for s in sb["shots"]}
+    whoosh_t = [float(shot_map_f[k]["start"]) for k in ("S11", "S18", "S22", "S23") if k in shot_map_f]
+    boom_t = [t for t in (sil_s, piano_s - 0.15) if t > 0.0]
+    knock_t = []
+    if "S01" in shot_map_f:
+        knock_t.append(float(shot_map_f["S01"]["start"]) + 0.18)
+    for dk in ("S11", "S12"):
+        if dk in shot_map_f:
+            knock_t.append(float(shot_map_f[dk]["start"]) + 0.12)
+            break
+    accents_wav = tmp_dir / "sfx_accents.wav"
+    _generate_sfx_accents_wav(accents_wav, float(timings.get("duration", 95.0)) + 0.5, whoosh_t, boom_t, knock_t)
+    inputs += ["-i", str(accents_wav)]
+    acc_idx = idx_next
+    idx_next += 1
+
     # Video chain
     v_filters: list[str] = []
     if has_fb:
@@ -385,20 +482,32 @@ def assemble_final_mp4(
     v_filters.append(f"[v_vig0]split=2[vc_sharp][vc_blur]")
     v_filters.append(f"[vc_blur]gblur=sigma=8:steps=1[v_bl]")
     v_filters.append(f"[vc_sharp][v_bl]blend=all_expr='if(between(T,{sil_s:.2f},{piano_s:.2f}),A*(1-0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2)))+B*(0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2))),A)'[v_vig]")
-    v_filters.append(f"[v_vig]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
 
-    # Audio chain (seamless 0.00s loop edge trim!)
+    # Fast 0.16s cinema dip-flash transitions on major act boundaries (zero timeline/audio sync drift!)
+    if whoosh_t:
+        dip_terms = "+".join(f"max(0,1-abs(t-{tw:.3f})/0.085)" for tw in whoosh_t)
+        v_filters.append(f"[v_vig]eq=brightness='min(0.0,-0.55*min(1,{dip_terms}))':eval=frame[v_tr]")
+    else:
+        v_filters.append("[v_vig]null[v_tr]")
+
+    v_filters.append(f"[v_tr]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
+
+    # Audio chain (seamless 0.00s loop edge trim + subtle SFX accent layer)
     a_map = []
     if vo_idx is not None and sfx_idx is not None:
         v_filters.append(
             f"[{vo_idx}:a][{sfx_idx}:a]amix=inputs=2:duration=first:dropout_transition=0,"
-            "loudnorm=I=-14:TP=-1.0:LRA=9,"
+            "loudnorm=I=-14:TP=-1.0:LRA=9[a_base];"
+            f"[a_base][{acc_idx}:a]amix=inputs=2:duration=first:normalize=0:dropout_transition=0,"
             "silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.0,"
             "areverse,silenceremove=start_periods=1:start_threshold=-48dB:start_silence=0.0,areverse[a_out]"
         )
         a_map = ["-map", "[a_out]"]
     elif vo_idx is not None:
-        a_map = ["-map", f"{vo_idx}:a"]
+        v_filters.append(
+            f"[{vo_idx}:a][{acc_idx}:a]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[a_out]"
+        )
+        a_map = ["-map", "[a_out]"]
 
     vcodec = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if nvenc else ["-c:v", "libx264", "-crf", "18", "-preset", "medium"]
     cmd = [
@@ -487,17 +596,21 @@ def assemble_preview_mp4(
         check=True,
     )
 
-    # Remap spoken words from S01, S13, and S18 (for S22_FB split) onto the preview timeline
+    # Remap spoken words AND slice exact matching audio segments for S01, S13, and S22 (S22_FB split)
     all_words = list(timings.get("words", []))
     prev_words: list[dict[str, Any]] = []
+    audio_slices: list[tuple[float, float]] = []
     for sid, t_dest, dur in (("S01", 0.0, d01), ("S13", d01, d13), ("S22", d01 + d13, d_top)):
         sh = shot_map.get(sid)
         if not sh:
+            audio_slices.append((0.0, dur))
             continue
         st, en = float(sh["start"]), float(sh["end"])
+        slice_end = st + dur
+        audio_slices.append((st, slice_end))
         for w in all_words:
             ws = float(w["start"])
-            if st - 0.05 <= ws < min(en, st + dur):
+            if st - 0.05 <= ws < min(en, slice_end):
                 prev_words.append({
                     "word": w["word"],
                     "role": w.get("role", "NARRATOR"),
@@ -518,15 +631,51 @@ def assemble_preview_mp4(
     if not audio_src.is_file():
         raise FileNotFoundError(f"Missing audio preview source: {audio_src}")
 
+    # Build exact trimmed audio bed matching S01 + S13 + S22_FB (100% synced with subtitles!)
+    prev_audio_wav = tmp_dir / "preview_synced_audio.wav"
+    trim_chains = []
+    concat_ins = []
+    for k, (ast, aen) in enumerate(audio_slices):
+        dur_k = max(0.05, aen - ast)
+        fd = min(0.015, dur_k * 0.1)
+        trim_chains.append(
+            f"[0:a]atrim=start={ast:.3f}:end={aen:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fd:.3f},afade=t=out:st={max(0.0, dur_k - fd):.3f}:d={fd:.3f}[pa{k}]"
+        )
+        concat_ins.append(f"[pa{k}]")
+    trim_fg = ";".join(trim_chains) + f";{''.join(concat_ins)}concat=n={len(audio_slices)}:v=0:a=1[paout]"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(audio_src),
+            "-filter_complex", trim_fg,
+            "-map", "[paout]", "-ar", "48000", "-ac", "1",
+            str(prev_audio_wav),
+        ],
+        check=True,
+    )
+
+    # Layer subtle cinema SFX accents over the synced preview audio
+    prev_accents_wav = tmp_dir / "preview_sfx_accents.wav"
+    _generate_sfx_accents_wav(
+        prev_accents_wav,
+        total_prev + 0.2,
+        whoosh_times=[d01, d01 + d13],
+        boom_times=[d01 + d13],
+        knock_times=[0.18, d01 + 0.12],
+    )
+
     ass_esc = ass_path.as_posix().replace(":", r"\:")
     fdir_esc = config.FONT_DIR.as_posix().replace(":", r"\:")
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
-            "-i", str(base_v), "-i", str(audio_src),
-            "-filter_complex", f"[0:v]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fdir_esc}'[vout]",
-            "-map", "[vout]", "-map", "1:a:0",
+            "-i", str(base_v), "-i", str(prev_audio_wav), "-i", str(prev_accents_wav),
+            "-filter_complex",
+            f"[0:v]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fdir_esc}'[vout];"
+            "[1:a][2:a]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]",
+            "-map", "[vout]", "-map", "[aout]",
             "-t", f"{total_prev:.3f}",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "19",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
@@ -534,7 +683,7 @@ def assemble_preview_mp4(
         ],
         check=True,
     )
-    print(f"[PREVIEW_MP4] Wrote {out_mp4} ({total_prev:.2f}s) | audio={audio_src.name} | font={config.FONT_PATH.name}(exists={font_ok})", flush=True)
+    print(f"[PREVIEW_MP4] Wrote {out_mp4} ({total_prev:.2f}s) | audio=synced({audio_src.name}) | font={config.FONT_PATH.name}(exists={font_ok})", flush=True)
     return out_mp4
 
 
