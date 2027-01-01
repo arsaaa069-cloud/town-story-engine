@@ -1785,10 +1785,109 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         print(f"[GATE 4] Finished {sid} ({n_frames} frames) -> {seg_dir}")
 
 
+def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
+    """Fast 3x3 close-up grid (~10-15s) to lock exact girl_hair (x, y, z, scale) in one Colab pass."""
+    from PIL import Image, ImageDraw
+
+    assets = manifest.get("assets", {})
+    girl_hair = Path(assets["girl_hair"]["path"]) if assets.get("girl_hair", {}).get("found") else None
+    girl_face = Path(assets["girl_face"]["path"]) if assets.get("girl_face", {}).get("found") else None
+    girl_shirt = Path(assets["girl_shirt"]["path"]) if assets.get("girl_shirt", {}).get("found") else None
+
+    base = dict(config.HAIR_TUNING["girl"])
+    fixed_x = round(float(base["offset_x"]) + 0.015, 3)
+    fixed_scale = round(float(base["scale"]) * 1.10, 3)
+    base_y = float(base["offset_y"])
+    base_z = float(base["offset_z"])
+    fixed_rot = float(base["rot_z_deg"])
+
+    z_vals = [round(base_z + dz, 3) for dz in (0.030, 0.055, 0.080)]
+    y_vals = [round(base_y + dy, 3) for dy in (0.015, 0.030, 0.045)]
+
+    tile_w, tile_h = 360, 360
+    tmp_dir = config.GATES_DIR / "_girl_hair_tiles"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tiles: list[Image.Image] = []
+    idx = 0
+
+    print(
+        f"[TUNE_GIRL_HAIR] Fixed: x={fixed_x:+.3f} scale={fixed_scale:.3f} rot_z={fixed_rot:.0f} | "
+        f"z_rows={z_vals} | y_cols={y_vals}"
+    )
+
+    for oz in z_vals:
+        for oy in y_vals:
+            idx += 1
+            config.HAIR_TUNING["girl"].update({
+                "offset_x": fixed_x,
+                "offset_y": oy,
+                "offset_z": oz,
+                "scale": fixed_scale,
+                "rot_z_deg": fixed_rot,
+                "auto_orient": False,
+            })
+            clear_scene()
+            setup_render_42(samples=12, res=(tile_w, tile_h))
+            col = _new_collection("tune")
+            setup_lighting(col, key_side="right", warm_kitchen=True)
+
+            girl = build_r6_character(
+                "girl",
+                config.GIRL_TARGET_HEIGHT_M,
+                girl_hair,
+                None,
+                col,
+                shirt_png=girl_shirt,
+                custom_face_png=girl_face,
+            )
+            girl["arm"].location = (0.0, 0.0, 0.0)
+            girl["arm"].rotation_euler = (0.0, 0.0, 0.0)
+
+            h_mn, h_mx = _mesh_world_bbox([girl["head"]])
+            h_ctr = (h_mn + h_mx) * 0.5
+            tgt = bpy.data.objects.new("TuneTgt", None)
+            tgt.location = (0.0, 0.0, h_ctr.z - 0.03)
+            _link_only(tgt, col)
+            create_camera(
+                [0.0, -1.35, h_ctr.z + 0.03],
+                [0.0, 0.0, h_ctr.z - 0.03],
+                52.0,
+                3.2,
+                col,
+                focus_obj=girl["eye_focus"],
+                track_obj=tgt,
+            )
+            out_tile = tmp_dir / f"tile_{idx}.png"
+            bpy.context.scene.render.filepath = str(out_tile)
+            bpy.ops.render.render(write_still=True)
+
+            im = Image.open(out_tile).convert("RGB")
+            draw = ImageDraw.Draw(im)
+            draw.rectangle((0, 0, tile_w, 34), fill=(0, 0, 0))
+            label = f"#{idx}  x={fixed_x:+.3f}  y={oy:+.3f}  z={oz:+.3f}  s={fixed_scale:.3f}"
+            draw.text((8, 10), label, fill=(255, 240, 80))
+            tiles.append(im)
+            print(f"[TUNE_TILE] {label}")
+
+    # Restore original HAIR_TUNING["girl"]
+    config.HAIR_TUNING["girl"].update(base)
+
+    grid = Image.new("RGB", (tile_w * 3, tile_h * 3), (18, 20, 26))
+    for i, im in enumerate(tiles):
+        r, c = divmod(i, 3)
+        grid.paste(im, (c * tile_w, r * tile_h))
+    grid_out = config.GATES_DIR / "girl_hair_grid.png"
+    grid_out.parent.mkdir(parents=True, exist_ok=True)
+    grid.save(grid_out)
+    print(f"[TUNE_DONE] Saved {grid_out}")
+    return grid_out
+
+
 def _parse_args() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gate", type=int, required=True, choices=[1, 2, 3, 4])
+    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4], default=None)
+    ap.add_argument("--tune-girl-hair", action="store_true", help="Render fast 3x3 close-up girl_hair tuning grid")
     ap.add_argument("--only-segs", default="", help="Comma-separated segment IDs, e.g. S03,S07")
     return ap.parse_args(argv)
 
@@ -1797,6 +1896,11 @@ def main() -> int:
     args = _parse_args()
     only = [s.strip() for s in args.only_segs.split(",") if s.strip()] or config.RENDER_ONLY_SEGS
     manifest = _load_manifest()
+    if args.tune_girl_hair:
+        run_tune_girl_hair(manifest)
+        return 0
+    if args.gate is None:
+        raise SystemExit("Pass --gate {1,2,3,4} or --tune-girl-hair")
     if args.gate == 1:
         run_gate_1(manifest)
     elif args.gate == 2:
