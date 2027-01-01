@@ -21,9 +21,10 @@ MASTER_SIZE = 2048
 COMP_SIZE = 1024
 
 SKIN_COLORS = {
-    "hero": (244, 214, 194, 255),
-    "girl": (250, 224, 210, 255),
+    "hero": (246, 206, 180, 255),
+    "girl": (252, 218, 198, 255),
 }
+FACES_STYLE_VERSION = "v2_grey_anime_refs"
 
 MOUTH_TYPES = ("neutral", "smile", "open_talk", "shock_o", "smug_cat", "sad_wobble")
 
@@ -111,14 +112,16 @@ def _draw_iris_orb(draw_img: Image.Image, cx: float, cy: float, rx: float, ry: f
     draw_img.alpha_composite(layer)
 
 
-def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool = False) -> dict[str, Path]:
+def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool = True) -> dict[str, Path]:
     """Generate 2048px 3-layer RGBA PNGs (white.png, iris.png, lashes.png) matching Hero_face/girl_face refs."""
     base = Path(faces_dir or config.FACES_DIR) / char
     base.mkdir(parents=True, exist_ok=True)
     p_white = base / "white.png"
     p_iris = base / "iris.png"
     p_lashes = base / "lashes.png"
-    if not force and p_white.is_file() and p_iris.is_file() and p_lashes.is_file():
+    p_ver = base / "_style_version.txt"
+    ver_ok = p_ver.is_file() and p_ver.read_text(encoding="utf-8").strip() == FACES_STYLE_VERSION
+    if not force and ver_ok and p_white.is_file() and p_iris.is_file() and p_lashes.is_file():
         return {"white": p_white, "iris": p_iris, "lashes": p_lashes}
 
     S = MASTER_SIZE
@@ -257,6 +260,8 @@ def generate_master_layers(char: str, faces_dir: Path | None = None, force: bool
     white.save(p_white)
     iris.save(p_iris)
     lashes.save(p_lashes)
+    p_ver.write_text(FACES_STYLE_VERSION + "\n", encoding="utf-8")
+    print(f"[FACE_MASTER:{char}] Saved 2048px {FACES_STYLE_VERSION} -> {base}")
     return {"white": p_white, "iris": p_iris, "lashes": p_lashes}
 
 
@@ -610,7 +615,7 @@ def generate_2d_cards(out_dir: Path | None = None) -> dict[str, Path]:
     return out
 
 
-def generate_all(faces_dir: Path | None = None, tex_dir: Path | None = None, cards_dir: Path | None = None, force: bool = False) -> None:
+def generate_all(faces_dir: Path | None = None, tex_dir: Path | None = None, cards_dir: Path | None = None, force: bool = True) -> None:
     states = generate_all_face_states(faces_dir=faces_dir, force=force)
     cloth = generate_cloth_textures(out_dir=tex_dir)
     cards = generate_2d_cards(out_dir=cards_dir)
@@ -624,7 +629,7 @@ def main() -> int:
     ap.add_argument("--faces-dir", default=str(config.FACES_DIR))
     ap.add_argument("--textures-dir", default=str(config.TEXTURES_DIR))
     ap.add_argument("--cards-dir", default=str(config.CARDS_DIR))
-    ap.add_argument("--force", action="store_true", help="Regenerate master white/iris/lashes PNGs even if present")
+    ap.add_argument("--force", action="store_true", default=True, help="Regenerate master white/iris/lashes PNGs even if present")
     args = ap.parse_args()
     generate_all(Path(args.faces_dir), Path(args.textures_dir), Path(args.cards_dir), force=args.force)
     return 0

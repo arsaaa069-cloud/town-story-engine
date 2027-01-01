@@ -80,10 +80,9 @@ REQUIRED_ASSETS: dict[str, dict[str, str]] = {
     "kitchen": {"filename": "kitchen_clean.glb", "category": "location"},
     "backpack": {"filename": "backpack.glb", "category": "prop"},
     "ramen": {"filename": "ramen.glb", "category": "prop"},
-    "apron": {"filename": "apron.glb", "category": "prop"},
     "bento_box": {"filename": "bento_box_clean.glb", "category": "prop"},
-    "hero_hair": {"filename": "hair_emka_temp.glb", "category": "hair"},
-    "girl_hair": {"filename": "hair_girl_temp.glb", "category": "hair"},
+    "hero_hair": {"filename": "hero_hair.glb", "category": "hair"},
+    "girl_hair": {"filename": "girl_hair.glb", "category": "hair"},
 }
 
 OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
@@ -138,18 +137,19 @@ GIRL_TARGET_HEIGHT_M = 1.33
 FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 
 # Quick manual offsets & rotation for Gate 1/2 hair lock tuning (editable in Colab)
+# hero_hair.glb & girl_hair.glb embedded glTF quaternions differ by 180 deg around Z!
 HAIR_TUNING: dict[str, dict[str, float]] = {
     "hero": {
         "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", "0.0")),
         "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.0")),
-        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.0")),
+        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.04")),
         "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", "0.0")),
         "scale": float(os.environ.get("HERO_HAIR_SCALE", "1.0")),
     },
     "girl": {
         "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.02")),
-        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.03")),
+        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.0")),
+        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.04")),
         "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "180.0")),
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
     },

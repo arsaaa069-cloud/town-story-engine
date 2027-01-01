@@ -127,7 +127,9 @@ def make_bsdf_mat(
         bsdf.inputs["Emission Strength"].default_value = emission_strength
     if image_path is not None and image_path.is_file():
         tex = nt.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(str(image_path), check_existing=True)
+        img = bpy.data.images.load(str(image_path), check_existing=False)
+        img.reload()
+        tex.image = img
         tex.extension = "CLIP" if use_alpha_socket else "REPEAT"
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
         if use_alpha_socket and "Alpha" in bsdf.inputs:
@@ -375,18 +377,51 @@ def _center_group_origin(meshes: list[bpy.types.Object]) -> None:
     bpy.context.view_layer.update()
 
 
+def _make_hair_matte_keep_textures(meshes: list[bpy.types.Object], roughness: float = 0.60) -> int:
+    """Keep embedded PNG textures from Roblox UGC hair GLBs; only tune matte roughness & kill metallic glare."""
+    tex_count = 0
+    seen_mats: set[int] = set()
+    for m in meshes:
+        for slot in m.material_slots:
+            mat = slot.material
+            if mat is None or id(mat) in seen_mats:
+                continue
+            seen_mats.add(id(mat))
+            if not mat.use_nodes or mat.node_tree is None:
+                continue
+            for n in mat.node_tree.nodes:
+                if n.type == "TEX_IMAGE" and n.image is not None:
+                    tex_count += 1
+                elif n.type == "BSDF_PRINCIPLED":
+                    if "Roughness" in n.inputs:
+                        for lk in list(n.inputs["Roughness"].links):
+                            mat.node_tree.links.remove(lk)
+                        n.inputs["Roughness"].default_value = float(roughness)
+                    if "Metallic" in n.inputs:
+                        for lk in list(n.inputs["Metallic"].links):
+                            mat.node_tree.links.remove(lk)
+                        n.inputs["Metallic"].default_value = 0.0
+    return tex_count
+
+
 def _lock_hair_to_head_bone(
     hair_objs: list[bpy.types.Object],
     arm_obj: bpy.types.Object,
     head_mesh: bpy.types.Object,
     char_key: str,
 ) -> list[bpy.types.Object]:
-    """Rigid hair lock with geometry centering, rot_z_deg orientation, bbox log & BONE parenting."""
+    """Rigid UGC hair lock preserving embedded glTF node quaternions & PNG textures.
+
+    - Applies node transforms into mesh vertices first (NEVER overwrites obj.rotation_euler).
+    - Rotates around world Z by per-wig rot_z_deg (hero & girl GLBs differ by 180 deg).
+    - Scales strictly by X-width relative to R6 head (~1.32x), NOT max dim.
+    - Aligns vertically by max_z (crown top slightly above head max_z) so long strands drape down.
+    """
     meshes = [o for o in hair_objs if o.type == "MESH"]
     if not meshes:
         return []
 
-    # Step 1: Strip rigging/animation completely
+    # Step 1: Strip rigging/animation & unparent keeping full world matrix (preserves glTF quaternion!)
     for o in hair_objs:
         o.animation_data_clear()
         for con in list(o.constraints):
@@ -394,61 +429,73 @@ def _lock_hair_to_head_bone(
         for mod in list(o.modifiers):
             if mod.type == "ARMATURE":
                 o.modifiers.remove(mod)
-        if o.parent is not None and o.parent.type == "ARMATURE":
+        if o.parent is not None:
             mw = o.matrix_world.copy()
             o.parent = None
             o.matrix_world = mw
+    bpy.context.view_layer.update()
 
-    # Step 2: Center geometry/origin by real bbox BEFORE rotating or scaling
+    # Step 2: Bake embedded glTF node transform (location, quaternion rotation, scale) into mesh vertices!
+    bpy.ops.object.select_all(action="DESELECT")
+    for m in meshes:
+        m.select_set(True)
+    bpy.context.view_layer.objects.active = meshes[0]
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+
+    # Step 3: Apply per-wig Z rotation around centered bbox (never overwrites glTF quaternion!)
     _center_group_origin(meshes)
     tune = config.HAIR_TUNING.get(
-        char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.0, "rot_z_deg": 0.0, "scale": 1.0}
+        char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.04, "rot_z_deg": 0.0, "scale": 1.0}
     )
     rot_z = math.radians(float(tune.get("rot_z_deg", 0.0)))
     if abs(rot_z) > 1e-4:
-        bpy.ops.object.select_all(action="DESELECT")
-        for m in meshes:
-            m.select_set(True)
-        bpy.context.view_layer.objects.active = meshes[0]
         rot_mat = Matrix.Rotation(rot_z, 4, "Z")
         for m in meshes:
             m.matrix_world = rot_mat @ m.matrix_world
         bpy.context.view_layer.update()
+        bpy.ops.object.select_all(action="DESELECT")
+        for m in meshes:
+            m.select_set(True)
+        bpy.context.view_layer.objects.active = meshes[0]
+        bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
         _center_group_origin(meshes)
 
-    # Step 3: Scale to fit head bbox cleanly
+    # Step 4: Scale strictly by X-width relative to R6 head width (~1.32x)
     bpy.context.view_layer.update()
     h_mn, h_mx = world_bbox([head_mesh])
     h_center = (h_mn + h_mx) * 0.5
     h_size = h_mx - h_mn
     f_mn, f_mx = world_bbox(meshes)
     f_size = f_mx - f_mn
-    fit_ratio = (h_size.x * 1.44) / max(1e-4, f_size.x)
+    fit_ratio = (h_size.x * 1.32) / max(1e-4, f_size.x)
     sc = fit_ratio * float(tune["scale"])
     for m in meshes:
         m.scale = (m.scale.x * sc, m.scale.y * sc, m.scale.z * sc)
     bpy.context.view_layer.update()
 
-    # Step 4: Place cleanly over head top so bangs stay above brows & eyes stay fully open
+    # Step 5: Align X/Y by bbox center, Z by UPPER BOUND (max_z of wig slightly above head max_z)
     s_mn, s_mx = world_bbox(meshes)
     s_center = (s_mn + s_mx) * 0.5
     delta = Vector((
         h_center.x - s_center.x + float(tune["offset_x"]),
-        h_center.y - s_center.y + 0.03 + float(tune["offset_y"]),
-        (h_mx.z + h_size.z * 0.16) - s_mx.z + float(tune["offset_z"]),
+        h_center.y - s_center.y + float(tune["offset_y"]),
+        (h_mx.z + float(tune.get("offset_z", 0.04))) - s_mx.z,
     ))
     for m in meshes:
         m.location += delta
     bpy.context.view_layer.update()
 
-    # Step 5: Apply rotation & scale (location=False)
+    # Step 6: Bake final rotation & scale cleanly (keep world location for bone pivot math)
     bpy.ops.object.select_all(action="DESELECT")
     for m in meshes:
         m.select_set(True)
     bpy.context.view_layer.objects.active = meshes[0]
     bpy.ops.object.transform_apply(location=False, rotation=True, scale=True)
 
-    # Step 6: Parent rigidly to Head bone preserving world transform
+    # Step 7: Preserve embedded PNG textures from GLB with matte roughness (~0.60)
+    tex_cnt = _make_hair_matte_keep_textures(meshes, roughness=0.60)
+
+    # Step 8: Parent rigidly to Head bone preserving world transform
     for m in meshes:
         bpy.context.view_layer.update()
         mw = m.matrix_world.copy()
@@ -461,15 +508,15 @@ def _lock_hair_to_head_bone(
         m.matrix_world = mw
     bpy.context.view_layer.update()
 
-    # Step 7: Log final world bbox for Gate 1 inspection
+    # Step 9: Log final HAIR_BBOX + HEAD_BBOX for Gate 1 inspection
     w_mn, w_mx = world_bbox(meshes)
     w_ctr = (w_mn + w_mx) * 0.5
     w_sz = w_mx - w_mn
     print(
-        f"[HAIR_BBOX:{char_key}] rot_z={tune.get('rot_z_deg', 0.0):.0f} "
+        f"[HAIR_BBOX:{char_key}] rot_z={tune.get('rot_z_deg', 0.0):.0f} tex={tex_cnt} "
         f"center=({w_ctr.x:.3f}, {w_ctr.y:.3f}, {w_ctr.z:.3f}) "
-        f"size=({w_sz.x:.3f}, {w_sz.y:.3f}, {w_sz.z:.3f}) "
-        f"z=[{w_mn.z:.3f}..{w_mx.z:.3f}] head_z=[{h_mn.z:.3f}..{h_mx.z:.3f}]"
+        f"size=({w_sz.x:.3f}, {w_sz.y:.3f}, {w_sz.z:.3f}) z=[{w_mn.z:.3f}..{w_mx.z:.3f}] | "
+        f"HEAD_BBOX=({h_size.x:.3f}, {h_size.y:.3f}, {h_size.z:.3f}) z=[{h_mn.z:.3f}..{h_mx.z:.3f}]"
     )
     return meshes
 
@@ -518,8 +565,8 @@ def build_r6_character(
     _bone("RightLeg", (leg_w * 0.5, 0, hips_z), (leg_w * 0.5, 0, 0.0), "Root")
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Materials: Roblox 585x559 Classic Shirt blended over skin color + clean dark trousers + sneakers
-    skin_rgba = (0.957, 0.847, 0.773, 1.0) if char_key == "hero" else (0.980, 0.886, 0.835, 1.0)
+    # Materials: Roblox 585x559 Classic Shirt blended over warm creamy-peach skin + clean dark trousers + sneakers
+    skin_rgba = (0.965, 0.808, 0.706, 1.0) if char_key == "hero" else (0.988, 0.855, 0.776, 1.0)
     skin_mat = make_bsdf_mat(f"{char_key}_skin", skin_rgba, roughness=0.60)
     cloth_tex = shirt_png if (shirt_png is not None and shirt_png.is_file()) else (
         config.TEXTURES_DIR / ("hero_hoodie.png" if char_key == "hero" else "girl_outfit.png")
@@ -585,6 +632,7 @@ def build_r6_character(
 
     # Curved FacePlate (clean square UV, offset=0.002, visible_shadow=False)
     default_face = config.FACES_DIR / char_key / "states" / "neutral.png"
+    print(f"[FACE_TEX:{char_key}] path={default_face} exists={default_face.is_file()} bytes={default_face.stat().st_size if default_face.is_file() else 0}")
     faceplate = _make_faceplate(
         f"{char_key}_FacePlate",
         head_w, head_h, head_d,
@@ -1170,22 +1218,42 @@ def _raycast_floor_z(x: float, y: float, z_start: float = 1.6) -> float | None:
     return None
 
 
-def _check_camera_clearance(cam_pos: Vector, target: Vector, loc_name: str) -> Vector:
-    """Ensure no wall/door/furniture blocks the Gate 1 sightline between target and camera."""
+def _check_camera_clearance(
+    cam_pos: Vector,
+    target: Vector,
+    loc_name: str,
+    min_dist: float = 2.45,
+) -> tuple[Vector, Vector]:
+    """Ensure clear Gate 1 sightline WITHOUT ever pushing camera into the characters' chests.
+
+    If a wall blocks the ray at < min_dist, shifts actors+target deeper into the room (+Y away from camera)
+    so the camera keeps at least min_dist distance.
+    """
     deps = bpy.context.evaluated_depsgraph_get()
     vec = cam_pos - target
     dist = vec.length
     if dist < 1e-3:
-        return cam_pos
+        return cam_pos, Vector((0.0, 0.0, 0.0))
     dir_v = vec.normalized()
     hit, loc, _norm, _idx, obj, _mat = bpy.context.scene.ray_cast(deps, target, dir_v, distance=dist - 0.1)
     if hit and obj is not None:
         hit_dist = (loc - target).length
-        new_pos = target + dir_v * max(1.15, hit_dist - 0.25)
-        print(f"[CAM_CHECK:{loc_name}] Blocked by {obj.name} at d={hit_dist:.2f}m -> nudged cam to ({new_pos.x:.2f}, {new_pos.y:.2f}, {new_pos.z:.2f})")
-        return new_pos
+        safe_dist = max(0.8, hit_dist - 0.25)
+        if safe_dist < min_dist:
+            push_back = min_dist - safe_dist
+            shift = -dir_v * push_back
+            shift.z = 0.0  # keep characters on floor Z
+            new_cam = target + dir_v * safe_dist
+            print(
+                f"[CAM_CHECK:{loc_name}] Blocked by {obj.name} at d={hit_dist:.2f}m (<{min_dist:.2f}m) -> "
+                f"shifted actors deeper by ({shift.x:.2f}, {shift.y:.2f}, 0.00), keeping d={min_dist:.2f}m"
+            )
+            return new_cam, shift
+        new_cam = target + dir_v * safe_dist
+        print(f"[CAM_CHECK:{loc_name}] Blocked by {obj.name} at d={hit_dist:.2f}m -> pulled cam to d={safe_dist:.2f}m")
+        return new_cam, Vector((0.0, 0.0, 0.0))
     print(f"[CAM_CHECK:{loc_name}] Clear sightline d={dist:.2f}m")
-    return cam_pos
+    return cam_pos, Vector((0.0, 0.0, 0.0))
 
 
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
@@ -1214,7 +1282,8 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
 
     hero_hair = Path(assets["hero_hair"]["path"]) if assets.get("hero_hair", {}).get("found") else None
     girl_hair = Path(assets["girl_hair"]["path"]) if assets.get("girl_hair", {}).get("found") else None
-    apron_glb = Path(assets["apron"]["path"]) if assets.get("apron", {}).get("found") else None
+    # apron.glb disabled: girl_shirt.png fits cleanly without it
+    apron_glb = None
     hero_shirt = Path(assets["hero_shirt"]["path"]) if assets.get("hero_shirt", {}).get("found") else None
     girl_shirt = Path(assets["girl_shirt"]["path"]) if assets.get("girl_shirt", {}).get("found") else None
 
@@ -1227,27 +1296,28 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
 
 # Open interior floor candidates per room (shifted so real interior floor ≈ Z=0.00)
 _GATE1_PRESETS: dict[str, dict[str, Any]] = {
-    # bedroom_Part.013 (bed/desk) occupies x=[-1.22..+0.55], y=[-3.82..-0.02] -> stand right of it with depth behind!
+    # bedroom_Part.013 (bed/desk) occupies x=[-1.22..+0.55], y=[-3.82..-0.02] -> pulled back ~15% so outer arm clears frame
     "bedroom": {
-        "hero_pos": (1.06, 0.45, 0.0),
-        "girl_pos": (1.76, 0.38, 0.0),
-        "cam_pos": (1.42, -2.05, 1.18),
-        "cam_target": (1.41, 0.42, 0.96),
-        "lens_mm": 44.0,
+        "hero_pos": (1.06, 0.50, 0.0),
+        "girl_pos": (1.76, 0.44, 0.0),
+        "cam_pos": (1.42, -2.50, 1.24),
+        "cam_target": (1.41, 0.47, 0.94),
+        "lens_mm": 36.0,
     },
+    # Hallway & kitchen: wider 34mm lens and >= 2.65m camera distance (no clipped heads!)
     "hallway": {
-        "hero_pos": (-0.36, 0.0, 0.0),
-        "girl_pos": (0.36, 0.06, 0.0),
-        "cam_pos": (0.14, -2.35, 1.20),
-        "cam_target": (0.0, 0.04, 0.96),
-        "lens_mm": 44.0,
+        "hero_pos": (-0.38, 0.55, 0.0),
+        "girl_pos": (0.38, 0.60, 0.0),
+        "cam_pos": (0.10, -2.25, 1.24),
+        "cam_target": (0.0, 0.58, 0.94),
+        "lens_mm": 34.0,
     },
     "kitchen": {
-        "hero_pos": (-0.36, -0.28, 0.0),
-        "girl_pos": (0.36, -0.22, 0.0),
-        "cam_pos": (0.10, -2.35, 1.20),
-        "cam_target": (0.0, -0.25, 0.96),
-        "lens_mm": 44.0,
+        "hero_pos": (-0.38, 0.40, 0.0),
+        "girl_pos": (0.38, 0.45, 0.0),
+        "cam_pos": (0.08, -2.35, 1.24),
+        "cam_target": (0.0, 0.42, 0.94),
+        "lens_mm": 34.0,
     },
 }
 
@@ -1267,8 +1337,11 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
                 ch.hide_viewport = True
         bpy.context.view_layer.update()
 
-        hx, hy, hz = pr["hero_pos"]
-        gx, gy, gz = pr["girl_pos"]
+        cam_p, shift = _check_camera_clearance(Vector(pr["cam_pos"]), Vector(pr["cam_target"]), loc, min_dist=2.45)
+        hx, hy, hz = pr["hero_pos"][0] + shift.x, pr["hero_pos"][1] + shift.y, pr["hero_pos"][2]
+        gx, gy, gz = pr["girl_pos"][0] + shift.x, pr["girl_pos"][1] + shift.y, pr["girl_pos"][2]
+        cam_tgt = Vector(pr["cam_target"]) + shift
+
         fh = _raycast_floor_z(hx, hy)
         fg = _raycast_floor_z(gx, gy)
         # Only snap if ray hits actual near-floor interior slab (avoid standing on tables/beds)
@@ -1277,8 +1350,6 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
         if fg is not None and -0.25 <= fg <= 0.18:
             gz = fg
         print(f"[FLOOR_CHECK:{loc}] hero_hit={fh} -> z={hz:.3f} | girl_hit={fg} -> z={gz:.3f}")
-
-        cam_p = _check_camera_clearance(Vector(pr["cam_pos"]), Vector(pr["cam_target"]), loc)
 
         for ck in ("hero", "girl"):
             chars[ck]["arm"].hide_viewport = False
@@ -1296,7 +1367,7 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
 
         create_camera(
             [cam_p.x, cam_p.y, cam_p.z],
-            list(pr["cam_target"]),
+            [cam_tgt.x, cam_tgt.y, cam_tgt.z],
             float(pr["lens_mm"]),
             2.8,
             col_fx,
