@@ -110,9 +110,10 @@ def _actor_spec(
     look_dy: float = 0.0,
     seated: bool = False,
     hand_prop: str | None = None,
+    pose: str | None = None,
 ) -> dict[str, Any]:
     # tears=False permanently enforced per RULES.md (2D tears come from sad.png)
-    return {
+    spec: dict[str, Any] = {
         "pos": pos,
         "yaw_deg": yaw_deg,
         "emotion": emotion,
@@ -123,6 +124,9 @@ def _actor_spec(
         "hand_prop": hand_prop,
         "tears": False,
     }
+    if pose:
+        spec["pose"] = pose
+    return spec
 
 
 def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict[str, Any]:
@@ -145,7 +149,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S01", "bedroom", 1, s0, m0, "medium_hook", 40,
         [bx + 0.12, -2.42, 1.30], [bx, 0.48, 1.18], 0.14, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 14, "neutral", look_dy=-0.25)},
+        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 14, "neutral", look_dy=-0.25, pose="look_up_window")},
         ["rope_basket", "bento_box", "rain"],
         note="Hook: basket lowered on rope past rainy window",
     ))
@@ -153,7 +157,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S02", "bedroom", 1, m0, e0, "closeup_reaction", 66,
         [bx - 0.08, -1.18, 1.38], [bx - 0.18, 0.46, 1.36], 0.08, "left",
         "rain_glass_blur",
-        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 12, "smug", "neutral", look_dy=-0.35)},
+        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 12, "smug", "neutral", look_dy=-0.35, pose="look_up_window")},
         ["rope_basket", "bento_box", "rain"],
         note="Assumes upstairs neighbor is an 80-year-old grandma",
     ))
@@ -164,7 +168,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S03", "bedroom", 1, s1, m1, "knees_up", 38,
         [bx + 0.25, -2.55, 1.22], [bx - 0.06, 0.46, 1.04], 0.10, "right",
         "desk_mug_edge",
-        {"hero": _actor_spec([bx - 0.12, 0.46, 0.0], 8, "sad", "neutral")},
+        {"hero": _actor_spec([bx - 0.12, 0.46, 0.0], 8, "sad", "neutral", pose="sit_eat_table")},
         ["backpack", "rain"],
         overlay_card="card_bank_140.png",
         note="Broke at 19, $1.40 checking balance card overlay",
@@ -184,7 +188,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S05", "bedroom", 1, s2, m2, "knees_up", 42,
         [bx + 0.14, -2.30, 1.28], [bx, 0.50, 1.18], 0.12, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.16, 0.48, 0.0], 18, "shock", "neutral", look_dx=0.30)},
+        {"hero": _actor_spec([bx - 0.16, 0.48, 0.0], 18, "shock", "neutral", look_dx=0.30, pose="look_up_window")},
         ["rope_basket", "bento_box", "rain", "sticky_note_ghost"],
         note="Tap on glass, hero opens window to basket",
     ))
@@ -212,7 +216,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S08", "bedroom", 1, s4, e4, "low_angle_up", 38,
         [bx + 0.18, -2.05, 0.96], [bx + 0.10, 0.65, 1.56], 0.10, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.16, 0.48, 0.0], 15, "neutral", "smug", look_dy=-0.45)},
+        {"hero": _actor_spec([bx - 0.16, 0.48, 0.0], 15, "neutral", "smug", look_dy=-0.45, pose="look_up_window")},
         ["rope_basket", "bento_box", "sticky_note_carrots", "rain"],
         overlay_card="sticky_note_carrots.png",
         note="Looks up at closed curtain — 'Definitely a savage grandma.'",
@@ -234,7 +238,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S10", "bedroom", 2, m6, e6, "knees_up", 42,
         [bx + 0.22, -2.40, 1.26], [bx - 0.04, 0.48, 1.16], 0.12, "right",
         "desk_mug_edge",
-        {"hero": _actor_spec([bx - 0.12, 0.48, 0.0], 10, "happy", "happy")},
+        {"hero": _actor_spec([bx - 0.12, 0.48, 0.0], 10, "happy", "happy", pose="sit_eat_table")},
         ["bento_box", "backpack", "rain"],
         overlay_card="card_calendar_60.png",
         note="60 days in a row through finals (Day 1 -> Day 60)",
@@ -245,7 +249,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S11", "hallway", 2, s8, e8, "knees_up", 38,
         [0.14, -2.42, 1.26], [0.0, 0.55, 1.08], 0.16, "right",
         "door_jamb",
-        {"hero": _actor_spec([-0.14, 0.52, 0.0], 6, "happy", "neutral", hand_prop="cake_and_bag")},
+        {"hero": _actor_spec([-0.14, 0.52, 0.0], 6, "happy", "neutral", hand_prop="cake_and_bag", pose="hold_cake_and_bag")},
         ["cake", "grocery_bag"],
         overlay_card="card_paycheck_450.png",
         note="First paycheck ($450) -> climbing to 4B with cake & groceries",
@@ -256,7 +260,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S12", "hallway", 2, s9, m9, "medium_door", 44,
         [0.24, -2.18, 1.28], [0.0, 0.58, 1.16], 0.10, "right",
         "door_jamb",
-        {"hero": _actor_spec([-0.18, 0.52, 0.0], 10, "neutral", "happy", hand_prop="cake_and_bag")},
+        {"hero": _actor_spec([-0.18, 0.52, 0.0], 10, "neutral", "happy", hand_prop="cake_and_bag", pose="knock_door_4b")},
         ["cake", "grocery_bag"],
         note="Knocks on apartment 4B expecting an old lady",
     ))
@@ -265,8 +269,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [-0.32, -1.55, 1.24], [0.36, 0.56, 1.18], 0.11, "right",
         "door_edge",
         {
-            "hero": _actor_spec([-0.44, 0.52, 0.0], 18, "shock", "neutral", hand_prop="cake_and_bag"),
-            "girl": _actor_spec([0.44, 0.52, 0.0], -16, "neutral", "neutral", hand_prop="ramen"),
+            "hero": _actor_spec([-0.44, 0.52, 0.0], 18, "shock", "neutral", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
+            "girl": _actor_spec([0.44, 0.52, 0.0], -16, "neutral", "neutral", hand_prop="ramen", pose="hold_ramen_cup"),
         },
         ["apron", "ramen", "cake", "grocery_bag"],
         note="Reveal: girl his age in cream cafe apron holding ramen cup by door 4B",
@@ -284,8 +288,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
             f"S{idx:02d}", "hallway", 2, sl, el, f"ots_{speaker.lower()}", lens,
             cam_p, tgt, 0.05, "right", fg,
             {
-                "hero": _actor_spec([-0.44, 0.52, 0.0], 16, emo_h, "neutral", hand_prop="cake_and_bag"),
-                "girl": _actor_spec([0.44, 0.52, 0.0], -16, emo_g, "neutral", hand_prop="ramen"),
+                "hero": _actor_spec([-0.44, 0.52, 0.0], 16, emo_h, "neutral", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
+                "girl": _actor_spec([0.44, 0.52, 0.0], -16, emo_g, "neutral", hand_prop="ramen", pose="hold_ramen_cup"),
             },
             ["apron", "ramen", "cake", "grocery_bag"],
             note=f"Dialogue OTS ({speaker}): {lr(li)['text'][:44]}",
@@ -298,7 +302,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S18", "kitchen", 2, s15, m15, "pov_fridge", 42,
         [-0.18, -1.85, 1.30], [0.42, 1.22, 1.20], 0.14, "right",
         "girl_shoulder",
-        {"girl": _actor_spec([-0.46, 0.44, 0.0], 22, "blush", "smug")},
+        {"girl": _actor_spec([-0.46, 0.44, 0.0], 22, "blush", "smug", pose="shock_shoulders_drop")},
         ["fridge_drawings", "noodle_stack", "apron"],
         note="CLIMAX SILENCE: fridge covered in stick figures + noodle towers",
     ))
@@ -317,8 +321,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [0.24, -1.38, 1.36], [-0.42, 0.40, 1.34], 0.08, "right",
         "counter_edge",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 14, "sad", "shock", hand_prop="cake_and_bag"),
-            "girl": _actor_spec([0.44, 0.40, 0.0], -14, "sad", "blush", hand_prop="ramen"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 14, "sad", "shock", hand_prop="cake_and_bag", pose="shock_shoulders_drop"),
+            "girl": _actor_spec([0.44, 0.40, 0.0], -14, "sad", "blush", hand_prop="ramen", pose="hold_ramen_cup"),
         },
         ["apron", "ramen", "noodle_stack", "fridge_drawings", "cake", "grocery_bag"],
         note="Hero realizes what she sacrificed (2D tears via sad.png)",
@@ -329,8 +333,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [-0.22, -1.26, 1.22], [0.42, 0.40, 1.18], 0.09, "right",
         "hero_shoulder",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 14, "sad", "sad"),
-            "girl": _actor_spec([0.44, 0.40, 0.0], -14, "blush", "sad", hand_prop="ramen"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 14, "sad", "sad", pose="shock_shoulders_drop"),
+            "girl": _actor_spec([0.44, 0.40, 0.0], -14, "blush", "sad", hand_prop="ramen", pose="hold_ramen_cup"),
         },
         ["apron", "ramen", "fridge_drawings"],
         note="'My shift only gives me one free staff meal a day.'",
@@ -344,8 +348,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [0.04, -2.42, 1.24], [0.0, 0.40, 1.04], 0.16, "right",
         "door_jamb",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "sad", "sad", hand_prop="cake_and_bag"),
-            "girl": _actor_spec([0.44, 0.40, 0.0], -12, "blush", "blush"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "sad", "sad", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
+            "girl": _actor_spec([0.44, 0.40, 0.0], -12, "blush", "blush", pose="shock_shoulders_drop"),
         },
         ["apron", "noodle_stack", "fridge_drawings", "cake", "grocery_bag"],
         note="Split-screen upstairs climax transitions from wide two-shot",
@@ -355,7 +359,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [-0.08, -0.92, 1.26], [0.36, 0.40, 1.14], 0.08, "right",
         "hero_hands_cake",
         {
-            "hero": _actor_spec([-0.44, -0.35, 0.0], 10, "happy", "sad", hand_prop="cake_and_bag"),
+            "hero": _actor_spec([-0.44, -0.35, 0.0], 10, "happy", "sad", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
             "girl": _actor_spec([0.36, 0.40, 0.0], -12, "shock", "blush"),
         },
         ["cake", "grocery_bag", "apron"],
@@ -368,7 +372,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [0.24, -1.38, 1.36], [-0.42, 0.40, 1.32], 0.10, "right",
         "cake_edge",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "happy", "sad", hand_prop="cake_and_bag"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "happy", "sad", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
             "girl": _actor_spec([0.44, 0.40, 0.0], -12, "shock", "blush"),
         },
         ["cake", "grocery_bag", "apron"],
@@ -380,7 +384,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [-0.22, -2.28, 1.24], [0.04, 0.40, 1.10], 0.10, "right",
         "table_edge",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "happy", "happy", hand_prop="cake_and_bag"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 12, "happy", "happy", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
             "girl": _actor_spec([0.44, 0.40, 0.0], -12, "happy", "shock"),
         },
         ["cake", "grocery_bag", "apron", "fridge_drawings"],
@@ -394,8 +398,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         [0.04, -2.42, 1.24], [0.0, 0.40, 1.02], 0.14, "right",
         "table_edge",
         {
-            "hero": _actor_spec([-0.44, 0.40, 0.0], 10, "happy", "happy"),
-            "girl": _actor_spec([0.44, 0.40, 0.0], -12, "happy", "happy"),
+            "hero": _actor_spec([-0.44, 0.40, 0.0], 10, "happy", "happy", pose="sit_eat_table"),
+            "girl": _actor_spec([0.44, 0.40, 0.0], -12, "happy", "happy", pose="sit_eat_table"),
         },
         ["bento_box", "cake", "fridge_drawings", "apron"],
         note="Six months later — sharing dinner every night",
@@ -414,7 +418,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S27", "bedroom", 3, s22, e22, "outro_loop", 40,
         [bx + 0.12, -2.42, 1.30], [bx, 0.48, 1.18], -0.10, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 14, "happy", "happy", look_dy=-0.25)},
+        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 14, "happy", "happy", look_dy=-0.25, pose="look_up_window")},
         ["rope_basket", "bento_box", "rain"],
         note="Seamless loop back to S01 window & rope",
     ))
@@ -424,10 +428,12 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S22_FB_TOP", "kitchen", 2, 0.0, 2.2, "split_top_girl_alone", 46,
         [0.18, -1.62, 1.20], [0.28, 0.42, 1.14], 0.08, "right",
         "counter_edge",
-        {"girl": _actor_spec([0.26, 0.42, 0.0], -8, "sad", "neutral", hand_prop="ramen")},
+        {"girl": _actor_spec([0.26, 0.42, 0.0], -8, "sad", "neutral", hand_prop="ramen", pose="hold_ramen_cup")},
         ["apron", "ramen", "noodle_stack", "fridge_drawings"],
         note="SPLIT-SCREEN TOP HALF: girl alone upstairs with instant noodles (cool dim kitchen)",
     )
+    fb_top["lighting_mood"] = "split_cool_kitchen"
+    fb_top["lighting"]["mood"] = "split_cool_kitchen"
     fb_top["is_flashback"] = True
     fb_top["split_role"] = "top"
     shots.append(fb_top)
@@ -436,10 +442,12 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S22_FB_BOT", "bedroom", 1, 0.0, 2.2, "split_bot_hero_eating", 46,
         [bx - 0.06, -1.60, 1.32], [bx - 0.14, 0.46, 1.24], 0.08, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral")},
+        {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral", pose="sit_eat_table")},
         ["rope_basket", "bento_box", "rain"],
         note="SPLIT-SCREEN BOTTOM HALF: hero happily eating her hot meal (warm lamp glow)",
     )
+    fb_bot["lighting_mood"] = "split_warm_bedroom"
+    fb_bot["lighting"]["mood"] = "split_warm_bedroom"
     fb_bot["is_flashback"] = True
     fb_bot["split_role"] = "bot"
     shots.append(fb_bot)

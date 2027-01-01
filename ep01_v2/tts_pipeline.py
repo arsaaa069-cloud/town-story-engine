@@ -515,6 +515,12 @@ def run_tts_pipeline(
         f"bgm_act1={bool(refs.get('bgm_act1'))} bgm_finale={bool(refs.get('bgm_finale'))} "
         f"font={config.FONT_PATH.name}(exists={config.FONT_PATH.is_file()})"
     )
+    missing_bgm = [k for k in ("bgm_act1", "bgm_finale") if not refs.get(k)]
+    if missing_bgm:
+        print(
+            f"[PRECHECK:BGM_PATH] Upload {', '.join(k + '.mp3' for k in missing_bgm)} -> "
+            f"{config.AUDIO_REFS_ROOT}/ (using soft rain/procedural fallback until present)"
+        )
 
     items = parse_script(s_path)
     line_ranges: list[dict[str, Any]] = []
@@ -611,14 +617,6 @@ def run_tts_pipeline(
         if actual_mode == "f5" and tts_model is not None and ref_key in prep_refs:
             _f5_synth_line(tts_model, prep_refs[ref_key], tts_text, raw_p)
             dur = _trim_silence_wav(raw_p, wav_p)
-            if whisper_model is not None:
-                try:
-                    line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
-                except Exception as exc:
-                    print(f"[WHISPER] CUDA runtime error ({exc}); switching to CPU int8 once.")
-                    from faster_whisper import WhisperModel
-                    whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8")
-                    line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
         else:
             edge_words = asyncio.run(_edge_synth_line(tts_text, voice, mp3_p))
             dur = _trim_silence_wav(mp3_p, wav_p)
@@ -627,7 +625,33 @@ def run_tts_pipeline(
                     {"word": w["word"], "role": role, "start": round(t0 + w["start"], 3), "end": round(min(t0 + dur, t0 + w["end"]), 3)}
                     for w in edge_words
                 ]
-            elif whisper_model is not None:
+
+        # Apply brisk atempo=1.12 STRICTLY to [NARRATOR] lines; HERO/GIRL & dramatic pauses stay untouched!
+        if role == "NARRATOR":
+            narr_tempo = 1.12
+            fast_p = work / f"line_{lid:02d}_{role}_fast.wav"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error", "-i", str(wav_p),
+                    "-af", f"atempo={narr_tempo:.3f}",
+                    "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(fast_p),
+                ],
+                check=True,
+            )
+            fast_p.replace(wav_p)
+            dur = _wav_duration(wav_p)
+            if line_words:
+                for w in line_words:
+                    w["start"] = round(t0 + (w["start"] - t0) / narr_tempo, 3)
+                    w["end"] = round(min(t0 + dur, t0 + (w["end"] - t0) / narr_tempo), 3)
+
+        if not line_words and whisper_model is not None:
+            try:
+                line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
+            except Exception as exc:
+                print(f"[WHISPER] CUDA runtime error ({exc}); switching to CPU int8 once.")
+                from faster_whisper import WhisperModel
+                whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8")
                 line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
 
         t1 = cur_t + dur
@@ -672,11 +696,6 @@ def run_tts_pipeline(
             check=True,
         )
         total_dur = _wav_duration(vo_wav)
-        # Keep brisk narrator pacing ONLY without speeding up emotional [HERO] lines (11, 13, 16, 19)
-        total_words_n = max(1, len(all_words))
-        cur_wps = total_words_n / max(0.1, total_dur)
-        if cur_wps < 2.85:
-            print(f"[TTS:PACE] {cur_wps:.2f} w/s (<2.85), skipping global atempo to protect emotional HERO lines {sorted(emotional_hero_ids)}.")
 
     actions = build_word_to_action(line_ranges, all_words)
     # Lip-sync words strictly for [HERO] and [GIRL] ([NARRATOR] keeps hero mouth closed!)
@@ -685,6 +704,7 @@ def run_tts_pipeline(
         "girl": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in all_words if w.get("role") == "GIRL"],
     }
     sfx_wav = a_dir / "sfx_bed.wav"
+    preview_mix_wav = a_dir / "audio_preview_mix.wav"
     music_mode = "dry_run"
     if not dry_run:
         _, music_mode = synthesize_sfx_bed(
@@ -692,11 +712,23 @@ def run_tts_pipeline(
             bgm_act1_path=refs.get("bgm_act1"),
             bgm_path=refs.get("bgm_finale"),
         )
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(vo_wav), "-i", str(sfx_wav),
+                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+                "-map", "[aout]", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
+                str(preview_mix_wav),
+            ],
+            check=True,
+        )
+        print(f"[AUDIO_MIX] Saved {preview_mix_wav} (voice + music + SFX + silence drop)")
 
     timings = {
         "episode": "ep01_food_on_a_rope",
         "mode": actual_mode,
         "music_mode": music_mode,
+        "narrator_atempo": 1.12,
         "loop_edge_trim_sec": 0.0,
         "girl_sassy_trim_start": config.GIRL_SASSY_TRIM_START,
         "girl_ref_resolved": str(refs["voice_girl_sassy"]) if refs.get("voice_girl_sassy") else "",
@@ -709,6 +741,7 @@ def run_tts_pipeline(
         "lip_sync_words": lip_sync_words,
         "vo_wav": str(vo_wav) if not dry_run else "",
         "sfx_wav": str(sfx_wav) if not dry_run else "",
+        "preview_mix_wav": str(preview_mix_wav) if not dry_run else "",
         "bgm_act1_path": str(refs["bgm_act1"]) if refs.get("bgm_act1") else "",
         "bgm_finale_path": str(refs["bgm_finale"]) if refs.get("bgm_finale") else "",
     }

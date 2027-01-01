@@ -1437,8 +1437,55 @@ def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_
     return (fwd_x * dx + fwd_y * dy) / norm
 
 
+POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
+    # Bone Euler angles in degrees (XYZ). RightArm is at -X, LeftArm is at +X facing local -Y.
+    "relaxed": {
+        "Torso": (2.0, 0.0, 0.0),
+        "Head": (0.0, 0.0, 0.0),
+        "RightArm": (5.0, 7.0, 0.0),
+        "LeftArm": (4.0, -7.0, 0.0),
+    },
+    "sit_eat_table": {
+        "Torso": (10.0, 0.0, 0.0),
+        "Head": (6.0, 2.0, 0.0),
+        "RightArm": (-48.0, 14.0, 8.0),
+        "LeftArm": (-36.0, -12.0, -6.0),
+    },
+    "hold_cake_and_bag": {
+        "Torso": (3.0, 0.0, 0.0),
+        "Head": (2.0, 2.5, 0.0),
+        "RightArm": (-56.0, 12.0, 10.0),
+        "LeftArm": (-44.0, -10.0, -6.0),
+    },
+    "hold_ramen_cup": {
+        "Torso": (2.5, 0.0, -3.0),
+        "Head": (3.0, -3.5, 2.0),
+        "RightArm": (-62.0, 16.0, 12.0),
+        "LeftArm": (-28.0, -10.0, -4.0),
+    },
+    "knock_door_4b": {
+        "Torso": (5.0, 0.0, -6.0),
+        "Head": (-2.0, 2.0, 4.0),
+        "RightArm": (-84.0, 10.0, 8.0),
+        "LeftArm": (-26.0, -8.0, -4.0),
+    },
+    "look_up_window": {
+        "Torso": (-3.0, 0.0, 6.0),
+        "Head": (-18.0, 4.0, -4.0),
+        "RightArm": (8.0, 10.0, 0.0),
+        "LeftArm": (6.0, -9.0, 0.0),
+    },
+    "shock_shoulders_drop": {
+        "Torso": (7.5, 0.0, 0.0),
+        "Head": (5.0, -4.0, 0.0),
+        "RightArm": (10.0, 4.0, 0.0),
+        "LeftArm": (10.0, -4.0, 0.0),
+    },
+}
+
+
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
-    """BEZIER idle breath + blink every 3-4s + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
+    """BEZIER idle breath + expressive pose + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
     arm = char["arm"]
     arm.location = Vector(spec["pos"])
     # FacePlate/R6 head faces local -Y, matching approved Gate 1 apply_relaxed_pose(yaw_deg=0 -> faces -Y camera)
@@ -1446,6 +1493,17 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     set_face_image(char, spec.get("emotion", "neutral"))
     for td in char["tears"]:
         td.hide_render = not bool(spec.get("tears", False))
+
+    pose_name = str(spec.get("pose") or "")
+    if not pose_name:
+        hp = spec.get("hand_prop")
+        if hp == "cake_and_bag":
+            pose_name = "hold_cake_and_bag"
+        elif hp == "ramen":
+            pose_name = "hold_ramen_cup"
+        else:
+            pose_name = "relaxed"
+    pose_def = POSE_LIBRARY.get(pose_name, POSE_LIBRARY["relaxed"])
 
     head_pb = arm.pose.bones["Head"]
     torso_pb = arm.pose.bones["Torso"]
@@ -1457,19 +1515,34 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     f_sh = min(f1, f0 + 10)
     head_tilt = math.radians(float(spec.get("look_dx", 0.0)) * 9.0)
     head_nod = math.radians(float(spec.get("look_dy", 0.0)) * 11.0)
+    h_base = tuple(math.radians(v) for v in pose_def["Head"])
+    t_base = tuple(math.radians(v) for v in pose_def["Torso"])
 
-    head_pb.rotation_euler = (0.0, 0.0, 0.0)
+    head_pb.rotation_euler = h_base
     head_pb.keyframe_insert("rotation_euler", frame=f0)
-    head_pb.rotation_euler = (head_nod, 0.0, head_tilt)
+    head_pb.rotation_euler = (h_base[0] + head_nod, h_base[1], h_base[2] + head_tilt)
     head_pb.keyframe_insert("rotation_euler", frame=f_head)
 
-    # Idle breathing on torso
-    torso_pb.rotation_euler = (0.0, 0.0, 0.0)
+    # Idle breathing on torso layered on top of named pose
+    torso_pb.rotation_euler = t_base
     torso_pb.keyframe_insert("rotation_euler", frame=f0)
-    torso_pb.rotation_euler = (math.radians(2.2), 0.0, head_tilt * 0.35)
+    torso_pb.rotation_euler = (t_base[0] + math.radians(2.0), t_base[1], t_base[2] + head_tilt * 0.35)
     torso_pb.keyframe_insert("rotation_euler", frame=f_sh)
-    torso_pb.rotation_euler = (math.radians(0.6), 0.0, head_tilt * 0.25)
+    torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
     torso_pb.keyframe_insert("rotation_euler", frame=f1)
+
+    # Expressive arm poses (avoid stiff toy-soldier straight-down arms!)
+    for bn in ("RightArm", "LeftArm"):
+        pb = arm.pose.bones.get(bn)
+        if pb is not None and bn in pose_def:
+            pb.rotation_mode = "XYZ"
+            a_base = tuple(math.radians(v) for v in pose_def[bn])
+            pb.rotation_euler = a_base
+            pb.keyframe_insert("rotation_euler", frame=f0)
+            pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
+            pb.keyframe_insert("rotation_euler", frame=f_sh)
+            pb.rotation_euler = a_base
+            pb.keyframe_insert("rotation_euler", frame=f1)
 
     if arm.animation_data and arm.animation_data.action:
         for fc in arm.animation_data.action.fcurves:
@@ -1946,12 +2019,12 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
     if location_key == "bedroom":
         cx, wy = 1.41, 1.72
         # Bright light oak floor cleanly above any grey imported floor + pastel striped wallpaper wall
-        _make_uv_quad("bed_bright_floor", 4.6, 5.4, floor_mat, col, (cx, 0.15, 0.010), horizontal=True)
+        _make_uv_quad("bed_bright_floor", 4.8, 5.6, floor_mat, col, (cx, 0.15, 0.014), horizontal=True)
         wall_mat = _make_room_tex_mat("bed_wall_mat", "wall_bedroom_pastel.png", (0.97, 0.92, 0.86, 1.0), roughness=0.88, emission_strength=0.14)
         _make_uv_quad("bed_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
         # Cozy pastel rug under characters
         rug = _make_beveled_box("bed_cozy_rug", (1.75, 1.25, 0.012), make_bsdf_mat("bed_rug_mat", (0.92, 0.84, 0.78, 1.0), roughness=0.94), col, bevel=0.006)
-        rug.location = (cx, 0.55, 0.016)
+        rug.location = (cx, 0.55, 0.020)
 
         # Bright sunlit window with anime sky & curtains on viewer-right side
         win_sky = _make_room_tex_mat("bed_win_sky", "window_sky.png", (0.76, 0.88, 1.0, 1.0), roughness=0.4, emission_strength=1.65)
@@ -2598,53 +2671,76 @@ def _apply_act_lighting_mood(mood: str) -> None:
     key = bpy.data.objects.get("KeyLight")
     fill = bpy.data.objects.get("CoolFill")
     rim = bpy.data.objects.get("RimLight")
+    bed_lamp = bpy.data.objects.get("CozyBedLamp")
+    kit_strip = bpy.data.objects.get("CozyKitStrip")
 
-    if mood == "cool_night_one_side":
-        # Act 1: dim cool rainy night background + 1 warm side lamp/window accent
+    if mood in ("cool_night_one_side", "split_warm_bedroom"):
+        is_split_warm = mood == "split_warm_bedroom"
+        # Act 1: deep cool rainy night background + ONE strong warm desk-lamp side key + cool blue window rim
         if bg:
-            bg.inputs["Color"].default_value = (0.20, 0.28, 0.46, 1.0)
-            bg.inputs["Strength"].default_value = 0.28
+            bg.inputs["Color"].default_value = (0.08, 0.12, 0.26, 1.0) if not is_split_warm else (0.14, 0.13, 0.22, 1.0)
+            bg.inputs["Strength"].default_value = 0.14 if not is_split_warm else 0.17
         if key and key.data:
-            key.data.energy = 215.0
-            key.data.color = (1.0, 0.78, 0.48)
+            key.data.energy = 265.0 if not is_split_warm else 295.0
+            key.data.color = (1.0, 0.72, 0.38) if not is_split_warm else (1.0, 0.78, 0.44)
         if fill and fill.data:
-            fill.data.energy = 26.0
-            fill.data.color = (0.48, 0.62, 0.92)
+            fill.data.energy = 14.0 if not is_split_warm else 18.0
+            fill.data.color = (0.36, 0.54, 0.96)
         if rim and rim.data:
-            rim.data.energy = 240.0
+            rim.data.energy = 285.0
+            rim.data.color = (0.48, 0.70, 1.0)
+        if bed_lamp and bed_lamp.data:
+            bed_lamp.data.energy = 68.0 if not is_split_warm else 92.0
+            bed_lamp.data.color = (1.0, 0.78, 0.46)
         # Swap bedroom window to rainy indigo night sky so Act 1 never shows daytime clouds!
         win_obj = bpy.data.objects.get("bed_window_pane")
         night_png = config.TEXTURES_DIR / "rooms" / "window_night_rain.png"
         if win_obj is not None and win_obj.data and win_obj.data.materials:
-            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.10, 0.14, 0.28, 1.0), roughness=0.45, emission_strength=1.25)
+            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.08, 0.12, 0.26, 1.0), roughness=0.45, emission_strength=1.15)
             win_obj.data.materials[0] = wm
             print(f"[NIGHT_WIN] Swapped bed_window_pane -> {night_png.name} (exists={night_png.is_file()})")
         wg = bpy.data.objects.get("CozyBedWindowGlow")
         if wg and wg.data:
-            wg.data.energy = 28.0
-            wg.data.color = (0.48, 0.64, 0.98)
+            wg.data.energy = 24.0
+            wg.data.color = (0.38, 0.58, 1.0)
+    elif mood == "split_cool_kitchen":
+        # Split-screen top half: cold dim evening kitchen (girl alone with instant noodles)
+        if bg:
+            bg.inputs["Color"].default_value = (0.12, 0.18, 0.34, 1.0)
+            bg.inputs["Strength"].default_value = 0.18
+        if key and key.data:
+            key.data.energy = 175.0
+            key.data.color = (0.76, 0.86, 1.0)
+        if fill and fill.data:
+            fill.data.energy = 20.0
+            fill.data.color = (0.42, 0.58, 0.92)
+        if rim and rim.data:
+            rim.data.energy = 210.0
+            rim.data.color = (0.56, 0.74, 1.0)
+        if kit_strip and kit_strip.data:
+            kit_strip.data.energy = 24.0
     elif mood == "hallway_sconce":
         # Act 2a: warm side sconce in hallway 4B
         if bg:
-            bg.inputs["Color"].default_value = (0.56, 0.52, 0.48, 1.0)
-            bg.inputs["Strength"].default_value = 0.42
+            bg.inputs["Color"].default_value = (0.48, 0.44, 0.42, 1.0)
+            bg.inputs["Strength"].default_value = 0.34
         if key and key.data:
-            key.data.energy = 230.0
-            key.data.color = (1.0, 0.84, 0.60)
+            key.data.energy = 235.0
+            key.data.color = (1.0, 0.84, 0.58)
         if fill and fill.data:
-            fill.data.energy = 44.0
+            fill.data.energy = 36.0
         if rim and rim.data:
             rim.data.energy = 250.0
     elif mood == "fridge_dramatic":
         # Act 2b: slightly darker edges + focused light on drawings & noodle stack
         if bg:
-            bg.inputs["Color"].default_value = (0.34, 0.36, 0.46, 1.0)
-            bg.inputs["Strength"].default_value = 0.30
+            bg.inputs["Color"].default_value = (0.24, 0.28, 0.40, 1.0)
+            bg.inputs["Strength"].default_value = 0.24
         if key and key.data:
             key.data.energy = 245.0
             key.data.color = (1.0, 0.88, 0.70)
         if fill and fill.data:
-            fill.data.energy = 32.0
+            fill.data.energy = 26.0
     # Act 3 ('gate1_warm_bright'): keep exact v1.0-cast-locked bright warm lighting unchanged!
 
 
@@ -2714,12 +2810,19 @@ def apply_handheld_sway(
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
 
 
-def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = None) -> None:
-    """Fast comic-sheet storyboard: build each room ONCE, skip existing frames, 360x640 @ 8 samples."""
+def run_gate_storyboard(
+    manifest: dict[str, Any],
+    only_segs: list[str] | None = None,
+    out_dir: Path | None = None,
+    samples: int = 8,
+    res: tuple[int, int] = (360, 640),
+    force_overwrite: bool = False,
+) -> None:
+    """Fast comic-sheet storyboard: build each room ONCE, skip existing frames, configurable res/samples."""
     import time
 
     sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
-    out_dir = config.GATES_DIR / "storyboard_frames"
+    out_dir = out_dir or (config.GATES_DIR / "storyboard_frames")
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Group pending shots by location so we import GLBs & lock hair only 3 times instead of 30!
@@ -2731,13 +2834,13 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
             continue
         loc = shot["location"]
         out_p = out_dir / f"{sid}_{loc}.png"
-        if not only_segs and out_p.is_file() and out_p.stat().st_size > 1024:
+        if not only_segs and not force_overwrite and out_p.is_file() and out_p.stat().st_size > 1024:
             skipped += 1
             continue
         by_loc.setdefault(loc, []).append(shot)
 
     total_todo = sum(len(v) for v in by_loc.values())
-    print(f"[RESUME] storyboard todo={total_todo} skipped={skipped} locs={list(by_loc.keys())}", flush=True)
+    print(f"[RESUME] storyboard todo={total_todo} skipped={skipped} locs={list(by_loc.keys())} res={res[0]}x{res[1]} spp={samples}", flush=True)
     if total_todo == 0:
         return
 
@@ -2747,7 +2850,7 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
     for loc, loc_shots in by_loc.items():
         t_scene = time.perf_counter()
         chars, props, col_fx = _build_base_scene(loc, manifest)
-        setup_render_42(samples=8, res=(360, 640))
+        setup_render_42(samples=samples, res=res)
         # Cache original daytime bedroom window material so Act 3 restores it after Act 1 night shots
         win_obj = bpy.data.objects.get("bed_window_pane")
         day_win_mat = win_obj.data.materials[0] if (win_obj and win_obj.data and win_obj.data.materials) else None
@@ -2873,10 +2976,22 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
     print(f"[FACING_CHECK: {summary_status}] checked={facing_checked} fails={facing_fails}", flush=True)
 
 
+def run_gate_hero3(manifest: dict[str, Any]) -> None:
+    """Fast HD showcase: S01, S13, and S22_FB split pair at 1080x1920 @ 24 samples."""
+    run_gate_storyboard(
+        manifest,
+        only_segs=["S01", "S13", "S22_FB_TOP", "S22_FB_BOT"],
+        out_dir=config.GATES_DIR / "hero3_frames",
+        samples=24,
+        res=(1080, 1920),
+        force_overwrite=True,
+    )
+
+
 def _parse_args() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gate", choices=["1", "2", "3", "4", "storyboard"], default=None)
+    ap.add_argument("--gate", choices=["1", "2", "3", "4", "storyboard", "hero3"], default=None)
     ap.add_argument("--tune-girl-hair", action="store_true", help="Render fast 3x3 close-up girl_hair tuning grid")
     ap.add_argument("--only-segs", default="", help="Comma-separated segment IDs, e.g. S03,S07")
     return ap.parse_args(argv)
@@ -2890,9 +3005,11 @@ def main() -> int:
         run_tune_girl_hair(manifest)
         return 0
     if args.gate is None:
-        raise SystemExit("Pass --gate {1,2,3,4,storyboard} or --tune-girl-hair")
+        raise SystemExit("Pass --gate {1,2,3,4,storyboard,hero3} or --tune-girl-hair")
     if args.gate == "storyboard":
         run_gate_storyboard(manifest, only_segs=only)
+    elif args.gate == "hero3":
+        run_gate_hero3(manifest)
     elif args.gate == "1":
         run_gate_1(manifest)
     elif args.gate == "2":

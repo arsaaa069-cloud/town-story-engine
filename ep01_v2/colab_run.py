@@ -16,7 +16,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 KEY_LOG_TAGS = (
     "[PRECHECK]",
+    "[PRECHECK:BGM_PATH]",
     "[TTS]",
+    "[AUDIO_MIX]",
     "[ROOM_TEX]",
     "[FACE_CUSTOM:",
     "[FACE_TEX:",
@@ -176,6 +178,7 @@ def run_stage(
     _run_py("ep01_v2.faces_gen", [], env, "faces_gen")
 
     vo_wav = config.AUDIO_DIR / "vo_ep01.wav"
+    preview_mix_wav = config.AUDIO_DIR / "audio_preview_mix.wav"
     if not force_tts and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
         print(f"[RESUME] Reusing existing {vo_wav.name} + timings.json (pass --force-tts to regenerate)", flush=True)
     else:
@@ -194,6 +197,8 @@ def run_stage(
         except Exception:
             pass
 
+    audio_preview = preview_mix_wav if preview_mix_wav.is_file() else vo_wav
+
     if stage == "storyboard":
         sb_dir = config.GATES_DIR / "storyboard_frames"
         if force_storyboard and sb_dir.is_dir():
@@ -210,10 +215,32 @@ def run_stage(
             env,
             "sheet",
         )
-        _maybe_display_colab(sb_sheet, vo_wav)
+        _maybe_display_colab(sb_sheet, audio_preview)
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(facing_summary or "[FACING_CHECK: SKIPPED] (cached frames reused)", flush=True)
-        print(f"[DONE:storyboard] sheet={sb_sheet} | vo={vo_wav}", flush=True)
+        print(f"[DONE:storyboard] sheet={sb_sheet} | audio={audio_preview}", flush=True)
+        return 0
+
+    if stage == "hero3":
+        h3_dir = config.GATES_DIR / "hero3_frames"
+        h3_sheet = config.GATES_DIR / "ep01_hero3_sheet.png"
+        facing_summary = _run_blender_gate("hero3", env)
+        _run_py(
+            "ep01_v2.post_assemble",
+            [
+                "--sheet-dir", str(h3_dir),
+                "--sheet-out", str(h3_sheet),
+                "--sheet-cols", "3",
+                "--sheet-thumb-w", "540",
+                "--exclude-split-parts",
+            ],
+            env,
+            "hero3_sheet",
+        )
+        _maybe_display_colab(h3_sheet, audio_preview)
+        print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
+        print(facing_summary or "[FACING_CHECK: SKIPPED]", flush=True)
+        print(f"[DONE:hero3] sheet={h3_sheet} | audio={audio_preview}", flush=True)
         return 0
 
     if stage == "full":
@@ -228,7 +255,7 @@ def run_stage(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="One-button EP01 Colab runner")
-    ap.add_argument("--stage", choices=["storyboard", "full"], default="storyboard")
+    ap.add_argument("--stage", choices=["storyboard", "hero3", "full"], default="storyboard")
     ap.add_argument("--engine", choices=["f5", "edge"], default="f5")
     ap.add_argument("--sassy-trim", default="0.5")
     ap.add_argument("--skip-pull", action="store_true")

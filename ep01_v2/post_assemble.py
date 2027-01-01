@@ -148,8 +148,14 @@ def build_split_screen_still(
     return out_png
 
 
-def build_contact_sheet(images_dir: Path, out_png: Path, cols: int = 4, thumb_w: int = 360) -> Path:
-    """Stitch Gate 1 / 2 / 3 / storyboard preview stills into a clean inspection contact sheet."""
+def build_contact_sheet(
+    images_dir: Path,
+    out_png: Path,
+    cols: int = 4,
+    thumb_w: int = 360,
+    exclude_split_parts: bool = False,
+) -> Path:
+    """Stitch Gate 1 / 2 / 3 / storyboard / hero3 stills into a clean inspection contact sheet."""
     from PIL import Image, ImageDraw
 
     # Auto-compose S22_FB_split.png whenever S22_FB_TOP & S22_FB_BOT stills are present
@@ -159,6 +165,8 @@ def build_contact_sheet(images_dir: Path, out_png: Path, cols: int = 4, thumb_w:
         build_split_screen_still(top_hits[0], bot_hits[0], images_dir / "S22_FB_split.png")
 
     imgs = sorted(images_dir.glob("*.png"))
+    if exclude_split_parts:
+        imgs = [p for p in imgs if not (p.name.startswith("S22_FB_TOP") or p.name.startswith("S22_FB_BOT"))]
     if not imgs:
         raise FileNotFoundError(f"No PNG stills found in {images_dir}")
     thumb_h = int(round(thumb_w * (config.RES_Y / config.RES_X)))
@@ -411,12 +419,21 @@ def main() -> int:
     ap.add_argument("--ass-only", action="store_true")
     ap.add_argument("--sheet-dir", default="", help="Build contact sheet PNG from directory of stills")
     ap.add_argument("--sheet-out", default="")
+    ap.add_argument("--sheet-cols", type=int, default=4)
+    ap.add_argument("--sheet-thumb-w", type=int, default=360)
+    ap.add_argument("--exclude-split-parts", action="store_true")
     ap.add_argument("--cpu", action="store_true", help="Use libx264 instead of h264_nvenc")
     args = ap.parse_args()
 
     if args.sheet_dir:
         out_p = Path(args.sheet_out) if args.sheet_out else Path(args.sheet_dir) / "_contact_sheet.png"
-        build_contact_sheet(Path(args.sheet_dir), out_p)
+        build_contact_sheet(
+            Path(args.sheet_dir),
+            out_p,
+            cols=args.sheet_cols,
+            thumb_w=args.sheet_thumb_w,
+            exclude_split_parts=args.exclude_split_parts,
+        )
         return 0
     if args.ass_only:
         tm = json.loads(Path(args.timings).read_text(encoding="utf-8"))
