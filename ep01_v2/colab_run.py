@@ -92,16 +92,23 @@ def _build_env(engine: str = "f5", trim_start: str = "0.5") -> dict[str, str]:
 def _run_py(module: str, args: list[str], env: dict[str, str], label: str) -> None:
     cmd = [sys.executable, "-u", "-m", module, *args]
     print(f">>> [{label}] {' '.join(cmd)}", flush=True)
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, text=True, capture_output=True)
-    for line in (res.stdout or "").splitlines():
-        if any(tag in line for tag in KEY_LOG_TAGS):
-            print(line, flush=True)
-    if res.returncode != 0:
-        if res.stdout:
-            print("\n".join(res.stdout.splitlines()[-30:]), flush=True)
-        if res.stderr:
-            print(res.stderr, flush=True)
-        raise RuntimeError(f"{label} failed with exit={res.returncode}")
+    tail: list[str] = []
+    proc = subprocess.Popen(
+        cmd, cwd=str(REPO_ROOT), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        tail.append(line)
+        if len(tail) > 50:
+            tail.pop(0)
+        if label == "tts_pipeline" or any(tag in line for tag in KEY_LOG_TAGS):
+            print(line, end="", flush=True)
+    rc = proc.wait()
+    if rc != 0:
+        print("".join(tail), flush=True)
+        raise RuntimeError(f"{label} failed with exit={rc}")
 
 
 def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> str:

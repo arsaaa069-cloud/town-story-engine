@@ -655,6 +655,7 @@ def run_tts_pipeline(
                 line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
 
         t1 = cur_t + dur
+        print(f"[TTS:LINE] {lid + 1:02d}/{len(items):02d} {role} dur={dur:.2f}s gap={line_gap:.2f}s", flush=True)
         all_words.extend(line_words if line_words else _estimate_words(text, t0, t1, role))
         line_ranges.append({
             "id": lid, "role": role, "ref_key": ref_key, "voice": voice,
