@@ -55,11 +55,31 @@ def _build_env(engine: str = "f5", trim_start: str = "0.5") -> dict[str, str]:
     env["PYTHONUNBUFFERED"] = "1"
     env.setdefault("TTS_ENGINE", engine)
     env.setdefault("GIRL_SASSY_TRIM_START", trim_start)
-    # Include NVIDIA EGL libs on Colab headless T4 when present
+    # Isolated headless NVIDIA EGL on Colab T4 (prevents EGL_BAD_MATCH / CPU llvmpipe fallback!)
     egl_dir = Path("/content/nvidia_gl")
+    egl_only_dir = Path("/content/nvidia_egl_only")
+    egl_json = egl_only_dir / "10_nvidia.json"
     if egl_dir.is_dir():
+        env.pop("DISPLAY", None)
+        env.pop("EGL_PLATFORM", None)
+        env.pop("__GLX_VENDOR_LIBRARY_NAME", None)
         cur = env.get("LD_LIBRARY_PATH", "")
         env["LD_LIBRARY_PATH"] = f"{egl_dir}:{cur}" if cur else str(egl_dir)
+        if not egl_json.is_file():
+            egl_only_dir.mkdir(parents=True, exist_ok=True)
+            egl_json.write_text(
+                '{"file_format_version": "1.0.0", "ICD": {"library_path": "libEGL_nvidia.so.0"}}',
+                encoding="utf-8",
+            )
+        env["__EGL_VENDOR_LIBRARY_DIRS"] = str(egl_only_dir)
+        env["__EGL_VENDOR_LIBRARY_FILENAMES"] = str(egl_json)
+        print(
+            f"[EGL_ENV] nvidia_gl=True libEGL_nvidia={(egl_dir / 'libEGL_nvidia.so.0').exists()} "
+            f"vendor_json={egl_json.is_file()}",
+            flush=True,
+        )
+    else:
+        print("[EGL_ENV] WARNING: /content/nvidia_gl not found!", flush=True)
     # Ensure repo root is importable
     py_path = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = f"{REPO_ROOT}:{py_path}" if py_path else str(REPO_ROOT)
