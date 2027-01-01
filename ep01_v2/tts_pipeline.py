@@ -159,11 +159,11 @@ def _wav_duration(path: Path) -> float:
 
 
 def _trim_silence_wav(src_wav: Path, dst_wav: Path, sr: int = 44100) -> float:
-    """Resample to 44.1kHz mono PCM WAV and trim dead air while protecting word tails (0.06s)."""
+    """Resample to 44.1kHz mono PCM WAV, trim dead air (0.06s tail pad), and normalize loudness per line."""
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error", "-i", str(src_wav),
-            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.060,areverse",
+            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.060,areverse,loudnorm=I=-16:TP=-1.5:LRA=11",
             "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav),
         ],
         check=True,
@@ -291,11 +291,11 @@ def build_word_to_action(line_ranges: list[dict[str, Any]], words: list[dict[str
 
 
 def _load_bgm_array(bgm_path: Path, total_dur: float, trim_start_s: float = 0.0, sr: int = 44100):
-    """Trim BGM from trim_start_s, convert to mono float32 matching total_dur (looped if shorter)."""
+    """Trim BGM from trim_start_s, loop seamlessly via -stream_loop -1, and apply mono float32 array matching total_dur."""
     import numpy as np
 
     tmp_wav = bgm_path.parent / f"_bgm_{bgm_path.stem}_trimmed.wav"
-    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-stream_loop", "-1"]
     if trim_start_s > 0.0:
         cmd += ["-ss", f"{trim_start_s:.3f}"]
     cmd += ["-i", str(bgm_path), "-t", f"{total_dur + 1.0:.3f}", "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(tmp_wav)]
@@ -318,25 +318,30 @@ def synthesize_sfx_bed(
     bgm_path: Path | None = None,
     sr: int = 44100,
 ) -> tuple[Path, str]:
-    """Act 1 bgm_act1.mp3 (or soft rain/ambient bed) from 0:00 -> sharp cut to silence at fridge reveal
-    -> real bgm_finale.mp3 (trimmed 00:03, -20 dB) faded in strictly on 'My turn.' (piano fallback).
+    """Use bgm_finale.mp3 across the entire video (looped, ss=3.0s):
+      - Act 1 & start of Act 2: soft -19 dB under voice
+      - Fridge reveal (S18-S21 -> 'My turn.'): smooth 0.8s fade to complete silence + heartbeat
+      - 'My turn.' -> end: warm re-entry at -15.5 dB from main chord (3.0s), 0.35s tail fade for clean Loop
     """
     import numpy as np
 
     n = max(sr, int(round(total_dur * sr)))
     rng = np.random.default_rng(42)
-    duck_gain = float(10.0 ** (config.BGM_DUCK_DB / 20.0))  # -20 dB -> 0.10
+    act1_gain = float(10.0 ** (-19.0 / 20.0))   # -19 dB under Act 1 speech
+    fin_gain = float(10.0 ** (-15.5 / 20.0))    # -15.5 dB warm finale support
 
-    # 1) Soft rainy Tuesday ambience (always present in Act 1, drops sharply at fridge reveal)
+    # 1) Soft low-passed rainy Tuesday ambience (-4 dB quieter, no harsh hiss)
     noise = rng.standard_normal(n).astype(np.float32)
-    k = np.ones(18, dtype=np.float32) / 18.0
-    rain = np.convolve(noise, k, mode="same") * 0.045
+    # Apply gentle lowpass=f=4500 approximation (2-pass moving average) + -4 dB attenuation
+    k1 = np.ones(14, dtype=np.float32) / 14.0
+    k2 = np.ones(22, dtype=np.float32) / 22.0
+    rain = np.convolve(np.convolve(noise, k1, mode="same"), k2, mode="same") * 0.028
 
     sil_start = actions.get("climax_silence_start")
     piano_t = actions.get("piano_enter_my_turn")
     rain_exit = actions.get("climb_stairs_sfx") or sil_start
     if rain_exit is not None:
-        fade = int(1.2 * sr) if "climb_stairs_sfx" in actions else int(0.10 * sr)
+        fade = int(1.2 * sr) if "climb_stairs_sfx" in actions else int(0.8 * sr)
         i0 = max(0, int(rain_exit * sr))
         if i0 > fade:
             rain[i0 - fade:i0] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
@@ -349,17 +354,19 @@ def synthesize_sfx_bed(
 
     bed = rain.copy()
 
-    # 1b) Optional Act 1 music (0:00 -> fridge reveal sharp silence drop)
+    # 1b) Act 1 & early Act 2 music: dedicated bgm_act1.mp3 OR seamlessly looped bgm_finale.mp3 (ss=3.0s)
+    act1_src = bgm_act1_path if (bgm_act1_path is not None and bgm_act1_path.is_file()) else bgm_path
+    act1_trim = 0.0 if (bgm_act1_path is not None and bgm_act1_path.is_file()) else config.BGM_TRIM_START_SEC
     act1_mode = "ambient_rain"
-    if bgm_act1_path is not None and bgm_act1_path.is_file():
-        act1_mode = f"bgm_act1 ({bgm_act1_path.name}, {config.BGM_DUCK_DB:.0f}dB)"
-        b1 = _load_bgm_array(bgm_act1_path, total_dur, trim_start_s=0.0, sr=sr)
-        env1 = np.full(n, duck_gain, dtype=np.float32)
+    if act1_src is not None and act1_src.is_file():
+        act1_mode = f"{act1_src.name} (ss={act1_trim:.1f}s, -19dB)"
+        b1 = _load_bgm_array(act1_src, total_dur, trim_start_s=act1_trim, sr=sr)
+        env1 = np.full(n, act1_gain, dtype=np.float32)
         if sil_start is not None:
             i0 = max(0, int(sil_start * sr))
-            fade_out = int(0.10 * sr)
+            fade_out = int(0.8 * sr)  # smooth 0.8s drop to silence at fridge reveal
             if i0 > fade_out:
-                env1[i0 - fade_out:i0] = np.linspace(duck_gain, 0.0, fade_out, dtype=np.float32)
+                env1[i0 - fade_out:i0] = np.linspace(act1_gain, 0.0, fade_out, dtype=np.float32)
             env1[i0:] = 0.0
         bed += b1[:n] * env1
 
@@ -438,19 +445,23 @@ def synthesize_sfx_bed(
             pulse = np.sin(2.0 * math.pi * 58.0 * kt) * np.exp(-kt * 16.0)
             _mix_at(max(0.0, sil_start - 0.15) + beat, pulse, 0.18)
 
-    # 3) Finale music track: real bgm_finale.mp3 entering strictly on "My turn." (or procedural piano fallback)
+    # 3) Finale music track: real bgm_finale.mp3 entering strictly on "My turn." at -15.5 dB from main chord (3.0s)
     fin_mode = "procedural_piano_fallback"
     if bgm_path is not None and bgm_path.is_file():
-        fin_mode = f"bgm_finale ({bgm_path.name}, ss={config.BGM_TRIM_START_SEC:.1f}s, {config.BGM_DUCK_DB:.0f}dB)"
-        bgm = _load_bgm_array(bgm_path, total_dur, trim_start_s=config.BGM_TRIM_START_SEC, sr=sr)
-        env2 = np.zeros(n, dtype=np.float32)
+        fin_mode = f"{bgm_path.name} (ss={config.BGM_TRIM_START_SEC:.1f}s, -15.5dB)"
         enter_t = piano_t if piano_t is not None else (sil_start + 3.0 if sil_start is not None else 0.0)
         i_p = max(0, min(n, int(enter_t * sr)))
-        fade_in = min(int(1.2 * sr), max(0, n - i_p))
+        rem_n = max(1, n - i_p)
+        rem_dur = rem_n / float(sr)
+        bgm_fin = _load_bgm_array(bgm_path, rem_dur, trim_start_s=config.BGM_TRIM_START_SEC, sr=sr)
+        env2 = np.full(rem_n, fin_gain, dtype=np.float32)
+        fade_in = min(int(0.8 * sr), rem_n)
         if fade_in > 0:
-            env2[i_p:i_p + fade_in] = np.linspace(0.0, duck_gain * 1.15, fade_in, dtype=np.float32)
-        env2[i_p + fade_in:] = duck_gain * 1.15
-        bed += bgm[:n] * env2
+            env2[:fade_in] = np.linspace(0.0, fin_gain, fade_in, dtype=np.float32)
+        tail_fade = min(int(0.35 * sr), rem_n)
+        if tail_fade > 0:
+            env2[-tail_fade:] *= np.linspace(1.0, 0.0, tail_fade, dtype=np.float32)
+        bed[i_p:i_p + rem_n] += bgm_fin[:rem_n] * env2
     elif piano_t is not None:
         chords = [
             (0.0, (261.63, 329.63, 392.00, 493.88)),
@@ -473,7 +484,12 @@ def synthesize_sfx_bed(
                 sig += 0.16 * np.sin(2.0 * math.pi * (fq * 2.0) * pt) * np.exp(-pt * 2.2)
             bed[st:st + actual] += (sig / len(freqs)) * env_c * 0.22
 
-    music_mode = f"{act1_mode} -> SILENCE -> {fin_mode}"
+    # Clean 0.35s tail fade on the bed for seamless loop seam
+    bed_tail = min(int(0.35 * sr), n)
+    if bed_tail > 0:
+        bed[-bed_tail:] *= np.linspace(1.0, 0.0, bed_tail, dtype=np.float32)
+
+    music_mode = f"{act1_mode} -> SILENCE(0.8s) -> {fin_mode}"
     bed = np.clip(bed, -0.92, 0.92)
     pcm = (bed * 32767.0).astype(np.int16)
     out_wav.parent.mkdir(parents=True, exist_ok=True)
@@ -717,7 +733,7 @@ def run_tts_pipeline(
             [
                 "ffmpeg", "-y", "-loglevel", "error",
                 "-i", str(vo_wav), "-i", str(sfx_wav),
-                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
+                "-filter_complex", "[1:a]lowpass=f=4500[bed];[0:a][bed]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]",
                 "-map", "[aout]", "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le",
                 str(preview_mix_wav),
             ],

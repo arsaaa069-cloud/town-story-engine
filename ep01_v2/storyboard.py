@@ -265,15 +265,15 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         note="Knocks on apartment 4B expecting an old lady",
     ))
     shots.append(_shot(
-        "S13", "hallway", 2, m9, e9, "closeup_reveal", 60,
-        [-0.32, -1.55, 1.24], [0.36, 0.56, 1.18], 0.11, "right",
+        "S13", "hallway", 2, m9, e9, "closeup_reveal", 38,
+        [0.02, -2.18, 1.18], [0.02, 0.56, 1.04], 0.10, "right",
         "door_edge",
         {
-            "hero": _actor_spec([-0.44, 0.52, 0.0], 18, "shock", "neutral", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
-            "girl": _actor_spec([0.44, 0.52, 0.0], -16, "neutral", "neutral", hand_prop="ramen", pose="hold_ramen_cup"),
+            "hero": _actor_spec([-0.50, 0.52, 0.0], 14, "shock", "neutral", hand_prop="cake_and_bag", pose="hold_cake_and_bag"),
+            "girl": _actor_spec([0.50, 0.52, 0.0], -14, "neutral", "neutral", hand_prop="ramen", pose="hold_ramen_cup"),
         },
         ["apron", "ramen", "cake", "grocery_bag"],
-        note="Reveal: girl his age in cream cafe apron holding ramen cup by door 4B",
+        note="Reveal: clean unobstructed 2-shot in front of door 4B (hero cake+bag, girl ramen)",
     ))
 
     # Dialogue ping-pong in hallway 4B (lines 11-14)
@@ -425,8 +425,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
 
     # Dedicated 50/50 split-screen "Upstairs" climax pair (composed into S22_FB by post_assemble.py)
     fb_top = _shot(
-        "S22_FB_TOP", "kitchen", 2, 0.0, 2.2, "split_top_girl_alone", 46,
-        [0.18, -1.62, 1.20], [0.28, 0.42, 1.14], 0.08, "right",
+        "S22_FB_TOP", "kitchen", 2, 0.0, 2.2, "split_top_girl_alone", 38,
+        [0.14, -2.10, 1.16], [0.24, 0.42, 1.02], 0.08, "right",
         "counter_edge",
         {"girl": _actor_spec([0.26, 0.42, 0.0], -8, "sad", "neutral", hand_prop="ramen", pose="hold_ramen_cup")},
         ["apron", "ramen", "noodle_stack", "fridge_drawings"],
@@ -439,8 +439,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
     shots.append(fb_top)
 
     fb_bot = _shot(
-        "S22_FB_BOT", "bedroom", 1, 0.0, 2.2, "split_bot_hero_eating", 46,
-        [bx - 0.06, -1.60, 1.32], [bx - 0.14, 0.46, 1.24], 0.08, "left",
+        "S22_FB_BOT", "bedroom", 1, 0.0, 2.2, "split_bot_hero_eating", 38,
+        [bx - 0.10, -2.08, 1.24], [bx - 0.14, 0.46, 1.06], 0.08, "left",
         "window_frame_rain",
         {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral", pose="sit_eat_table")},
         ["rope_basket", "bento_box", "rain"],

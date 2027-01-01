@@ -1193,10 +1193,17 @@ def build_procedural_props(
         _link_only(rope, col)
         props["rope"] = rope
 
-        basket_mat = make_bsdf_mat("basket_mat", (0.78, 0.86, 0.94, 0.94), roughness=0.35, alpha=0.94)
+        basket_mat = make_bsdf_mat("basket_mat", (0.26, 0.34, 0.46, 0.96), roughness=0.58, alpha=0.96)
         basket = _make_beveled_box("prop_plastic_basket", (0.36, 0.28, 0.17), basket_mat, col, bevel=0.02)
         basket.location = (rope_x, rope_y, 1.32)
         props["rope_basket"] = basket
+        # Small readable yellow sticky note stuck to the front of the basket (iconic hook detail)
+        sn_mat = make_bsdf_mat("basket_note_mat", (0.98, 0.86, 0.30, 1.0), roughness=0.76)
+        sn = _make_beveled_box("prop_basket_note", (0.11, 0.008, 0.10), sn_mat, col, bevel=0.002)
+        sn.location = (rope_x + 0.04, rope_y - 0.145, 1.33)
+        sn.rotation_euler = (0.0, math.radians(-8.0), 0.0)
+        sn.parent = basket
+        sn.matrix_parent_inverse = basket.matrix_world.inverted()
 
         # Import real bento_box_clean.glb inside the plastic basket (no procedural food box)
         bento_info = assets.get("bento_box", {})
@@ -1438,48 +1445,49 @@ def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_
 
 
 POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
-    # Bone Euler angles in degrees (XYZ). RightArm is at -X, LeftArm is at +X facing local -Y.
+    # Bone Euler angles in degrees (XYZ). Verified against Gate 1 apply_relaxed_pose():
+    # +X tilts arm FORWARD toward camera (-Y); RightArm=-X side (+Y spreads out), LeftArm=+X side (-Y spreads out).
     "relaxed": {
         "Torso": (2.0, 0.0, 0.0),
         "Head": (0.0, 0.0, 0.0),
-        "RightArm": (5.0, 7.0, 0.0),
-        "LeftArm": (4.0, -7.0, 0.0),
+        "RightArm": (6.0, 7.0, 0.0),
+        "LeftArm": (6.0, -7.0, 0.0),
     },
     "sit_eat_table": {
-        "Torso": (10.0, 0.0, 0.0),
-        "Head": (6.0, 2.0, 0.0),
-        "RightArm": (-48.0, 14.0, 8.0),
-        "LeftArm": (-36.0, -12.0, -6.0),
+        "Torso": (6.0, 0.0, 0.0),
+        "Head": (5.0, 1.5, 0.0),
+        "RightArm": (30.0, 7.0, 3.0),
+        "LeftArm": (26.0, -7.0, -3.0),
     },
     "hold_cake_and_bag": {
         "Torso": (3.0, 0.0, 0.0),
-        "Head": (2.0, 2.5, 0.0),
-        "RightArm": (-56.0, 12.0, 10.0),
-        "LeftArm": (-44.0, -10.0, -6.0),
+        "Head": (2.0, 2.0, 0.0),
+        "RightArm": (32.0, 6.0, 4.0),
+        "LeftArm": (28.0, -6.0, -3.0),
     },
     "hold_ramen_cup": {
-        "Torso": (2.5, 0.0, -3.0),
-        "Head": (3.0, -3.5, 2.0),
-        "RightArm": (-62.0, 16.0, 12.0),
-        "LeftArm": (-28.0, -10.0, -4.0),
+        "Torso": (2.5, 0.0, -2.0),
+        "Head": (2.5, -3.0, 1.5),
+        "RightArm": (34.0, 7.0, 5.0),
+        "LeftArm": (20.0, -6.0, -2.0),
     },
     "knock_door_4b": {
-        "Torso": (5.0, 0.0, -6.0),
-        "Head": (-2.0, 2.0, 4.0),
-        "RightArm": (-84.0, 10.0, 8.0),
-        "LeftArm": (-26.0, -8.0, -4.0),
+        "Torso": (4.0, 0.0, -5.0),
+        "Head": (-2.0, 2.0, 3.0),
+        "RightArm": (35.0, 6.0, 4.0),
+        "LeftArm": (18.0, -6.0, -2.0),
     },
     "look_up_window": {
-        "Torso": (-3.0, 0.0, 6.0),
-        "Head": (-18.0, 4.0, -4.0),
-        "RightArm": (8.0, 10.0, 0.0),
-        "LeftArm": (6.0, -9.0, 0.0),
+        "Torso": (-2.5, 0.0, 4.0),
+        "Head": (-14.0, 3.0, -3.0),
+        "RightArm": (10.0, 8.0, 0.0),
+        "LeftArm": (8.0, -7.0, 0.0),
     },
     "shock_shoulders_drop": {
-        "Torso": (7.5, 0.0, 0.0),
-        "Head": (5.0, -4.0, 0.0),
-        "RightArm": (10.0, 4.0, 0.0),
-        "LeftArm": (10.0, -4.0, 0.0),
+        "Torso": (6.0, 0.0, 0.0),
+        "Head": (4.0, -3.0, 0.0),
+        "RightArm": (10.0, 5.0, 0.0),
+        "LeftArm": (10.0, -5.0, 0.0),
     },
 }
 
@@ -2100,11 +2108,21 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         _add_soft_light("CozyBedLamp", "POINT", 42.0, (1.0, 0.86, 0.62), (cx - 0.25, wy - 0.30, 1.48), col, size=0.35)
 
     elif location_key == "hallway":
-        cx, wy = 0.0, 1.68
+        cx, wy = 0.0, 1.22
+        # Hide any blank imported yellow GLB wall sitting between the actors and our cozy 4B door backdrop
+        for eo in env_objs:
+            if eo.type != "MESH" or not eo.data or not eo.data.vertices:
+                continue
+            pts = [eo.matrix_world @ v.co for v in eo.data.vertices]
+            cy = sum(p.y for p in pts) / max(1, len(pts))
+            hz = max(p.z for p in pts) - min(p.z for p in pts)
+            if hz > 1.0 and 0.45 < cy < 2.2:
+                eo.hide_render = True
+                eo.hide_viewport = True
         # Bright honey-oak parquet floor (completely replaces dark black floor!) + cream/sage wainscot wall
         _make_uv_quad("hall_bright_floor", 4.2, 5.2, floor_mat, col, (cx, 0.25, 0.014), horizontal=True)
-        wall_mat = _make_room_tex_mat("hall_wall_mat", "wall_cream_wainscot.png", (0.96, 0.92, 0.84, 1.0), roughness=0.84, emission_strength=0.14)
-        _make_uv_quad("hall_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
+        wall_mat = _make_room_tex_mat("hall_wall_mat", "wall_cream_wainscot.png", (0.96, 0.92, 0.84, 1.0), roughness=0.84, emission_strength=0.10)
+        _make_uv_quad("hall_bright_wall", 3.6, 3.0, wall_mat, col, (cx, wy, 1.50))
 
         # Handsome wooden apartment door right in frame behind characters + crisp 4B plaque
         door = _make_beveled_box("hall_door", (0.92, 0.06, 2.04), oak_light, col, bevel=0.012)
@@ -2125,10 +2143,10 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         handle = _make_beveled_box("hall_handle", (0.11, 0.05, 0.032), brass_mat, col, bevel=0.008)
         handle.location = (cx + 0.31, wy - 0.065, 1.00)
         peep = _make_beveled_box("hall_peep", (0.036, 0.025, 0.036), brass_mat, col, bevel=0.012)
-        peep.location = (cx, wy - 0.06, 1.62)
-        # Crisp 4B plaque
-        pl_mat = _make_room_tex_mat("hall_4b_mat", "plaque_4b.png", (0.24, 0.28, 0.34, 1.0), roughness=0.45, emission_strength=0.14)
-        _make_uv_quad("hall_4b_plaque", 0.28, 0.14, pl_mat, col, (cx, wy - 0.062, 1.82))
+        peep.location = (cx, wy - 0.06, 1.56)
+        # Crisp oversized 4B plaque clearly readable in S11-S17 & S13_hallway
+        pl_mat = _make_room_tex_mat("hall_4b_mat", "plaque_4b.png", (0.20, 0.24, 0.30, 1.0), roughness=0.45, emission_strength=0.16)
+        _make_uv_quad("hall_4b_plaque", 0.36, 0.18, pl_mat, col, (cx, wy - 0.062, 1.72))
 
         # Warm glowing sconce beside door
         sconce = _make_beveled_box("hall_sconce", (0.13, 0.11, 0.20), bulb_mat, col, bevel=0.025)
@@ -2674,51 +2692,82 @@ def _apply_act_lighting_mood(mood: str) -> None:
     bed_lamp = bpy.data.objects.get("CozyBedLamp")
     kit_strip = bpy.data.objects.get("CozyKitStrip")
 
+    def _dim_room_mat(mat_name: str, val_mult: float, emission_val: float = 0.0) -> None:
+        m = bpy.data.materials.get(mat_name)
+        if not m or not m.use_nodes:
+            return
+        nt = m.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf is None:
+            return
+        if "Emission Strength" in bsdf.inputs:
+            bsdf.inputs["Emission Strength"].default_value = float(emission_val)
+        bc_in = bsdf.inputs["Base Color"]
+        hsv = nt.nodes.get("ep01_mood_hsv")
+        if bc_in.is_linked:
+            src_sock = bc_in.links[0].from_socket
+            if hsv is None:
+                hsv = nt.nodes.new("ShaderNodeHueSaturation")
+                hsv.name = "ep01_mood_hsv"
+                nt.links.new(src_sock, hsv.inputs["Color"])
+                nt.links.new(hsv.outputs["Color"], bc_in)
+            hsv.inputs["Value"].default_value = float(val_mult)
+        elif hsv is not None:
+            hsv.inputs["Value"].default_value = float(val_mult)
+
+    # Restore default brightness before applying active mood (safe across reused rooms)
+    _dim_room_mat("bed_wall_mat", 1.0, 0.14)
+    _dim_room_mat("cozy_floor_oak", 1.0, 0.0)
+    _dim_room_mat("kit_tile_mat", 1.0, 0.14)
+
     if mood in ("cool_night_one_side", "split_warm_bedroom"):
         is_split_warm = mood == "split_warm_bedroom"
-        # Act 1: deep cool rainy night background + ONE strong warm desk-lamp side key + cool blue window rim
+        # Act 1: deep cool rainy night walls + ONE crisp warm desk-lamp key on hero + cool blue window rim
         if bg:
-            bg.inputs["Color"].default_value = (0.08, 0.12, 0.26, 1.0) if not is_split_warm else (0.14, 0.13, 0.22, 1.0)
-            bg.inputs["Strength"].default_value = 0.14 if not is_split_warm else 0.17
+            bg.inputs["Color"].default_value = (0.05, 0.08, 0.20, 1.0) if not is_split_warm else (0.10, 0.10, 0.18, 1.0)
+            bg.inputs["Strength"].default_value = 0.09 if not is_split_warm else 0.14
         if key and key.data:
-            key.data.energy = 265.0 if not is_split_warm else 295.0
+            key.data.energy = 235.0 if not is_split_warm else 285.0
             key.data.color = (1.0, 0.72, 0.38) if not is_split_warm else (1.0, 0.78, 0.44)
         if fill and fill.data:
-            fill.data.energy = 14.0 if not is_split_warm else 18.0
-            fill.data.color = (0.36, 0.54, 0.96)
+            fill.data.energy = 6.0 if not is_split_warm else 12.0
+            fill.data.color = (0.32, 0.50, 0.96)
         if rim and rim.data:
-            rim.data.energy = 285.0
+            rim.data.energy = 210.0
             rim.data.color = (0.48, 0.70, 1.0)
         if bed_lamp and bed_lamp.data:
-            bed_lamp.data.energy = 68.0 if not is_split_warm else 92.0
-            bed_lamp.data.color = (1.0, 0.78, 0.46)
-        # Swap bedroom window to rainy indigo night sky so Act 1 never shows daytime clouds!
+            bed_lamp.data.energy = 38.0 if not is_split_warm else 74.0
+            bed_lamp.data.color = (1.0, 0.76, 0.42)
+        _dim_room_mat("bed_wall_mat", 0.26 if not is_split_warm else 0.42, 0.0)
+        _dim_room_mat("cozy_floor_oak", 0.34 if not is_split_warm else 0.52, 0.0)
+        # Swap bedroom window to rainy indigo night sky with controlled emission so rope_basket never blows out
         win_obj = bpy.data.objects.get("bed_window_pane")
         night_png = config.TEXTURES_DIR / "rooms" / "window_night_rain.png"
         if win_obj is not None and win_obj.data and win_obj.data.materials:
-            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.08, 0.12, 0.26, 1.0), roughness=0.45, emission_strength=1.15)
+            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.06, 0.10, 0.22, 1.0), roughness=0.45, emission_strength=0.82)
             win_obj.data.materials[0] = wm
             print(f"[NIGHT_WIN] Swapped bed_window_pane -> {night_png.name} (exists={night_png.is_file()})")
         wg = bpy.data.objects.get("CozyBedWindowGlow")
         if wg and wg.data:
-            wg.data.energy = 24.0
-            wg.data.color = (0.38, 0.58, 1.0)
+            wg.data.energy = 12.0
+            wg.data.color = (0.34, 0.54, 1.0)
     elif mood == "split_cool_kitchen":
         # Split-screen top half: cold dim evening kitchen (girl alone with instant noodles)
         if bg:
-            bg.inputs["Color"].default_value = (0.12, 0.18, 0.34, 1.0)
-            bg.inputs["Strength"].default_value = 0.18
+            bg.inputs["Color"].default_value = (0.10, 0.16, 0.30, 1.0)
+            bg.inputs["Strength"].default_value = 0.16
         if key and key.data:
-            key.data.energy = 175.0
+            key.data.energy = 180.0
             key.data.color = (0.76, 0.86, 1.0)
         if fill and fill.data:
-            fill.data.energy = 20.0
+            fill.data.energy = 16.0
             fill.data.color = (0.42, 0.58, 0.92)
         if rim and rim.data:
             rim.data.energy = 210.0
             rim.data.color = (0.56, 0.74, 1.0)
         if kit_strip and kit_strip.data:
-            kit_strip.data.energy = 24.0
+            kit_strip.data.energy = 18.0
+        _dim_room_mat("kit_tile_mat", 0.44, 0.0)
     elif mood == "hallway_sconce":
         # Act 2a: warm side sconce in hallway 4B
         if bg:
