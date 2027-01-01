@@ -1540,31 +1540,30 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
     torso_pb.keyframe_insert("rotation_euler", frame=f1)
 
-    # Clean S01-style gentle arm poses (flush shoulders, zero upward flip!)
+    # Remove stale DAMPED_TRACK hold constraints before setting pose
+    for bn in ("RightArm", "LeftArm"):
+        pb = arm.pose.bones.get(bn)
+        if pb is not None:
+            for c in list(pb.constraints):
+                if c.name == "ep01_hold_track":
+                    pb.constraints.remove(c)
+
+    # For hold poses, zero out LeftArm/RightArm (DAMPED_TRACK in attach_hand_props drives them cleanly!)
+    is_hold_pose = pose_name in ("hold_cake_and_bag", "hold_ramen_cup", "sit_eat_table")
     for bn in ("RightArm", "LeftArm"):
         pb = arm.pose.bones.get(bn)
         if pb is not None and bn in pose_def:
             pb.rotation_mode = "XYZ"
-            a_base = tuple(math.radians(v) for v in pose_def[bn])
-            pb.rotation_euler = a_base
-            pb.keyframe_insert("rotation_euler", frame=f0)
-            pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
-            pb.keyframe_insert("rotation_euler", frame=f_sh)
-            pb.rotation_euler = a_base
-            pb.keyframe_insert("rotation_euler", frame=f1)
-
-    bpy.context.view_layer.update()
-    # Hard safety check on actual rendered arm mesh height vs torso shoulder height
-    torso_obj = bpy.data.objects.get(f"{char['key']}_Torso")
-    if torso_obj is not None:
-        _, t_mx = _mesh_world_bbox([torso_obj])
-        for bn in ("RightArm", "LeftArm"):
-            am = bpy.data.objects.get(f"{char['key']}_{bn}")
-            if am is not None:
-                _, a_mx = _mesh_world_bbox([am])
-                ok = a_mx.z <= (t_mx.z + 0.08)
-                tag = "PASS" if ok else "WARN"
-                print(f"[ARM_CHECK:{char['key']}:{bn}] arm_top={a_mx.z:.3f} torso_top={t_mx.z:.3f} ({tag})", flush=True)
+            if is_hold_pose:
+                pb.rotation_euler = (0.0, 0.0, 0.0)
+            else:
+                a_base = tuple(math.radians(v) for v in pose_def[bn])
+                pb.rotation_euler = a_base
+                pb.keyframe_insert("rotation_euler", frame=f0)
+                pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
+                pb.keyframe_insert("rotation_euler", frame=f_sh)
+                pb.rotation_euler = a_base
+                pb.keyframe_insert("rotation_euler", frame=f1)
 
     if arm.animation_data and arm.animation_data.action:
         for fc in arm.animation_data.action.fcurves:
@@ -1736,6 +1735,62 @@ def attach_hand_props(
             return mid + (rot @ Vector((0.0, y_fwd, z_off)))
         return _torso_front_pos(ckey, 0.0, -0.32 + y_fwd, 0.02 + z_off)
 
+    # Remove stale DAMPED_TRACK hold constraints from previous shot before wiring new targets
+    for ch in chars.values():
+        arm_o = ch["arm"]
+        for bn in ("RightArm", "LeftArm"):
+            pb = arm_o.pose.bones.get(bn)
+            if pb is not None:
+                for c in list(pb.constraints):
+                    if c.name == "ep01_hold_track":
+                        pb.constraints.remove(c)
+
+    def _attach_arm_damped_track(ckey: str, prop_obj: bpy.types.Object, half_w_x: float, y_off: float = 0.0, z_off: float = -0.01) -> None:
+        arm_o = chars[ckey]["arm"]
+        yaw = arm_o.rotation_euler.z
+        rot = Matrix.Rotation(yaw, 3, "Z")
+        targets: dict[str, bpy.types.Object] = {}
+        # RightArm is at character -X (viewer-left), LeftArm is at character +X (viewer-right)
+        for bn, sx in (("RightArm", -half_w_x), ("LeftArm", half_w_x)):
+            emp = bpy.data.objects.new(f"tmp_grip_{ckey}_{bn}", None)
+            emp.empty_display_type = "PLAIN_AXES"
+            emp.empty_display_size = 0.03
+            emp.location = prop_obj.location + (rot @ Vector((sx, y_off, z_off)))
+            _link_only(emp, col)
+            emp.parent = prop_obj
+            emp.matrix_parent_inverse = prop_obj.matrix_world.inverted()
+            temp_objs.append(emp)
+            targets[bn] = emp
+            pb = arm_o.pose.bones.get(bn)
+            if pb is not None:
+                pb.rotation_mode = "XYZ"
+                pb.rotation_euler = (0.0, 0.0, 0.0)
+                con = pb.constraints.new("DAMPED_TRACK")
+                con.name = "ep01_hold_track"
+                con.target = emp
+                con.track_axis = "TRACK_Y"
+                con.influence = 1.0
+
+        bpy.context.view_layer.update()
+        char_fwd_w = (arm_o.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
+        for bn, emp in targets.items():
+            pb = arm_o.pose.bones.get(bn)
+            if pb is None:
+                continue
+            head_w = arm_o.matrix_world @ pb.head
+            tail_w = arm_o.matrix_world @ pb.tail
+            tgt_w = emp.matrix_world.translation
+            fwd_proj = (tail_w - head_w).dot(char_fwd_w)
+            below_ok = tail_w.z < (head_w.z - 0.10)
+            fwd_ok = fwd_proj > 0.04
+            dist = (tail_w - tgt_w).length
+            tag = "PASS" if (below_ok and fwd_ok) else "FAIL"
+            print(
+                f"[ARM_CHECK:{ckey}:{bn}] head_z={head_w.z:.3f} tail_z={tail_w.z:.3f} "
+                f"fwd={fwd_proj:+.3f} dist={dist:.3f} ({tag})",
+                flush=True,
+            )
+
     # 1) Girl holds crisp instant ramen cup visibly in front of her cream apron (S13 & S22_FB_TOP)
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
@@ -1755,6 +1810,7 @@ def attach_hand_props(
         ch1.rotation_euler = (math.radians(12.0), math.radians(-18.0), 0.0)
         chars["girl"]["attach_to_bone"](cup, "Torso")
         temp_objs.extend([cup, band, lid, ch1])
+        _attach_arm_damped_track("girl", cup, half_w_x=0.082, y_off=0.0, z_off=-0.01)
         print(f"[PROP_POS:girl:ramen] ({pos.x:.2f}, {pos.y:.2f}, {pos.z:.2f})", flush=True)
 
     # 2) Hero holds cake box visibly in front of his chest + kraft grocery bag at right side (S13)
@@ -1784,6 +1840,7 @@ def attach_hand_props(
         gr2 = _make_part_child(bag, "held_bag_veg2", "cyl", (0.035, 0.01, 0.165), (0.020, 0.020, 0.085), leaf_m)
         chars["hero"]["attach_to_bone"](bag, "Torso")
         temp_objs.extend([bag, gr1, gr2])
+        _attach_arm_damped_track("hero", cake_box, half_w_x=0.155, y_off=0.0, z_off=-0.02)
         print(f"[PROP_POS:hero:cake_and_bag] cake=({c_pos.x:.2f},{c_pos.y:.2f},{c_pos.z:.2f}) bag=({b_pos.x:.2f},{b_pos.y:.2f},{b_pos.z:.2f})", flush=True)
 
     # 3) Hero holds warm ceramic bowl of rice & curry visibly in front of chest (S22_FB_BOT)
@@ -1804,6 +1861,7 @@ def attach_hand_props(
         ch.rotation_euler = (math.radians(52.0), math.radians(-18.0), 0.0)
         chars["hero"]["attach_to_bone"](bowl, "Torso")
         temp_objs.extend([bowl, rice, curry, ch])
+        _attach_arm_damped_track("hero", bowl, half_w_x=0.125, y_off=0.0, z_off=-0.01)
         print(f"[PROP_POS:hero:meal_bowl] ({m_pos.x:.2f}, {m_pos.y:.2f}, {m_pos.z:.2f})", flush=True)
 
     return temp_objs
