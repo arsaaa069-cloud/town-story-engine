@@ -74,45 +74,55 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     )
 
     raw_words = list(timings.get("words", []))
-    # Group strictly 1 word at a time, pairing only if both are ultra-short (e.g. "I am", "a")
+    # Group 1 word at a time (or pair 2 ultra-short words); emit sequential active-word karaoke states
+    # so the current spoken word pops in warm golden-orange (#FFB830 -> ASS BGR &H0030B8FF&) while others stay white.
+    active_col = "&H0030B8FF&"
+    white_col = "&H00FFFFFF&"
     events: list[dict[str, Any]] = []
     i = 0
     while i < len(raw_words):
         cur = raw_words[i]
-        txt = str(cur["word"]).strip()
+        t0 = str(cur["word"]).strip()
         ws = float(cur["start"])
-        we = float(cur["end"])
+        we = max(ws + 0.08, float(cur["end"]))
         role = str(cur.get("role", "NARRATOR"))
         if (
             i + 1 < len(raw_words)
             and raw_words[i + 1].get("role") == role
-            and len(re.sub(r"[^\w]", "", txt)) <= 2
+            and len(re.sub(r"[^\w]", "", t0)) <= 2
             and len(re.sub(r"[^\w]", "", str(raw_words[i + 1]["word"]))) <= 3
             and (float(raw_words[i + 1]["start"]) - we) <= 0.08
         ):
             nxt = raw_words[i + 1]
-            txt = f"{txt} {str(nxt['word']).strip()}"
-            we = float(nxt["end"])
+            t1 = str(nxt["word"]).strip()
+            w1s = float(nxt["start"])
+            w1e = max(w1s + 0.08, float(nxt["end"]))
+            events.append({"tokens": [(t0, ws, max(ws + 0.06, w1s)), (t1, w1s, w1e)], "role": role})
             i += 2
         else:
+            events.append({"tokens": [(t0, ws, we)], "role": role})
             i += 1
-        events.append({"text": txt, "start": ws, "end": max(ws + 0.08, we), "role": role})
 
+    emitted = 0
     for ev in events:
-        clean_toks = {re.sub(r"[^\w']", "", t.lower()) for t in ev["text"].split()}
-        is_accent = any(t in config.ACCENT_WORDS for t in clean_toks)
-        col = config.SUBTITLE_COLORS_ASS["ACCENT"] if is_accent else config.SUBTITLE_COLORS_ASS.get(ev["role"], config.SUBTITLE_COLORS_ASS["NARRATOR"])
-        in_split = split_window is not None and split_window[0] <= ev["start"] <= split_window[1]
-        wy = split_y if in_split else sub_y
-        pop = "{\\pos(" + f"{sub_x},{wy}" + ")\\c" + col + "\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
-        safe_txt = ev["text"].replace("{", "").replace("}", "")
-        lines.append(
-            f"Dialogue: 1,{_fmt_ass_time(ev['start'])},{_fmt_ass_time(ev['end'])},Word,,0,0,0,,{pop}{safe_txt}"
-        )
+        toks = ev["tokens"]
+        safe_toks = [t[0].replace("{", "").replace("}", "") for t in toks]
+        for active_idx, (_, ts, te) in enumerate(toks):
+            in_split = split_window is not None and split_window[0] <= ts <= split_window[1]
+            wy = split_y if in_split else sub_y
+            parts = []
+            for j, stxt in enumerate(safe_toks):
+                col = active_col if j == active_idx else white_col
+                parts.append(f"{{\\c{col}}}{stxt}")
+            pop = "{\\pos(" + f"{sub_x},{wy}" + ")\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
+            lines.append(
+                f"Dialogue: 1,{_fmt_ass_time(ts)},{_fmt_ass_time(te)},Word,,0,0,0,,{pop}{' '.join(parts)}"
+            )
+            emitted += 1
 
     out_ass.parent.mkdir(parents=True, exist_ok=True)
     out_ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[ASS] Wrote {out_ass} ({len(events)} word events, default_y={config.SUBTITLE_Y_PCT:.2f}, split_y=0.50)")
+    print(f"[ASS] Wrote {out_ass} ({emitted} karaoke word events, active=#FFB830, default_y={config.SUBTITLE_Y_PCT:.2f}, split_y=0.50)")
     return out_ass
 
 
@@ -272,7 +282,7 @@ def assemble_final_mp4(
     piano_s = float(sb.get("piano_enter_my_turn", sil_s + 10.0))
 
     fonts_dir_path = config.FONT_DIR
-    print(f"[FONT] Using {config.FONT_PATH.name} from fontsdir={fonts_dir_path}")
+    print(f"[SUBTITLE_FONT] path={config.FONT_PATH} exists={config.FONT_PATH.is_file()} fontsdir={fonts_dir_path}", flush=True)
     fonts_dir = str(fonts_dir_path).replace("\\", "/").replace(":", "\\:")
     ass_esc = str(ass_path).replace("\\", "/").replace(":", "\\:")
 
@@ -375,7 +385,7 @@ def assemble_final_mp4(
     v_filters.append(f"[v_vig0]split=2[vc_sharp][vc_blur]")
     v_filters.append(f"[vc_blur]gblur=sigma=8:steps=1[v_bl]")
     v_filters.append(f"[vc_sharp][v_bl]blend=all_expr='if(between(T,{sil_s:.2f},{piano_s:.2f}),A*(1-0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2)))+B*(0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2))),A)'[v_vig]")
-    v_filters.append(f"[v_vig]ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
+    v_filters.append(f"[v_vig]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
 
     # Audio chain (seamless 0.00s loop edge trim!)
     a_map = []
@@ -515,7 +525,7 @@ def assemble_preview_mp4(
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(base_v), "-i", str(audio_src),
-            "-filter_complex", f"[0:v]ass='{ass_esc}':fontsdir='{fdir_esc}'[vout]",
+            "-filter_complex", f"[0:v]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fdir_esc}'[vout]",
             "-map", "[vout]", "-map", "1:a:0",
             "-t", f"{total_prev:.3f}",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "19",

@@ -80,11 +80,11 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
     hsv.inputs["Saturation"].default_value = 1.20
     hsv.inputs["Value"].default_value = 1.00
     glare = nt.nodes.new("CompositorNodeGlare")
-    glare.glare_type = config.GLARE_TYPE
-    glare.quality = "HIGH"
-    glare.threshold = 1.05
-    glare.mix = -0.55
-    glare.size = config.GLARE_SIZE
+    glare.glare_type = "FOG_GLOW"
+    glare.quality = "MEDIUM"
+    glare.threshold = 0.95
+    glare.size = 7
+    glare.mix = -0.78
     comp = nt.nodes.new("CompositorNodeComposite")
     nt.links.new(rl.outputs["Image"], hsv.inputs["Image"])
     nt.links.new(hsv.outputs["Image"], glare.inputs["Image"])
@@ -1367,17 +1367,24 @@ def create_camera(
     col: bpy.types.Collection,
     focus_obj: bpy.types.Object | None = None,
     track_obj: bpy.types.Object | None = None,
+    shot_type: str = "",
 ) -> bpy.types.Object:
     cd = bpy.data.cameras.new("Cam")
     cd.lens = float(lens_mm)
     cd.sensor_width = 36.0
     cd.dof.use_dof = True
-    if focus_obj is not None:
-        cd.dof.focus_object = focus_obj
-    else:
+    st = (shot_type or "").lower()
+    is_sharp_insert = st == "macro_insert" or st.startswith("pov_")
+    if is_sharp_insert:
+        cd.dof.focus_object = None
         cd.dof.focus_distance = max(0.3, (Vector(target) - Vector(pos)).length)
-    # Soft shallow bokeh on closeup_*/macro_insert shots (lens_mm >= 62 sets fstop=2.0 in storyboard)
-    cd.dof.aperture_fstop = 1.6 if float(fstop) <= 2.0 else float(fstop)
+        cd.dof.aperture_fstop = 5.6
+    else:
+        if focus_obj is not None:
+            cd.dof.focus_object = focus_obj
+        else:
+            cd.dof.focus_distance = max(0.3, (Vector(target) - Vector(pos)).length)
+        cd.dof.aperture_fstop = 2.8
     cam = bpy.data.objects.new("Cam", cd)
     cam.location = Vector(pos)
     direction = Vector(target) - Vector(pos)
@@ -1765,17 +1772,46 @@ def attach_hand_props(
             if pb is not None:
                 pb.rotation_mode = "XYZ"
                 pb.rotation_euler = (0.0, 0.0, 0.0)
-                track_axis = "TRACK_Y" if pb.bone.tail_local.z < pb.bone.head_local.z else "TRACK_NEGATIVE_Y"
                 con = pb.constraints.new("DAMPED_TRACK")
                 con.name = "ep01_hold_track"
                 con.target = emp
-                con.track_axis = track_axis
                 con.influence = 0.55
-                print(
-                    f"[ARM_TRACK] {ckey}:{bn} axis={track_axis} "
-                    f"tail_local_z={pb.bone.tail_local.z:.3f} head_local_z={pb.bone.head_local.z:.3f}",
-                    flush=True,
-                )
+
+                torso_obj = bpy.data.objects.get(f"{ckey}_Torso")
+                arm_mesh = bpy.data.objects.get(f"{ckey}_{bn}")
+                t_top = _mesh_world_bbox([torso_obj])[1].z if torso_obj is not None else 99.0
+
+                best_axis = None
+                best_score = -999.0
+                for cand_axis in ("TRACK_Y", "TRACK_NEGATIVE_Y"):
+                    con.track_axis = cand_axis
+                    bpy.context.view_layer.update()
+                    head_w = arm_o.matrix_world @ pb.head
+                    tail_w = arm_o.matrix_world @ pb.tail
+                    vec = tail_w - head_w
+                    down_dot = vec.normalized().dot(Vector((0.0, 0.0, -1.0))) if vec.length > 1e-5 else -1.0
+                    below_ok = tail_w.z < (head_w.z - 0.10)
+                    a_top = _mesh_world_bbox([arm_mesh])[1].z if arm_mesh is not None else -99.0
+                    mesh_ok = True if ckey == "hero" else (a_top <= (t_top + 0.09))
+                    if below_ok and mesh_ok and down_dot > best_score:
+                        best_score = down_dot
+                        best_axis = cand_axis
+                    print(
+                        f"[ARM_TRACK_TRY] {ckey}:{bn} axis={cand_axis} "
+                        f"head_z={head_w.z:.3f} tail_z={tail_w.z:.3f} down_dot={down_dot:+.2f} "
+                        f"arm_top={a_top:.3f} torso_top={t_top:.3f} ok={below_ok and mesh_ok}",
+                        flush=True,
+                    )
+
+                if best_axis is not None:
+                    con.track_axis = best_axis
+                    print(f"[ARM_TRACK] {ckey}:{bn} selected={best_axis} down_dot={best_score:+.2f}", flush=True)
+                else:
+                    # Safety fallback: remove constraint and leave clean relaxed arm pose (never wings!)
+                    pb.constraints.remove(con)
+                    sgn_s = 1.0 if bn == "RightArm" else -1.0
+                    pb.rotation_euler = Euler((math.radians(4.0), math.radians(sgn_s * 5.0), 0.0), "XYZ")
+                    print(f"[ARM_TRACK] {ckey}:{bn} FALLBACK relaxed (neither axis kept arm below shoulder)", flush=True)
 
         bpy.context.view_layer.update()
         char_fwd_w = (arm_o.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
@@ -1790,7 +1826,7 @@ def attach_hand_props(
             below_ok = tail_w.z < (head_w.z - 0.10)
             fwd_ok = fwd_proj > 0.04
             dist = (tail_w - tgt_w).length
-            tag = "PASS" if (below_ok and fwd_ok) else "FAIL"
+            tag = "PASS" if (below_ok and fwd_ok) else "RELAXED"
             print(
                 f"[ARM_CHECK:{ckey}:{bn}] head_z={head_w.z:.3f} tail_z={tail_w.z:.3f} "
                 f"fwd={fwd_proj:+.3f} dist={dist:.3f} ({tag})",
@@ -2680,6 +2716,7 @@ def run_gate_3(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         create_camera(
             shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
             focus_obj=_pick_focus_obj(chars, shot),
+            shot_type=str(shot.get("shot_type", "")),
         )
         out_p = out_dir / f"{shot['id']}_{shot['location']}.png"
         bpy.context.scene.render.filepath = str(out_p)
@@ -2724,6 +2761,7 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         cam = create_camera(
             shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
             focus_obj=_pick_focus_obj(chars, shot),
+            shot_type=str(shot.get("shot_type", "")),
         )
         # Smooth BEZIER slow push-in
         p0 = Vector(shot["cam_pos"])
@@ -2882,6 +2920,26 @@ def _apply_act_lighting_mood(mood: str) -> None:
     _dim_room_mat("bed_wall_mat", 1.0, 0.14)
     _dim_room_mat("cozy_floor_oak", 1.0, 0.0)
     _dim_room_mat("kit_tile_mat", 1.0, 0.14)
+
+    # Toggle delicate night back rim light (does NOT modify any existing lights!)
+    back_rim = bpy.data.objects.get("ep01_night_rim_back")
+    is_dark_night = mood in ("cool_night_one_side", "split_warm_bedroom")
+    if is_dark_night:
+        if back_rim is None:
+            ldata = bpy.data.lights.new("ep01_night_rim_back", type="AREA")
+            ldata.shape = "RECTANGLE"
+            ldata.size = 1.6
+            ldata.size_y = 0.8
+            back_rim = bpy.data.objects.new("ep01_night_rim_back", ldata)
+            bpy.context.scene.collection.objects.link(back_rim)
+        back_rim.hide_render = False
+        back_rim.location = Vector((-0.65, 1.35, 2.35))
+        back_rim.rotation_euler = (Vector((0.0, -0.05, 1.15)) - back_rim.location).to_track_quat("-Z", "Y").to_euler()
+        back_rim.data.energy = 85.0 if mood == "cool_night_one_side" else 70.0
+        back_rim.data.color = (0.68, 0.82, 1.0)
+        print(f"[NIGHT_RIM] Enabled ep01_night_rim_back energy={back_rim.data.energy:.0f} mood={mood}")
+    elif back_rim is not None:
+        back_rim.hide_render = True
 
     if mood in ("cool_night_one_side", "split_warm_bedroom"):
         is_split_warm = mood == "split_warm_bedroom"
@@ -3133,6 +3191,7 @@ def run_gate_storyboard(
             cam = create_camera(
                 shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
                 focus_obj=None if (stype == "macro_insert" or is_pov_hands) else _pick_focus_obj(chars, shot),
+                shot_type=stype,
             )
 
             # First-person POV foreground props held directly in front of lens
