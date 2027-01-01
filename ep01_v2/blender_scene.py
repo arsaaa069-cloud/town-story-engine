@@ -1786,9 +1786,11 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
 
 
 def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
-    """Fast 3x3 close-up grid (~10-15s) to lock exact girl_hair (x, y, z, scale) in one Colab pass."""
-    from PIL import Image, ImageDraw
+    """Fast 3x3 close-up tiles (~10-15s) to lock exact girl_hair (x, y, z, scale) in one Colab pass.
 
+    Saves tile_1..9.png + grid_meta.json (no PIL needed inside Blender's bundled Python).
+    Stitch with Pillow in Colab Python to produce gates/girl_hair_grid.png.
+    """
     assets = manifest.get("assets", {})
     girl_hair = Path(assets["girl_hair"]["path"]) if assets.get("girl_hair", {}).get("found") else None
     girl_face = Path(assets["girl_face"]["path"]) if assets.get("girl_face", {}).get("found") else None
@@ -1807,7 +1809,7 @@ def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
     tile_w, tile_h = 360, 360
     tmp_dir = config.GATES_DIR / "_girl_hair_tiles"
     tmp_dir.mkdir(parents=True, exist_ok=True)
-    tiles: list[Image.Image] = []
+    meta: list[dict[str, Any]] = []
     idx = 0
 
     print(
@@ -1861,26 +1863,26 @@ def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
             bpy.context.scene.render.filepath = str(out_tile)
             bpy.ops.render.render(write_still=True)
 
-            im = Image.open(out_tile).convert("RGB")
-            draw = ImageDraw.Draw(im)
-            draw.rectangle((0, 0, tile_w, 34), fill=(0, 0, 0))
             label = f"#{idx}  x={fixed_x:+.3f}  y={oy:+.3f}  z={oz:+.3f}  s={fixed_scale:.3f}"
-            draw.text((8, 10), label, fill=(255, 240, 80))
-            tiles.append(im)
+            meta.append({
+                "idx": idx,
+                "path": str(out_tile),
+                "label": label,
+                "x": fixed_x,
+                "y": oy,
+                "z": oz,
+                "scale": fixed_scale,
+                "rot_z": fixed_rot,
+            })
             print(f"[TUNE_TILE] {label}")
 
     # Restore original HAIR_TUNING["girl"]
     config.HAIR_TUNING["girl"].update(base)
 
-    grid = Image.new("RGB", (tile_w * 3, tile_h * 3), (18, 20, 26))
-    for i, im in enumerate(tiles):
-        r, c = divmod(i, 3)
-        grid.paste(im, (c * tile_w, r * tile_h))
-    grid_out = config.GATES_DIR / "girl_hair_grid.png"
-    grid_out.parent.mkdir(parents=True, exist_ok=True)
-    grid.save(grid_out)
-    print(f"[TUNE_DONE] Saved {grid_out}")
-    return grid_out
+    meta_path = tmp_dir / "grid_meta.json"
+    meta_path.write_text(json.dumps({"tile_w": tile_w, "tile_h": tile_h, "tiles": meta}, indent=2), encoding="utf-8")
+    print(f"[TUNE_DONE] Saved {len(meta)} tiles + {meta_path}")
+    return meta_path
 
 
 def _parse_args() -> argparse.Namespace:
