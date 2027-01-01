@@ -181,8 +181,10 @@ def run_stage(
     force_storyboard: bool = False,
     custom_vo: str = "",
     no_bgm: bool = False,
+    watermark: str = "@SakuTtaa",
 ) -> int:
     env = _build_env(engine=engine, trim_start=trim_start)
+    env["EP01_WATERMARK"] = watermark
     if not skip_pull:
         print(">>> [git] git pull --ff-only", flush=True)
         subprocess.run(["git", "-C", str(REPO_ROOT), "pull", "--ff-only"], check=True)
@@ -278,7 +280,7 @@ def run_stage(
     if stage == "preview_mp4":
         prev_segs = "S01,S13,S22_FB_TOP,S22_FB_BOT"
         _run_blender_gate("4", env, only_segs=prev_segs)
-        pa_args = ["--preview-mp4"] + (["--no-bgm"] if no_bgm else [])
+        pa_args = ["--preview-mp4", "--watermark", watermark] + (["--no-bgm"] if no_bgm else [])
         _run_py("ep01_v2.post_assemble", pa_args, env, "preview_mp4")
         out_prev = config.GATES_DIR / "ep01_preview_3shots.mp4"
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
@@ -287,7 +289,7 @@ def run_stage(
 
     if stage == "full":
         _run_blender_gate("4", env, only_segs=only_segs)
-        pa_args = ["--no-bgm"] if no_bgm else []
+        pa_args = ["--watermark", watermark] + (["--no-bgm"] if no_bgm else [])
         _run_py("ep01_v2.post_assemble", pa_args, env, "post_assemble")
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(f"[DONE:full] final={config.FINAL_MP4}", flush=True)
@@ -307,6 +309,7 @@ def main() -> int:
     ap.add_argument("--force-storyboard", action="store_true")
     ap.add_argument("--custom-vo", default="", help="Path to user-provided full VO (.wav/.mp3/.m4a)")
     ap.add_argument("--no-bgm", action="store_true", help="Skip BGM mixing (music already embedded in custom VO)")
+    ap.add_argument("--watermark", default="@SakuTtaa", help="Watermark text (default: @SakuTtaa)")
     args = ap.parse_args()
     return run_stage(
         stage=args.stage,
@@ -318,6 +321,7 @@ def main() -> int:
         force_storyboard=args.force_storyboard,
         custom_vo=args.custom_vo,
         no_bgm=args.no_bgm,
+        watermark=args.watermark,
     )
 
 

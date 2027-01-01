@@ -39,6 +39,7 @@ def build_ass_subtitles(
     timings: dict[str, Any],
     out_ass: Path,
     split_window: tuple[float, float] | None = None,
+    watermark: str | None = None,
 ) -> Path:
     """Generate ASS subtitle file: 1 word at a time (max 2 short), chest level, color-coded.
 
@@ -49,6 +50,7 @@ def build_ass_subtitles(
     sub_x, sub_y = w_res // 2, int(round(h_res * config.SUBTITLE_Y_PCT))
     split_y = int(round(h_res * 0.50))
     wm_y = int(round(h_res * config.WATERMARK_Y_PCT))
+    wm_text = config.WATERMARK_TEXT if watermark is None else watermark
     end_all = float(timings.get("duration", 10.0))
 
     header = f"""[Script Info]
@@ -70,7 +72,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines = [header.rstrip()]
     # Tiny translucent watermark just below subtitles
     lines.append(
-        f"Dialogue: 0,{_fmt_ass_time(0.0)},{_fmt_ass_time(end_all)},Watermark,,0,0,0,,{{\\pos({sub_x},{wm_y})}}{config.WATERMARK_TEXT}"
+        f"Dialogue: 0,{_fmt_ass_time(0.0)},{_fmt_ass_time(end_all)},Watermark,,0,0,0,,{{\\pos({sub_x},{wm_y})}}{wm_text}"
     )
 
     raw_words = list(timings.get("words", []))
@@ -287,6 +289,7 @@ def assemble_final_mp4(
     out_mp4: Path,
     nvenc: bool = True,
     no_bgm: bool = False,
+    watermark: str | None = None,
 ) -> Path:
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
     timings = json.loads(timings_path.read_text(encoding="utf-8"))
@@ -298,7 +301,7 @@ def assemble_final_mp4(
         else None
     )
     ass_path = out_mp4.parent / "ep01_subtitles.ass"
-    build_ass_subtitles(timings, ass_path, split_window=split_win)
+    build_ass_subtitles(timings, ass_path, split_window=split_win, watermark=watermark)
 
     # 1) Encode each segment PNG sequence -> silent temp MP4
     tmp_dir = out_mp4.parent / "_tmp_segs"
@@ -537,6 +540,7 @@ def assemble_preview_mp4(
     audio_dir: Path,
     out_mp4: Path,
     no_bgm: bool = False,
+    watermark: str | None = None,
 ) -> Path:
     """Assemble fast 3-shot HD test video (S01, S13, S22_FB) using audio_preview_mix.wav + Montserrat Black ASS."""
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
@@ -628,6 +632,7 @@ def assemble_preview_mp4(
         {"duration": total_prev, "words": prev_words},
         ass_path,
         split_window=(d01 + d13, total_prev),
+        watermark=watermark,
     )
 
     mix_wav = audio_dir / "audio_preview_mix.wav"
@@ -710,6 +715,7 @@ def main() -> int:
     ap.add_argument("--exclude-split-parts", action="store_true")
     ap.add_argument("--cpu", action="store_true", help="Use libx264 instead of h264_nvenc")
     ap.add_argument("--no-bgm", action="store_true", help="Skip BGM mixing (use vo_ep01.wav + SFX accents only)")
+    ap.add_argument("--watermark", default=config.WATERMARK_TEXT, help="Watermark text (default: @SakuTtaa)")
     args = ap.parse_args()
 
     if args.sheet_dir:
@@ -731,12 +737,13 @@ def main() -> int:
             Path(args.audio_dir),
             out_p,
             no_bgm=bool(args.no_bgm),
+            watermark=args.watermark,
         )
         return 0
     if args.ass_only:
         tm = json.loads(Path(args.timings).read_text(encoding="utf-8"))
         out_ass = Path(args.out).parent / "ep01_subtitles.ass"
-        build_ass_subtitles(tm, out_ass)
+        build_ass_subtitles(tm, out_ass, watermark=args.watermark)
         return 0
 
     assemble_final_mp4(
@@ -748,6 +755,7 @@ def main() -> int:
         Path(args.out),
         nvenc=not args.cpu,
         no_bgm=bool(args.no_bgm),
+        watermark=args.watermark,
     )
     return 0
 

@@ -255,7 +255,7 @@ SUBTITLE_COLORS_ASS: dict[str, str] = {
     "ACCENT": "&H007BFF64&",    # bright mint/lime green (#64FF7B — PROUD)
 }
 SUBTITLE_Y_PCT = 0.65  # below mouth/chin even on close-ups, above Shorts/Reels bottom UI
-WATERMARK_TEXT = os.environ.get("EP01_WATERMARK", "@townstory")
+WATERMARK_TEXT = os.environ.get("EP01_WATERMARK", "@SakuTtaa")
 WATERMARK_Y_PCT = 0.70
 
 # Key words highlighted in yellow
