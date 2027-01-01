@@ -442,8 +442,8 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "S22_FB_BOT", "bedroom", 1, 0.0, 2.2, "split_bot_hero_eating", 38,
         [bx - 0.10, -2.08, 1.24], [bx - 0.14, 0.46, 1.06], 0.08, "left",
         "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral", pose="sit_eat_table")},
-        ["rope_basket", "bento_box", "rain"],
+        {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral", hand_prop="meal_bowl", pose="sit_eat_table")},
+        ["rope_basket", "bento_box", "meal_bowl", "rain"],
         note="SPLIT-SCREEN BOTTOM HALF: hero happily eating her hot meal (warm lamp glow)",
     )
     fb_bot["lighting_mood"] = "split_warm_bedroom"

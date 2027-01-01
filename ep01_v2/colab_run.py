@@ -32,6 +32,8 @@ KEY_LOG_TAGS = (
     "[STORYBOARD]",
     "[SPLIT]",
     "[SHEET]",
+    "[SUBTITLE_FONT]",
+    "[PREVIEW_MP4]",
     "[RESUME]",
     "[ASS]",
     "[FINAL]",
@@ -250,6 +252,15 @@ def run_stage(
         print(f"[DONE:hero3] sheet={h3_sheet} | audio={audio_preview}", flush=True)
         return 0
 
+    if stage == "preview_mp4":
+        prev_segs = "S01,S13,S22_FB_TOP,S22_FB_BOT"
+        _run_blender_gate("4", env, only_segs=prev_segs)
+        _run_py("ep01_v2.post_assemble", ["--preview-mp4"], env, "preview_mp4")
+        out_prev = config.GATES_DIR / "ep01_preview_3shots.mp4"
+        print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
+        print(f"[DONE:preview_mp4] mp4={out_prev} (segments cached in {config.SEGS_DIR} for Gate 4 resume)", flush=True)
+        return 0
+
     if stage == "full":
         _run_blender_gate("4", env, only_segs=only_segs)
         _run_py("ep01_v2.post_assemble", [], env, "post_assemble")
@@ -262,7 +273,7 @@ def run_stage(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="One-button EP01 Colab runner")
-    ap.add_argument("--stage", choices=["storyboard", "hero3", "full"], default="storyboard")
+    ap.add_argument("--stage", choices=["storyboard", "hero3", "preview_mp4", "full"], default="storyboard")
     ap.add_argument("--engine", choices=["f5", "edge"], default="f5")
     ap.add_argument("--sassy-trim", default="0.5")
     ap.add_argument("--skip-pull", action="store_true")

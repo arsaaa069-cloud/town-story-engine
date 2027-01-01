@@ -1454,22 +1454,22 @@ POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
         "LeftArm": (6.0, -7.0, 0.0),
     },
     "sit_eat_table": {
-        "Torso": (6.0, 0.0, 0.0),
-        "Head": (5.0, 1.5, 0.0),
-        "RightArm": (30.0, 7.0, 3.0),
-        "LeftArm": (26.0, -7.0, -3.0),
+        "Torso": (5.0, 0.0, 0.0),
+        "Head": (4.0, 1.5, 0.0),
+        "RightArm": (28.0, -3.5, 3.0),
+        "LeftArm": (28.0, 3.5, -3.0),
     },
     "hold_cake_and_bag": {
-        "Torso": (3.0, 0.0, 0.0),
-        "Head": (2.0, 2.0, 0.0),
-        "RightArm": (32.0, 6.0, 4.0),
-        "LeftArm": (28.0, -6.0, -3.0),
+        "Torso": (2.5, 0.0, 0.0),
+        "Head": (2.0, 1.5, 0.0),
+        "RightArm": (28.0, 3.5, 2.5),
+        "LeftArm": (24.0, -2.5, -2.0),
     },
     "hold_ramen_cup": {
-        "Torso": (2.5, 0.0, -2.0),
-        "Head": (2.5, -3.0, 1.5),
-        "RightArm": (34.0, 7.0, 5.0),
-        "LeftArm": (20.0, -6.0, -2.0),
+        "Torso": (2.0, 0.0, -1.5),
+        "Head": (2.5, -2.5, 1.0),
+        "RightArm": (28.0, -3.0, 3.0),
+        "LeftArm": (22.0, 2.5, -2.0),
     },
     "knock_door_4b": {
         "Torso": (4.0, 0.0, -5.0),
@@ -1661,8 +1661,7 @@ def attach_hand_props(
     col: bpy.types.Collection,
     shot_actors: dict[str, dict[str, Any]] | None = None,
 ) -> list[bpy.types.Object]:
-    """Attach ramen.glb, cake, and grocery_bag rigidly to RightHand/LeftHand bones with PROP_TUNING."""
-    assets = manifest.get("assets", {})
+    """Place crisp, camera-readable hand props squarely in front of Torso (-Y, chest/stomach height)."""
     temp_objs: list[bpy.types.Object] = []
 
     # Reset persistent hand props so they never leak from a previous shot
@@ -1674,39 +1673,107 @@ def attach_hand_props(
             for ch in obj.children_recursive:
                 ch.hide_render = True
 
-    def _mount(ckey: str, bone_name: str, obj: bpy.types.Object, tune_key: str) -> None:
-        ch = chars[ckey]
-        arm = ch["arm"]
-        pb = arm.pose.bones[bone_name]
-        tune = config.PROP_TUNING.get(tune_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.0, "scale": 1.0})
-        sc = float(tune["scale"])
-        obj.scale = (sc, sc, sc)
-        hand_world = arm.matrix_world @ pb.tail
-        obj.location = hand_world + Vector((float(tune["offset_x"]), float(tune["offset_y"]), float(tune["offset_z"])))
-        ch["attach_to_bone"](obj, bone_name)
+    def _torso_front_pos(ckey: str, local_x: float, local_y: float, local_z: float) -> Vector:
+        arm = chars[ckey]["arm"]
+        torso_obj = bpy.data.objects.get(f"{ckey}_Torso")
+        if torso_obj is not None:
+            t_mn, t_mx = _mesh_world_bbox([torso_obj])
+            t_ctr = (t_mn + t_mx) * 0.5
+        else:
+            t_ctr = arm.matrix_world @ Vector((0.0, 0.0, 0.90))
+        yaw = arm.rotation_euler.z
+        rot = Matrix.Rotation(yaw, 3, "Z")
+        return t_ctr + (rot @ Vector((local_x, local_y, local_z)))
 
-    # Girl holds ramen.glb in RightHand when requested
+    def _make_part_child(parent: bpy.types.Object, name: str, prim: str, loc: tuple[float, float, float], size: tuple[float, float, float], mat: bpy.types.Material, bevel: float = 0.004) -> bpy.types.Object:
+        if prim == "box":
+            o = _make_beveled_box(name, size, mat, col, bevel=bevel)
+            o.location = Vector(parent.location) + Vector(loc)
+        elif prim == "cyl":
+            bpy.ops.mesh.primitive_cylinder_add(radius=size[0], depth=size[2], location=tuple(Vector(parent.location) + Vector(loc)))
+            o = bpy.context.active_object
+            o.name = name
+            o.data.materials.append(mat)
+            _link_only(o, col)
+        else:
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=size[0], location=tuple(Vector(parent.location) + Vector(loc)))
+            o = bpy.context.active_object
+            o.name = name
+            o.scale = (1.0, size[1], size[2])
+            o.data.materials.append(mat)
+            _link_only(o, col)
+        o.parent = parent
+        o.matrix_parent_inverse = parent.matrix_world.inverted()
+        return o
+
+    # 1) Girl holds crisp instant ramen cup right in front of her cream apron (visible in S13 & S22_FB_TOP!)
     g_spec = (shot_actors or {}).get("girl", {})
     if g_spec.get("hand_prop") == "ramen":
-        r_info = assets.get("ramen", {})
-        if r_info.get("found") and Path(r_info["path"]).is_file():
-            r_objs = import_glb(r_info["path"], col, tag="held_ramen")
-            temp_objs.extend(r_objs)
-            for m in r_objs:
-                if m.type == "MESH":
-                    _mount("girl", "RightHand", m, "ramen")
+        pos = _torso_front_pos("girl", 0.0, -0.25, 0.03)
+        cup_m = make_bsdf_mat("held_ramen_cup_m", (0.98, 0.96, 0.92, 1.0), roughness=0.45)
+        band_m = make_bsdf_mat("held_ramen_band_m", (0.92, 0.24, 0.16, 1.0), roughness=0.40)
+        lid_m = make_bsdf_mat("held_ramen_lid_m", (0.98, 0.78, 0.22, 1.0), roughness=0.35)
+        chop_m = make_bsdf_mat("held_chop_m", (0.76, 0.56, 0.34, 1.0), roughness=0.68)
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.072, depth=0.145, location=pos)
+        cup = bpy.context.active_object
+        cup.name = "held_ramen_cup"
+        cup.data.materials.append(cup_m)
+        _link_only(cup, col)
+        band = _make_part_child(cup, "held_ramen_band", "cyl", (0.0, 0.0, 0.0), (0.0745, 0.0745, 0.056), band_m)
+        lid = _make_part_child(cup, "held_ramen_lid", "cyl", (0.0, 0.0, 0.076), (0.077, 0.077, 0.014), lid_m)
+        ch1 = _make_part_child(cup, "held_ramen_chop", "box", (0.025, 0.0, 0.105), (0.010, 0.010, 0.14), chop_m, bevel=0.002)
+        ch1.rotation_euler = (math.radians(12.0), math.radians(-18.0), 0.0)
+        chars["girl"]["attach_to_bone"](cup, "Torso")
+        temp_objs.extend([cup, band, lid, ch1])
 
-    # Hero holds cake (RightHand) and paper grocery bag (LeftHand)
+    # 2) Hero holds cake box (with red ribbon + cream/strawberry top) + kraft grocery bag with greens
     h_spec = (shot_actors or {}).get("hero", {})
     if h_spec.get("hand_prop") == "cake_and_bag":
-        if "cake" in props:
-            props["cake"].hide_render = False
-            for ch in props["cake"].children_recursive:
-                ch.hide_render = False
-            _mount("hero", "RightHand", props["cake"], "cake")
-        if "grocery_bag" in props:
-            props["grocery_bag"].hide_render = False
-            _mount("hero", "LeftHand", props["grocery_bag"], "grocery_bag")
+        # Cake box right in front of hero's chest/stomach
+        c_pos = _torso_front_pos("hero", -0.02, -0.30, 0.01)
+        box_m = make_bsdf_mat("held_cake_box_m", (0.98, 0.96, 0.93, 1.0), roughness=0.48)
+        rib_m = make_bsdf_mat("held_cake_rib_m", (0.90, 0.22, 0.34, 1.0), roughness=0.35)
+        berry_m = make_bsdf_mat("held_cake_berry_m", (0.94, 0.16, 0.22, 1.0), roughness=0.28)
+        cake_box = _make_beveled_box("held_cake_box", (0.28, 0.25, 0.14), box_m, col, bevel=0.012)
+        cake_box.location = c_pos
+        cake_box.rotation_euler = (0.0, 0.0, chars["hero"]["arm"].rotation_euler.z)
+        rx = _make_part_child(cake_box, "held_cake_rib_x", "box", (0.0, 0.0, 0.005), (0.29, 0.032, 0.148), rib_m, bevel=0.003)
+        ry = _make_part_child(cake_box, "held_cake_rib_y", "box", (0.0, 0.0, 0.005), (0.032, 0.26, 0.148), rib_m, bevel=0.003)
+        berry = _make_part_child(cake_box, "held_cake_berry", "sphere", (0.0, -0.02, 0.095), (0.036, 1.0, 1.05), berry_m)
+        chars["hero"]["attach_to_bone"](cake_box, "Torso")
+        temp_objs.extend([cake_box, rx, ry, berry])
+
+        # Kraft paper grocery bag cleanly beside hero's right side (never blocking girl!)
+        b_pos = _torso_front_pos("hero", -0.25, -0.22, -0.02)
+        bag_m = make_bsdf_mat("held_bag_kraft_m", (0.76, 0.57, 0.36, 1.0), roughness=0.86)
+        leaf_m = make_bsdf_mat("held_bag_green_m", (0.34, 0.72, 0.34, 1.0), roughness=0.62)
+        bag = _make_beveled_box("held_grocery_bag", (0.20, 0.15, 0.28), bag_m, col, bevel=0.010)
+        bag.location = b_pos
+        bag.rotation_euler = (0.0, math.radians(-5.0), chars["hero"]["arm"].rotation_euler.z)
+        gr1 = _make_part_child(bag, "held_bag_veg1", "cyl", (-0.03, 0.0, 0.175), (0.024, 0.024, 0.10), leaf_m)
+        gr2 = _make_part_child(bag, "held_bag_veg2", "cyl", (0.035, 0.01, 0.165), (0.020, 0.020, 0.085), leaf_m)
+        chars["hero"]["attach_to_bone"](bag, "Torso")
+        temp_objs.extend([bag, gr1, gr2])
+
+    # 3) Hero holds warm ceramic bowl of rice & curry (S22_FB_BOT / sit_eat_table)
+    elif h_spec.get("hand_prop") == "meal_bowl":
+        m_pos = _torso_front_pos("hero", 0.0, -0.29, 0.04)
+        bowl_m = make_bsdf_mat("held_bowl_m", (0.22, 0.24, 0.30, 1.0), roughness=0.38)
+        rice_m = make_bsdf_mat("held_rice_m", (0.98, 0.96, 0.92, 1.0), roughness=0.72)
+        curry_m = make_bsdf_mat("held_curry_m", (0.78, 0.44, 0.14, 1.0), roughness=0.34)
+        chop_m = make_bsdf_mat("held_meal_chop_m", (0.78, 0.58, 0.36, 1.0), roughness=0.65)
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.115, depth=0.092, location=m_pos)
+        bowl = bpy.context.active_object
+        bowl.name = "held_meal_bowl"
+        bowl.data.materials.append(bowl_m)
+        _link_only(bowl, col)
+        rice = _make_part_child(bowl, "held_meal_rice", "cyl", (-0.022, 0.0, 0.048), (0.092, 0.092, 0.020), rice_m)
+        curry = _make_part_child(bowl, "held_meal_curry", "cyl", (0.028, 0.0, 0.050), (0.072, 0.072, 0.018), curry_m)
+        ch = _make_part_child(bowl, "held_meal_chop", "box", (0.045, -0.02, 0.088), (0.010, 0.010, 0.15), chop_m, bevel=0.002)
+        ch.rotation_euler = (math.radians(52.0), math.radians(-18.0), 0.0)
+        chars["hero"]["attach_to_bone"](bowl, "Torso")
+        temp_objs.extend([bowl, rice, curry, ch])
+
     return temp_objs
 
 

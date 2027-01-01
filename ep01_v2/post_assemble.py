@@ -408,6 +408,126 @@ def assemble_final_mp4(
     return out_mp4
 
 
+def assemble_preview_mp4(
+    shots_path: Path,
+    timings_path: Path,
+    segs_dir: Path,
+    audio_dir: Path,
+    out_mp4: Path,
+) -> Path:
+    """Assemble fast 3-shot HD test video (S01, S13, S22_FB) using audio_preview_mix.wav + Montserrat Black ASS."""
+    sb = json.loads(shots_path.read_text(encoding="utf-8"))
+    timings = json.loads(timings_path.read_text(encoding="utf-8"))
+    shot_map = {s["id"]: s for s in sb["shots"]}
+
+    # Log exact subtitle font resolved for libass
+    font_ok = config.FONT_PATH.is_file()
+    print(f"[SUBTITLE_FONT] path={config.FONT_PATH} exists={font_ok} fontsdir={config.FONT_DIR}", flush=True)
+
+    tmp_dir = out_mp4.parent / "_tmp_preview3"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    def _encode_seg(sid: str) -> tuple[Path, float]:
+        sdir = segs_dir / sid
+        if not (sdir / "f_0001.png").is_file():
+            raise FileNotFoundError(f"Missing rendered frames for {sid} in {sdir}")
+        mp4_p = tmp_dir / f"{sid}.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-framerate", str(config.FPS),
+                "-i", str(sdir / "f_%04d.png"),
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                str(mp4_p),
+            ],
+            check=True,
+        )
+        n_f = len(list(sdir.glob("f_*.png")))
+        return mp4_p, max(0.5, n_f / float(config.FPS))
+
+    s01_mp4, d01 = _encode_seg("S01")
+    s13_mp4, d13 = _encode_seg("S13")
+    top_mp4, d_top = _encode_seg("S22_FB_TOP")
+    bot_mp4, _ = _encode_seg("S22_FB_BOT")
+    split_mp4 = tmp_dir / "S22_FB.mp4"
+    hh = config.RES_Y // 2
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(top_mp4), "-i", str(bot_mp4),
+            "-filter_complex",
+            f"[0:v]crop=iw:{hh}:0:(ih-{hh})/2[top];"
+            f"[1:v]crop=iw:{hh}:0:(ih-{hh})/2[bot];"
+            f"[top][bot]vstack=inputs=2,"
+            f"drawbox=x=0:y={hh - 3}:w=iw:h=6:color=#FFF4E0:t=fill[out]",
+            "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+            str(split_mp4),
+        ],
+        check=True,
+    )
+
+    concat_list = tmp_dir / "concat.txt"
+    concat_list.write_text(
+        "\n".join(f"file '{p.as_posix()}'" for p in (s01_mp4, s13_mp4, split_mp4)),
+        encoding="utf-8",
+    )
+    base_v = tmp_dir / "base_preview.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(base_v)],
+        check=True,
+    )
+
+    # Remap spoken words from S01, S13, and S18 (for S22_FB split) onto the preview timeline
+    all_words = list(timings.get("words", []))
+    prev_words: list[dict[str, Any]] = []
+    for sid, t_dest, dur in (("S01", 0.0, d01), ("S13", d01, d13), ("S22", d01 + d13, d_top)):
+        sh = shot_map.get(sid)
+        if not sh:
+            continue
+        st, en = float(sh["start"]), float(sh["end"])
+        for w in all_words:
+            ws = float(w["start"])
+            if st - 0.05 <= ws < min(en, st + dur):
+                prev_words.append({
+                    "word": w["word"],
+                    "role": w.get("role", "NARRATOR"),
+                    "start": round(t_dest + max(0.0, ws - st), 3),
+                    "end": round(t_dest + min(dur, float(w["end"]) - st), 3),
+                })
+
+    total_prev = d01 + d13 + d_top
+    ass_path = tmp_dir / "preview_3shots.ass"
+    build_ass_subtitles(
+        {"duration": total_prev, "words": prev_words},
+        ass_path,
+        split_window=(d01 + d13, total_prev),
+    )
+
+    mix_wav = audio_dir / "audio_preview_mix.wav"
+    audio_src = mix_wav if mix_wav.is_file() else (audio_dir / "vo_ep01.wav")
+    if not audio_src.is_file():
+        raise FileNotFoundError(f"Missing audio preview source: {audio_src}")
+
+    ass_esc = ass_path.as_posix().replace(":", r"\:")
+    fdir_esc = config.FONT_DIR.as_posix().replace(":", r"\:")
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(base_v), "-i", str(audio_src),
+            "-filter_complex", f"[0:v]ass='{ass_esc}':fontsdir='{fdir_esc}'[vout]",
+            "-map", "[vout]", "-map", "1:a:0",
+            "-t", f"{total_prev:.3f}",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "19",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            str(out_mp4),
+        ],
+        check=True,
+    )
+    print(f"[PREVIEW_MP4] Wrote {out_mp4} ({total_prev:.2f}s) | audio={audio_src.name} | font={config.FONT_PATH.name}(exists={font_ok})", flush=True)
+    return out_mp4
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="EP01 Gate 5 post-assembly (ASS + double exposure + FFmpeg)")
     ap.add_argument("--shots", default=str(config.SHOTS_PATH))
@@ -417,6 +537,7 @@ def main() -> int:
     ap.add_argument("--cards-dir", default=str(config.CARDS_DIR))
     ap.add_argument("--out", default=str(config.FINAL_MP4))
     ap.add_argument("--ass-only", action="store_true")
+    ap.add_argument("--preview-mp4", action="store_true", help="Assemble 3-shot HD test MP4 (S01, S13, S22_FB)")
     ap.add_argument("--sheet-dir", default="", help="Build contact sheet PNG from directory of stills")
     ap.add_argument("--sheet-out", default="")
     ap.add_argument("--sheet-cols", type=int, default=4)
@@ -433,6 +554,16 @@ def main() -> int:
             cols=args.sheet_cols,
             thumb_w=args.sheet_thumb_w,
             exclude_split_parts=args.exclude_split_parts,
+        )
+        return 0
+    if args.preview_mp4:
+        out_p = Path(args.out) if args.out != str(config.FINAL_MP4) else (config.GATES_DIR / "ep01_preview_3shots.mp4")
+        assemble_preview_mp4(
+            Path(args.shots),
+            Path(args.timings),
+            Path(args.segs_dir),
+            Path(args.audio_dir),
+            out_p,
         )
         return 0
     if args.ass_only:
