@@ -1,0 +1,173 @@
+{
+  "preset_id": "cast_style_v1_locked",
+  "version": "1.0.0",
+  "git_tag": "v1.0-cast-locked",
+  "status": "LOCKED — DO NOT MODIFY WITHOUT EXPLICIT USER APPROVAL",
+  "characters": {
+    "hero": {
+      "target_height_m": 1.56,
+      "body_sx": 1.0,
+      "arm_extra_sx": 1.0,
+      "arm_sy": 1.0,
+      "arm_spread_deg_gate1": 7.5,
+      "arm_fwd_deg_gate1": 4.5,
+      "head_style": "classic_r6_rounded_517",
+      "base_avatar_json": "assets/avatars_classic/ben/avatar.json"
+    },
+    "girl": {
+      "target_height_m": 1.33,
+      "body_sx": 0.91,
+      "arm_extra_sx": 0.81,
+      "arm_sy": 0.84,
+      "arm_spread_deg_gate1": 4.5,
+      "arm_fwd_deg_gate1": 5.0,
+      "head_style": "woman_r15_sculpted_from_r6_517",
+      "woman_head": {
+        "scale_x": 0.88,
+        "scale_y": 0.90,
+        "scale_z": 0.92,
+        "jaw_taper_x": 0.16,
+        "jaw_pow_x": 1.55,
+        "jaw_taper_y": 0.08,
+        "jaw_pow_y": 1.60,
+        "temple_round_x": 0.06,
+        "temple_pow_x": 1.70,
+        "anchor_to_neck": true
+      }
+    }
+  },
+  "hair_tuning": {
+    "hero": {
+      "offset_x": 0.0,
+      "offset_y": 0.02,
+      "offset_z": 0.08,
+      "rot_z_deg": 0.0,
+      "scale": 1.0,
+      "width_mult": 1.45,
+      "scale_mode": "auto"
+    },
+    "girl": {
+      "offset_x": 0.005,
+      "offset_y": 0.015,
+      "offset_z": 0.186,
+      "rot_z_deg": -90.0,
+      "scale": 0.80,
+      "width_mult": 1.48,
+      "scale_mode": "auto",
+      "auto_orient": false
+    }
+  },
+  "hair_lock_and_shading": {
+    "parent_type": "BONE",
+    "parent_bone": "Head",
+    "require_pass_pm30_deg": true,
+    "roughness": 0.60,
+    "metallic": 0.0,
+    "visible_shadow": false,
+    "light_path_is_shadow_ray_transparent_bypass": true,
+    "girl_fit": {
+      "head_dome_tuck_factor": 0.07,
+      "bang_lift_z_m": 0.022,
+      "bang_lift_x_m": -0.020
+    }
+  },
+  "face_uv_tuning": {
+    "hero": {
+      "zoom": 1.28,
+      "shift_down": 0.05
+    },
+    "girl": {
+      "zoom": 1.28,
+      "shift_down": -0.035
+    }
+  },
+  "face_emotions": {
+    "presets": ["neutral", "happy", "shock", "smug", "sad", "blush"],
+    "extra_states": ["blink", "talk", "half_blink", "look_left", "look_right", "look_up", "shock_step1", "shock_step2"],
+    "derive_all_from_custom_png": true,
+    "erase_mode": "alpha_zero_only",
+    "preserve_native_brows": true,
+    "no_3d_tear_spheres": true,
+    "smug_alpha_cut_no_beige_patch": true,
+    "happy_arc_shared_y": true,
+    "hero_happy_arc_t": 0.54,
+    "girl_happy_arc_t": 0.67
+  },
+  "girl_apron": {
+    "enabled": true,
+    "parent_bone": "Torso",
+    "fabric_rgba": [0.97, 0.94, 0.88, 1.0],
+    "fabric_roughness": 0.85,
+    "trim_rgba": [0.80, 0.66, 0.56, 1.0],
+    "trim_roughness": 0.82,
+    "gap_m": 0.0055,
+    "thick_m": 0.008,
+    "continuous_bib_under_belt": true,
+    "bib_w_ratio": 0.66,
+    "bib_top_ratio": 0.84,
+    "bib_bot_under_belt_m": 0.014,
+    "strap_w_m": 0.032,
+    "belt_z_ratio": 0.22,
+    "belt_h_m": 0.036,
+    "skirt_w_ratio": 0.96,
+    "skirt_h_m": 0.225,
+    "pocket_w_ratio": 0.42,
+    "pocket_h_m": 0.088
+  },
+  "render_color": {
+    "engine": "BLENDER_EEVEE_NEXT",
+    "res_x": 1080,
+    "res_y": 1920,
+    "fps": 24,
+    "samples": 32,
+    "view_transform": "AgX",
+    "look_preferred": "AgX - Punchy",
+    "look_fallback": "AgX - Medium High Contrast",
+    "exposure": 0.06,
+    "gamma": 1.0,
+    "use_raytracing": false,
+    "use_shadows": true,
+    "shadow_ray_count": 2,
+    "shadow_step_count": 8,
+    "compositor": {
+      "hue_sat_saturation": 1.20,
+      "hue_sat_value": 1.00,
+      "glare_type": "FOG_GLOW",
+      "glare_threshold": 1.05,
+      "glare_mix": -0.55,
+      "glare_size": 7
+    }
+  },
+  "lighting": {
+    "world_color_default": [0.64, 0.72, 0.86, 1.0],
+    "world_strength_default": 0.50,
+    "world_color_kitchen": [0.78, 0.74, 0.68, 1.0],
+    "world_strength_kitchen": 0.54,
+    "key_energy_default": 225.0,
+    "key_energy_kitchen": 240.0,
+    "key_color": [1.0, 0.88, 0.68],
+    "key_size": 1.45,
+    "cool_fill_energy": 62.0,
+    "cool_fill_color": [0.78, 0.84, 0.98],
+    "cool_fill_size": 3.0,
+    "cool_fill_use_shadow": false,
+    "rim_energy": 260.0,
+    "rim_color": [1.0, 0.82, 0.56],
+    "rim_spot_deg": 60,
+    "rim_spot_blend": 0.50
+  },
+  "locations": {
+    "bedroom": {
+      "style": "bright pastel wallpaper, light honey-oak floor (z=0.010), rug (z=0.016), sunlit window + curtains, 3 framed posters, calendar, floating shelf, fairy lights, desk+laptop, plants",
+      "table_wood_override_rgb": [0.76, 0.58, 0.39]
+    },
+    "hallway": {
+      "style": "bright honey-oak parquet floor (z=0.014), cream/sage wainscoting wall, wooden door with 4B plaque, brass handle/peephole, glowing sconce, sticky-note cork board, 2 framed prints, shoe bench, 2 plants, doormat; aligned via HallDecorRoot to cam_az_deg",
+      "align_to_camera_azimuth": true
+    },
+    "kitchen": {
+      "style": "bright honey-oak floor, crisp white/mint subway tile backsplash, cream/mint cabinets, open wooden shelves with jars/plates/cookbooks/herbs, wall clock, pastel fridge with sticky notes, utensil rail, kettle/toaster/board/fruit bowl, shadowless under-shelf LED strip",
+      "table_wood_override_rgb": [0.76, 0.58, 0.39]
+    }
+  }
+}

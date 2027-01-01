@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,8 @@ from typing import Any
 # Paths (Google Drive defaults; overridable via env vars)
 # ---------------------------------------------------------------------------
 REPO_ROOT = Path(__file__).resolve().parent.parent
+LOCKED_PRESET_PATH = REPO_ROOT / "presets" / "cast_style_v1_locked.json"
+LOCKED_PRESET: dict[str, Any] = json.loads(LOCKED_PRESET_PATH.read_text(encoding="utf-8"))
 SCRIPT_PATH = REPO_ROOT / "docs" / "EP01_SCRIPT.md"
 STYLE_GUIDE_PATH = REPO_ROOT / "docs" / "STYLE_GUIDE.md"
 FONT_DIR = REPO_ROOT / "assets" / "fonts"
@@ -58,19 +61,20 @@ RENDER_ONLY_SEGS = [
 # ---------------------------------------------------------------------------
 # Render standard — strictly Blender 4.2 API (EEVEE Next)
 # ---------------------------------------------------------------------------
-BLENDER_ENGINE = "BLENDER_EEVEE_NEXT"
-RES_X = 1080
-RES_Y = 1920
-FPS = 24
-SAMPLES = 32
-VIEW_TRANSFORM = "AgX"
-VIEW_LOOK = "AgX - Medium High Contrast"
+_RC = LOCKED_PRESET["render_color"]
+BLENDER_ENGINE = str(_RC["engine"])
+RES_X = int(_RC["res_x"])
+RES_Y = int(_RC["res_y"])
+FPS = int(_RC["fps"])
+SAMPLES = int(_RC["samples"])
+VIEW_TRANSFORM = str(_RC["view_transform"])
+VIEW_LOOK = str(_RC["look_fallback"])
 
 # Compositor glare (eevee.use_bloom was removed in Blender 4.2)
-GLARE_TYPE = "FOG_GLOW"
+GLARE_TYPE = str(_RC["compositor"]["glare_type"])
 GLARE_THRESHOLD = 0.95
 GLARE_MIX = -0.45
-GLARE_SIZE = 7
+GLARE_SIZE = int(_RC["compositor"]["glare_size"])
 
 # ---------------------------------------------------------------------------
 # Asset registry (discovered recursively via Path.rglob — no flat hardcoding)
@@ -146,45 +150,46 @@ R6_BASE_AVATAR_JSON = REPO_ROOT / "assets" / "avatars_classic" / "ben" / "avatar
 # Character scale normalization (in meters, matching 0.28-normalized .glb rooms)
 # ~14.7% height gap matching @tsumazi ref (girl's head reaches hero's chin/shoulder)
 # ---------------------------------------------------------------------------
-HERO_TARGET_HEIGHT_M = 1.56
-GIRL_TARGET_HEIGHT_M = 1.33
+_CH = LOCKED_PRESET["characters"]
+_HT = LOCKED_PRESET["hair_tuning"]
+_FT = LOCKED_PRESET["face_uv_tuning"]
+
+HERO_TARGET_HEIGHT_M = float(_CH["hero"]["target_height_m"])
+GIRL_TARGET_HEIGHT_M = float(_CH["girl"]["target_height_m"])
 FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 
-# Quick manual offsets & rotation for Gate 1/2 hair lock tuning (editable in Colab)
-# hero_hair.glb & girl_hair.glb embedded glTF quaternions differ by 180 deg around Z!
-# scale_mode: "auto" uses true 1:1 Roblox stud scale when raw width is 1.25..3.8 studs,
-# otherwise width_fit (~1.42x head width). Set HERO_HAIR_SCALE_MODE="width_fit" to override.
+# Locked defaults loaded from presets/cast_style_v1_locked.json (env vars still supported for experiments)
 HAIR_TUNING: dict[str, dict[str, Any]] = {
     "hero": {
-        "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.02")),
-        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.08")),
-        "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", "0.0")),
-        "scale": float(os.environ.get("HERO_HAIR_SCALE", "1.0")),
-        "width_mult": float(os.environ.get("HERO_HAIR_WIDTH_MULT", "1.45")),
-        "scale_mode": os.environ.get("HERO_HAIR_SCALE_MODE", "auto"),
+        "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", str(_HT["hero"]["offset_x"]))),
+        "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", str(_HT["hero"]["offset_y"]))),
+        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", str(_HT["hero"]["offset_z"]))),
+        "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", str(_HT["hero"]["rot_z_deg"]))),
+        "scale": float(os.environ.get("HERO_HAIR_SCALE", str(_HT["hero"]["scale"]))),
+        "width_mult": float(os.environ.get("HERO_HAIR_WIDTH_MULT", str(_HT["hero"]["width_mult"]))),
+        "scale_mode": os.environ.get("HERO_HAIR_SCALE_MODE", str(_HT["hero"]["scale_mode"])),
     },
     "girl": {
-        "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.005")),
-        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.015")),
-        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.186")),
-        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "-90.0")),
-        "scale": float(os.environ.get("GIRL_HAIR_SCALE", "0.80")),
-        "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", "1.48")),
-        "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", "auto"),
-        "auto_orient": os.environ.get("GIRL_HAIR_AUTO_ORIENT", "0").strip().lower() in ("1", "true", "yes", "on"),
+        "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", str(_HT["girl"]["offset_x"]))),
+        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", str(_HT["girl"]["offset_y"]))),
+        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", str(_HT["girl"]["offset_z"]))),
+        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", str(_HT["girl"]["rot_z_deg"]))),
+        "scale": float(os.environ.get("GIRL_HAIR_SCALE", str(_HT["girl"]["scale"]))),
+        "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", str(_HT["girl"]["width_mult"]))),
+        "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", str(_HT["girl"]["scale_mode"])),
+        "auto_orient": os.environ.get("GIRL_HAIR_AUTO_ORIENT", "1" if _HT["girl"]["auto_orient"] else "0").strip().lower() in ("1", "true", "yes", "on"),
     },
 }
 
 # UV zoom/vertical shift for custom Drive transparent PNG faces (crops ~20-30% empty margins)
 FACE_UV_TUNING: dict[str, dict[str, float]] = {
     "hero": {
-        "zoom": float(os.environ.get("HERO_FACE_ZOOM", "1.28")),
-        "shift_down": float(os.environ.get("HERO_FACE_SHIFT_DOWN", "0.05")),
+        "zoom": float(os.environ.get("HERO_FACE_ZOOM", str(_FT["hero"]["zoom"]))),
+        "shift_down": float(os.environ.get("HERO_FACE_SHIFT_DOWN", str(_FT["hero"]["shift_down"]))),
     },
     "girl": {
-        "zoom": float(os.environ.get("GIRL_FACE_ZOOM", "1.28")),
-        "shift_down": float(os.environ.get("GIRL_FACE_SHIFT_DOWN", "-0.035")),
+        "zoom": float(os.environ.get("GIRL_FACE_ZOOM", str(_FT["girl"]["zoom"]))),
+        "shift_down": float(os.environ.get("GIRL_FACE_SHIFT_DOWN", str(_FT["girl"]["shift_down"]))),
     },
 }
 
