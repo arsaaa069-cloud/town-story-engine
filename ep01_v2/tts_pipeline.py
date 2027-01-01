@@ -159,11 +159,11 @@ def _wav_duration(path: Path) -> float:
 
 
 def _trim_silence_wav(src_wav: Path, dst_wav: Path, sr: int = 44100) -> float:
-    """Resample to 44.1kHz mono PCM WAV and hard-trim leading/trailing dead air."""
+    """Resample to 44.1kHz mono PCM WAV and trim dead air while protecting word tails (0.06s)."""
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error", "-i", str(src_wav),
-            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.035,areverse",
+            "-af", "silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.025,areverse,silenceremove=start_periods=1:start_threshold=-42dB:start_silence=0.060,areverse",
             "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(dst_wav),
         ],
         check=True,
@@ -520,8 +520,21 @@ def run_tts_pipeline(
     line_ranges: list[dict[str, Any]] = []
     all_words: list[dict[str, Any]] = []
     wav_parts: list[Path] = []
+    gap_after_list: list[float] = []
     cur_t = 0.0
-    gap_s = 0.08  # tight Tsumazi pacing (empty pauses trimmed hard)
+
+    def _gap_after_line(lid: int) -> float:
+        if lid == 9:
+            return 0.35  # "The door opened."
+        if lid == 18:
+            return 0.50  # dramatic beat BEFORE "My turn." (line 19)
+        if lid == 19:
+            return 0.40  # beat AFTER "My turn."
+        if lid in (11, 12, 13, 14, 16, 17):
+            return 0.22  # dialogue ping-pong / soft lines
+        return 0.08
+
+    emotional_hero_ids = {11, 13, 16, 19}
 
     # Load F5-TTS & Whisper once when running real F5 synthesis
     tts_model = None
@@ -573,6 +586,10 @@ def run_tts_pipeline(
         ref_key = item["ref_key"]
         voice = item["voice"]
         text = item["text"]
+        # Natural short pause for TTS synthesis only on line 21 ("backpack: ... Still skinny.")
+        tts_text = text.replace("backpack: Still skinny.", "backpack: ... Still skinny.") if lid == 21 else text
+        line_gap = _gap_after_line(lid)
+
         if dry_run:
             est = max(1.1, len(text.split()) / 2.95)
             t0, t1 = cur_t, cur_t + est
@@ -580,8 +597,9 @@ def run_tts_pipeline(
             line_ranges.append({
                 "id": lid, "role": role, "ref_key": ref_key, "voice": voice,
                 "text": text, "start": round(t0, 3), "end": round(t1, 3),
+                "gap_after_s": line_gap,
             })
-            cur_t = t1 + gap_s
+            cur_t = t1 + line_gap
             continue
 
         raw_p = work / f"line_{lid:02d}_{role}_raw.wav"
@@ -591,7 +609,7 @@ def run_tts_pipeline(
         line_words: list[dict[str, Any]] = []
 
         if actual_mode == "f5" and tts_model is not None and ref_key in prep_refs:
-            _f5_synth_line(tts_model, prep_refs[ref_key], text, raw_p)
+            _f5_synth_line(tts_model, prep_refs[ref_key], tts_text, raw_p)
             dur = _trim_silence_wav(raw_p, wav_p)
             if whisper_model is not None:
                 try:
@@ -602,7 +620,7 @@ def run_tts_pipeline(
                     whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8")
                     line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
         else:
-            edge_words = asyncio.run(_edge_synth_line(text, voice, mp3_p))
+            edge_words = asyncio.run(_edge_synth_line(tts_text, voice, mp3_p))
             dur = _trim_silence_wav(mp3_p, wav_p)
             if edge_words:
                 line_words = [
@@ -617,24 +635,35 @@ def run_tts_pipeline(
         line_ranges.append({
             "id": lid, "role": role, "ref_key": ref_key, "voice": voice,
             "text": text, "start": round(t0, 3), "end": round(t1, 3),
+            "gap_after_s": line_gap,
         })
         wav_parts.append(wav_p)
-        cur_t = t1 + gap_s
+        gap_after_list.append(line_gap)
+        cur_t = t1 + line_gap
 
-    total_dur = max(0.5, cur_t - gap_s)
+    last_gap = gap_after_list[-1] if gap_after_list else 0.08
+    total_dur = max(0.5, cur_t - last_gap)
     vo_wav = a_dir / "vo_ep01.wav"
     if not dry_run and wav_parts:
         concat_txt = work / "concat.txt"
-        gap_wav = work / "_gap.wav"
-        subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{gap_s:.3f}", "-c:a", "pcm_s16le", str(gap_wav)],
-            check=True,
-        )
+        gap_cache: dict[float, Path] = {}
+
+        def _get_gap_wav(dur_s: float) -> Path:
+            key = round(float(dur_s), 3)
+            if key not in gap_cache:
+                gw = work / f"_gap_{int(round(key * 1000)):03d}ms.wav"
+                subprocess.run(
+                    ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", f"{key:.3f}", "-c:a", "pcm_s16le", str(gw)],
+                    check=True,
+                )
+                gap_cache[key] = gw
+            return gap_cache[key]
+
         lines_txt = []
         for idx, wp in enumerate(wav_parts):
             lines_txt.append(f"file '{wp.as_posix()}'")
             if idx < len(wav_parts) - 1:
-                lines_txt.append(f"file '{gap_wav.as_posix()}'")
+                lines_txt.append(f"file '{_get_gap_wav(gap_after_list[idx]).as_posix()}'")
         concat_txt.write_text("\n".join(lines_txt), encoding="utf-8")
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_txt),
@@ -643,28 +672,11 @@ def run_tts_pipeline(
             check=True,
         )
         total_dur = _wav_duration(vo_wav)
-        # Keep brisk Tsumazi pacing (~3.0 w/s, target ~120-135s) without pitch distortion
+        # Keep brisk narrator pacing ONLY without speeding up emotional [HERO] lines (11, 13, 16, 19)
         total_words_n = max(1, len(all_words))
         cur_wps = total_words_n / max(0.1, total_dur)
         if cur_wps < 2.85:
-            tempo = min(1.12, 3.0 / max(1.0, cur_wps))
-            if tempo > 1.02:
-                vo_fast = work / "_vo_fast.wav"
-                subprocess.run(
-                    ["ffmpeg", "-y", "-loglevel", "error", "-i", str(vo_wav),
-                     "-af", f"atempo={tempo:.4f},silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse,silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse",
-                     "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(vo_fast)],
-                    check=True,
-                )
-                vo_fast.replace(vo_wav)
-                for lr in line_ranges:
-                    lr["start"] = round(lr["start"] / tempo, 3)
-                    lr["end"] = round(lr["end"] / tempo, 3)
-                for w in all_words:
-                    w["start"] = round(w["start"] / tempo, 3)
-                    w["end"] = round(w["end"] / tempo, 3)
-                total_dur = _wav_duration(vo_wav)
-                print(f"[TTS:PACE] {cur_wps:.2f} w/s -> atempo={tempo:.3f}x -> {total_words_n/max(0.1,total_dur):.2f} w/s ({total_dur:.2f}s)")
+            print(f"[TTS:PACE] {cur_wps:.2f} w/s (<2.85), skipping global atempo to protect emotional HERO lines {sorted(emotional_hero_ids)}.")
 
     actions = build_word_to_action(line_ranges, all_words)
     # Lip-sync words strictly for [HERO] and [GIRL] ([NARRATOR] keeps hero mouth closed!)

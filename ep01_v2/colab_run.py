@@ -24,6 +24,7 @@ KEY_LOG_TAGS = (
     "[HOOK:S01]",
     "[HAIR_PARENT:",
     "[SB_CHECK:",
+    "[FACING_CHECK",
     "[SB_SCENE]",
     "[STORYBOARD_FRAME]",
     "[STORYBOARD]",
@@ -101,7 +102,7 @@ def _run_py(module: str, args: list[str], env: dict[str, str], label: str) -> No
         raise RuntimeError(f"{label} failed with exit={res.returncode}")
 
 
-def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> None:
+def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> str:
     blender_bin = _find_blender_bin()
     cmd = [
         blender_bin, "-b", "--python-exit-code", "1", "--gpu-backend", "opengl",
@@ -112,6 +113,7 @@ def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> No
         cmd += ["--only-segs", only_segs]
     print(f">>> [blender:{gate}] {' '.join(cmd)}", flush=True)
     tail: list[str] = []
+    facing_summary = ""
     proc = subprocess.Popen(
         cmd, cwd=str(REPO_ROOT), env=env,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -122,12 +124,15 @@ def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> No
         tail.append(line)
         if len(tail) > 50:
             tail.pop(0)
+        if line.startswith("[FACING_CHECK: "):
+            facing_summary = line.strip()
         if any(tag in line for tag in KEY_LOG_TAGS):
             print(line, end="", flush=True)
     rc = proc.wait()
     if rc != 0:
         print("".join(tail), flush=True)
         raise RuntimeError(f"blender --gate {gate} failed with exit={rc}")
+    return facing_summary
 
 
 def _maybe_display_colab(sheet_png: Path, vo_wav: Path) -> None:
@@ -155,6 +160,7 @@ def run_stage(
     skip_pull: bool = False,
     only_segs: str = "",
     force_tts: bool = False,
+    force_storyboard: bool = False,
 ) -> int:
     env = _build_env(engine=engine, trim_start=trim_start)
     if not skip_pull:
@@ -176,9 +182,27 @@ def run_stage(
         _run_py("ep01_v2.tts_pipeline", ["--engine", env["TTS_ENGINE"]], env, "tts_pipeline")
     _run_py("ep01_v2.storyboard", [], env, "storyboard")
 
+    tts_mode_used = "unknown"
+    music_mode_used = ""
+    if config.TIMINGS_PATH.is_file():
+        import json
+
+        try:
+            tm = json.loads(config.TIMINGS_PATH.read_text(encoding="utf-8"))
+            tts_mode_used = str(tm.get("mode", "unknown"))
+            music_mode_used = str(tm.get("music_mode", ""))
+        except Exception:
+            pass
+
     if stage == "storyboard":
-        _run_blender_gate("storyboard", env, only_segs=only_segs)
         sb_dir = config.GATES_DIR / "storyboard_frames"
+        if force_storyboard and sb_dir.is_dir():
+            removed = 0
+            for fp in sb_dir.glob("*.png"):
+                fp.unlink(missing_ok=True)
+                removed += 1
+            print(f"[FORCE_STORYBOARD] Cleared {removed} cached PNGs in {sb_dir}", flush=True)
+        facing_summary = _run_blender_gate("storyboard", env, only_segs=only_segs)
         sb_sheet = config.GATES_DIR / "ep01_storyboard_sheet.png"
         _run_py(
             "ep01_v2.post_assemble",
@@ -187,12 +211,15 @@ def run_stage(
             "sheet",
         )
         _maybe_display_colab(sb_sheet, vo_wav)
+        print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
+        print(facing_summary or "[FACING_CHECK: SKIPPED] (cached frames reused)", flush=True)
         print(f"[DONE:storyboard] sheet={sb_sheet} | vo={vo_wav}", flush=True)
         return 0
 
     if stage == "full":
         _run_blender_gate("4", env, only_segs=only_segs)
         _run_py("ep01_v2.post_assemble", [], env, "post_assemble")
+        print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(f"[DONE:full] final={config.FINAL_MP4}", flush=True)
         return 0
 
@@ -207,6 +234,7 @@ def main() -> int:
     ap.add_argument("--skip-pull", action="store_true")
     ap.add_argument("--only-segs", default="")
     ap.add_argument("--force-tts", action="store_true")
+    ap.add_argument("--force-storyboard", action="store_true")
     args = ap.parse_args()
     return run_stage(
         stage=args.stage,
@@ -215,6 +243,7 @@ def main() -> int:
         skip_pull=args.skip_pull,
         only_segs=args.only_segs,
         force_tts=args.force_tts,
+        force_storyboard=args.force_storyboard,
     )
 
 

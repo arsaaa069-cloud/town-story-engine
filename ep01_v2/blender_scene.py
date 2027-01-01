@@ -1183,18 +1183,19 @@ def build_procedural_props(
     assets = manifest.get("assets", {})
 
     if location_key == "bedroom":
-        # 1) Rope + plastic basket around bento_box_clean.glb (bedroom window only)
+        # 1) Rope + plastic basket around bento_box_clean.glb positioned clearly at the bedroom window (cx+0.44 = 1.85)
+        rope_x, rope_y = 1.85, 1.42
         rope_mat = make_bsdf_mat("rope_mat", (0.64, 0.53, 0.36, 1.0), roughness=0.92)
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.012, depth=2.6, location=(0.0, 0.48, 2.35))
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.014, depth=2.4, location=(rope_x, rope_y, 2.38))
         rope = bpy.context.active_object
         rope.name = "prop_rope"
         rope.data.materials.append(rope_mat)
         _link_only(rope, col)
         props["rope"] = rope
 
-        basket_mat = make_bsdf_mat("basket_mat", (0.78, 0.86, 0.94, 0.92), roughness=0.35, alpha=0.92)
-        basket = _make_beveled_box("prop_plastic_basket", (0.34, 0.28, 0.16), basket_mat, col, bevel=0.02)
-        basket.location = (0.0, 0.48, 1.08)
+        basket_mat = make_bsdf_mat("basket_mat", (0.78, 0.86, 0.94, 0.94), roughness=0.35, alpha=0.94)
+        basket = _make_beveled_box("prop_plastic_basket", (0.36, 0.28, 0.17), basket_mat, col, bevel=0.02)
+        basket.location = (rope_x, rope_y, 1.32)
         props["rope_basket"] = basket
 
         # Import real bento_box_clean.glb inside the plastic basket (no procedural food box)
@@ -1206,14 +1207,16 @@ def build_procedural_props(
                 _center_group_origin(b_meshes)
                 mn, mx = world_bbox(b_meshes)
                 sz = mx - mn
-                fit = 0.26 / max(1e-4, max(sz.x, sz.y))
+                fit = 0.28 / max(1e-4, max(sz.x, sz.y))
                 for m in b_meshes:
                     m.scale = (m.scale.x * fit, m.scale.y * fit, m.scale.z * fit)
                 bpy.context.view_layer.update()
                 mn2, mx2 = world_bbox(b_meshes)
                 c2 = (mn2 + mx2) * 0.5
                 for m in b_meshes:
-                    m.location += Vector((0.0 - c2.x, 0.48 - c2.y, 1.09 - mn2.z))
+                    m.location += Vector((rope_x - c2.x, rope_y - c2.y, 1.34 - mn2.z))
+                    m.parent = basket
+                    m.matrix_parent_inverse = basket.matrix_world.inverted()
                 props["bento_box"] = b_meshes[0]
                 print(f"[PROP_BBOX:bento_box] size=({(mx2.x-mn2.x):.3f}, {(mx2.y-mn2.y):.3f}, {(mx2.z-mn2.z):.3f})")
 
@@ -1231,14 +1234,18 @@ def build_procedural_props(
         # NOTE: white 3D rain cylinder streaks removed from bedroom interior (Tsumazi clean look).
 
     if location_key == "kitchen":
-        # Stack of cheap instant noodle packs (kitchen counter only)
-        pack_mat = make_bsdf_mat("noodle_pack_mat", (0.92, 0.36, 0.22, 1.0), roughness=0.45)
-        for i in range(6):
-            pk = _make_beveled_box(f"prop_noodle_pack_{i}", (0.16, 0.13, 0.045), pack_mat, col, bevel=0.008)
-            pk.location = (0.66, 1.15, 0.88 + i * 0.046)
-            pk.rotation_euler = (0, 0, math.radians((i % 3 - 1) * 6.0))
-            if i == 0:
-                props["noodle_stack"] = pk
+        # Two crisp towers of cheap instant noodle packs on open countertop next to fridge
+        pack_mats = [
+            make_bsdf_mat("noodle_pack_red", (0.92, 0.30, 0.20, 1.0), roughness=0.42),
+            make_bsdf_mat("noodle_pack_yel", (0.96, 0.72, 0.18, 1.0), roughness=0.44),
+        ]
+        for ti, tx in enumerate((0.28, 0.46)):
+            for i in range(4):
+                pk = _make_beveled_box(f"prop_noodle_pack_{ti}_{i}", (0.16, 0.13, 0.048), pack_mats[(i + ti) % 2], col, bevel=0.008)
+                pk.location = (tx, 1.32, 0.93 + i * 0.049)
+                pk.rotation_euler = (0, 0, math.radians(((i + ti) % 3 - 1) * 7.0))
+                if ti == 0 and i == 0:
+                    props["noodle_stack"] = pk
 
     # Hand props: created hidden so they NEVER float between characters in Gate 1 / Gate 2
     cake_info = assets.get("cake", {})
@@ -1417,12 +1424,25 @@ def set_face_image(char: dict[str, Any], state_name: str) -> None:
             mp.inputs["Location"].default_value = (0.0, 0.0, 0.0)
 
 
+def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_pos: list[float] | tuple[float, ...]) -> float:
+    """Dot product of actor local -Y forward vector (after Z yaw) with XY vector toward camera."""
+    yaw = math.radians(float(yaw_deg))
+    fwd_x = math.sin(yaw)
+    fwd_y = -math.cos(yaw)
+    dx = float(cam_pos[0]) - float(actor_pos[0])
+    dy = float(cam_pos[1]) - float(actor_pos[1])
+    norm = math.hypot(dx, dy)
+    if norm < 1e-6:
+        return 1.0
+    return (fwd_x * dx + fwd_y * dy) / norm
+
+
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
     """BEZIER idle breath + blink every 3-4s + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
     arm = char["arm"]
     arm.location = Vector(spec["pos"])
-    # FacePlate faces local -Y, so yaw=180 in storyboard maps to rot_z=0 facing -Y camera
-    arm.rotation_euler = Euler((0.0, 0.0, math.radians(float(spec["yaw_deg"]) - 180.0)), "XYZ")
+    # FacePlate/R6 head faces local -Y, matching approved Gate 1 apply_relaxed_pose(yaw_deg=0 -> faces -Y camera)
+    arm.rotation_euler = Euler((0.0, 0.0, math.radians(float(spec["yaw_deg"]))), "XYZ")
     set_face_image(char, spec.get("emotion", "neutral"))
     for td in char["tears"]:
         td.hide_render = not bool(spec.get("tears", False))
@@ -1559,9 +1579,19 @@ def attach_hand_props(
     manifest: dict[str, Any],
     col: bpy.types.Collection,
     shot_actors: dict[str, dict[str, Any]] | None = None,
-) -> None:
+) -> list[bpy.types.Object]:
     """Attach ramen.glb, cake, and grocery_bag rigidly to RightHand/LeftHand bones with PROP_TUNING."""
     assets = manifest.get("assets", {})
+    temp_objs: list[bpy.types.Object] = []
+
+    # Reset persistent hand props so they never leak from a previous shot
+    for pk in ("cake", "grocery_bag"):
+        obj = props.get(pk)
+        if obj is not None:
+            obj.parent = None
+            obj.hide_render = True
+            for ch in obj.children_recursive:
+                ch.hide_render = True
 
     def _mount(ckey: str, bone_name: str, obj: bpy.types.Object, tune_key: str) -> None:
         ch = chars[ckey]
@@ -1569,7 +1599,7 @@ def attach_hand_props(
         pb = arm.pose.bones[bone_name]
         tune = config.PROP_TUNING.get(tune_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.0, "scale": 1.0})
         sc = float(tune["scale"])
-        obj.scale = (obj.scale.x * sc, obj.scale.y * sc, obj.scale.z * sc)
+        obj.scale = (sc, sc, sc)
         hand_world = arm.matrix_world @ pb.tail
         obj.location = hand_world + Vector((float(tune["offset_x"]), float(tune["offset_y"]), float(tune["offset_z"])))
         ch["attach_to_bone"](obj, bone_name)
@@ -1580,6 +1610,7 @@ def attach_hand_props(
         r_info = assets.get("ramen", {})
         if r_info.get("found") and Path(r_info["path"]).is_file():
             r_objs = import_glb(r_info["path"], col, tag="held_ramen")
+            temp_objs.extend(r_objs)
             for m in r_objs:
                 if m.type == "MESH":
                     _mount("girl", "RightHand", m, "ramen")
@@ -1595,6 +1626,7 @@ def attach_hand_props(
         if "grocery_bag" in props:
             props["grocery_bag"].hide_render = False
             _mount("hero", "LeftHand", props["grocery_bag"], "grocery_bag")
+    return temp_objs
 
 
 _ACTIVE_LIPSYNC_STATE: dict[str, Any] = {}
@@ -1997,7 +2029,7 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
     elif location_key == "hallway":
         cx, wy = 0.0, 1.68
         # Bright honey-oak parquet floor (completely replaces dark black floor!) + cream/sage wainscot wall
-        _make_uv_quad("hall_bright_floor", 3.6, 4.4, floor_mat, col, (cx, 0.25, 0.004), horizontal=True)
+        _make_uv_quad("hall_bright_floor", 4.2, 5.2, floor_mat, col, (cx, 0.25, 0.014), horizontal=True)
         wall_mat = _make_room_tex_mat("hall_wall_mat", "wall_cream_wainscot.png", (0.96, 0.92, 0.84, 1.0), roughness=0.84, emission_strength=0.14)
         _make_uv_quad("hall_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
 
@@ -2046,7 +2078,7 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         _add_potted_plant("hall_plant_L", cx - 0.68, wy - 0.28, 0.0, 1.15, col, pot_mat, leaf_mat, leaf2_mat)
         _add_potted_plant("hall_plant_R", cx + 0.72, wy - 0.26, 0.0, 1.25, col, pot_mat, leaf_mat, leaf2_mat)
         mat_obj = _make_beveled_box("hall_doormat", (0.86, 0.46, 0.020), make_bsdf_mat("hall_mat_m", (0.76, 0.58, 0.42, 1.0), roughness=0.94), col, bevel=0.008)
-        mat_obj.location = (cx, wy - 0.34, 0.012)
+        mat_obj.location = (cx, wy - 0.34, 0.024)
 
     elif location_key == "kitchen":
         cx, wy = 0.0, 1.62
@@ -2709,6 +2741,9 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
     if total_todo == 0:
         return
 
+    facing_fails = 0
+    facing_checked = 0
+
     for loc, loc_shots in by_loc.items():
         t_scene = time.perf_counter()
         chars, props, col_fx = _build_base_scene(loc, manifest)
@@ -2717,11 +2752,22 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
         win_obj = bpy.data.objects.get("bed_window_pane")
         day_win_mat = win_obj.data.materials[0] if (win_obj and win_obj.data and win_obj.data.materials) else None
         print(f"[SB_SCENE] Built {loc} once for {len(loc_shots)} shots in {time.perf_counter() - t_scene:.1f}s", flush=True)
+        temp_shot_objs: list[bpy.types.Object] = []
 
         for shot in loc_shots:
+            # Clean up any temporary hand props / POV cards from the previous shot
+            for to in temp_shot_objs:
+                if to and to.name in bpy.data.objects:
+                    bpy.data.objects.remove(to, do_unlink=True)
+            temp_shot_objs.clear()
+
             t0 = time.perf_counter()
             sid = shot["id"]
+            stype = str(shot.get("shot_type", ""))
             mood = str(shot.get("lighting_mood", "gate1_warm_bright"))
+            is_pov_hands = stype in ("pov_sticky_note", "pov_cake_hands")
+            allow_back = bool(shot.get("allow_back_shot", False)) or stype in ("macro_insert", "pov_fridge", "pov_sticky_note", "pov_cake_hands")
+
             if win_obj is not None and day_win_mat is not None:
                 win_obj.data.materials[0] = day_win_mat
                 wg = bpy.data.objects.get("CozyBedWindowGlow")
@@ -2736,6 +2782,8 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
                 if arm.animation_data:
                     arm.animation_data_clear()
                 vis = ckey in shot["actors"]
+                if is_pov_hands and ckey == "hero":
+                    vis = False  # never let hero's hoodie back block first-person POV hands!
                 arm.hide_render = not vis
                 for c in arm.children_recursive:
                     c.hide_render = not vis
@@ -2744,7 +2792,23 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
                     spec["tears"] = False  # strictly enforce RULES.md (zero 3D tears)
                     keyframe_acting(ch_obj, 1, 12, spec)
                     z_val = float(arm.location.z)
-                    print(f"[SB_CHECK:{sid}:{ckey}] z={z_val:.3f} (target=0.000) emo={spec.get('emotion')}", flush=True)
+                    f_dot = _facing_dot(spec.get("yaw_deg", 0.0), spec["pos"], shot["cam_pos"])
+                    ok_face = (f_dot > 0.25) or allow_back
+                    if not allow_back:
+                        facing_checked += 1
+                        if not ok_face:
+                            facing_fails += 1
+                    tag = "PASS" if ok_face else "FAIL"
+                    print(
+                        f"[FACING_CHECK:{sid}:{ckey}] yaw={float(spec.get('yaw_deg', 0.0)):+.1f} dot={f_dot:+.2f} "
+                        f"z={z_val:.3f} emo={spec.get('emotion')} ({tag})",
+                        flush=True,
+                    )
+
+            # Attach rigid hand props (ramen.glb / cake / grocery_bag) for non-POV-hidden actors
+            bpy.context.view_layer.update()
+            if not is_pov_hands:
+                temp_shot_objs.extend(attach_hand_props(chars, props, manifest, col_fx, shot.get("actors")))
 
             # Remove previous temporary camera before placing next shot camera
             old_cam = bpy.data.objects.get("Cam")
@@ -2753,14 +2817,60 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
             bpy.context.scene.frame_set(6)
             cam = create_camera(
                 shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
-                focus_obj=_pick_focus_obj(chars, shot),
+                focus_obj=None if (stype == "macro_insert" or is_pov_hands) else _pick_focus_obj(chars, shot),
             )
-            apply_handheld_sway(cam, 1, 12, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
+
+            # First-person POV foreground props held directly in front of lens
+            if stype == "pov_sticky_note":
+                note_p = config.CARDS_DIR / "sticky_note_ghost.png"
+                p_cam = Vector(shot["cam_pos"])
+                fwd = (Vector(shot["cam_target"]) - p_cam).normalized()
+                right = fwd.cross(Vector((0.0, 0.0, 1.0))).normalized()
+                up = right.cross(fwd).normalized()
+                bpy.ops.mesh.primitive_plane_add(size=0.22, location=p_cam + fwd * 0.56 - up * 0.04)
+                pl = bpy.context.active_object
+                pl.name = "tmp_pov_sticky_note"
+                pl.rotation_euler = (p_cam - pl.location).to_track_quat("Z", "Y").to_euler()
+                pl.visible_shadow = False
+                mat = make_bsdf_mat(
+                    "tmp_pov_note_mat", (1.0, 0.94, 0.48, 1.0), roughness=0.72,
+                    image_path=note_p if note_p.is_file() else None, use_alpha_socket=note_p.is_file(),
+                )
+                pl.data.materials.append(mat)
+                _link_only(pl, col_fx)
+                temp_shot_objs.append(pl)
+            elif stype == "pov_cake_hands":
+                p_cam = Vector(shot["cam_pos"])
+                fwd = (Vector(shot["cam_target"]) - p_cam).normalized()
+                right = fwd.cross(Vector((0.0, 0.0, 1.0))).normalized()
+                up = right.cross(fwd).normalized()
+                if "cake" in props:
+                    ck = props["cake"]
+                    ck.parent = None
+                    ck.hide_render = False
+                    for ch in ck.children_recursive:
+                        ch.hide_render = False
+                    ck.location = p_cam + fwd * 0.78 - right * 0.14 - up * 0.22
+                if "grocery_bag" in props:
+                    bg = props["grocery_bag"]
+                    bg.parent = None
+                    bg.hide_render = False
+                    bg.location = p_cam + fwd * 0.84 + right * 0.16 - up * 0.24
+
+            apply_handheld_sway(cam, 1, 12, shot_type=stype, seg_id=sid)
             bpy.context.scene.frame_set(6)
             out_p = out_dir / f"{sid}_{loc}.png"
             bpy.context.scene.render.filepath = str(out_p)
             bpy.ops.render.render(write_still=True)
             print(f"[STORYBOARD_FRAME] {sid} act={shot.get('act')} mood={mood} dt={time.perf_counter() - t0:.1f}s -> {out_p.name}", flush=True)
+
+        # Clean trailing temps after location finishes
+        for to in temp_shot_objs:
+            if to and to.name in bpy.data.objects:
+                bpy.data.objects.remove(to, do_unlink=True)
+
+    summary_status = "PASS" if facing_fails == 0 else "FAIL"
+    print(f"[FACING_CHECK: {summary_status}] checked={facing_checked} fails={facing_fails}", flush=True)
 
 
 def _parse_args() -> argparse.Namespace:
