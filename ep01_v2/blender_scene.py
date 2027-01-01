@@ -1178,11 +1178,13 @@ def create_camera(
 
 def set_face_image(char: dict[str, Any], state_name: str) -> None:
     custom_p: Path | None = char.get("custom_face_png")
-    if state_name == "neutral" and custom_p is not None and custom_p.is_file():
+    use_custom = (state_name == "neutral" and custom_p is not None and custom_p.is_file())
+    if use_custom:
         p = custom_p
     else:
         p = config.FACES_DIR / char["key"] / "states" / f"{state_name}.png"
     if not p.is_file():
+        print(f"[WARN] Missing face state: {p}")
         return
     fp = char["head"]
     if not fp.data.materials:
@@ -1193,6 +1195,22 @@ def set_face_image(char: dict[str, Any], state_name: str) -> None:
         target_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
     if target_node is not None:
         target_node.image = bpy.data.images.load(str(p), check_existing=True)
+
+    # Match UV Mapping zoom to the actual image margins (custom Drive PNGs vs full-frame faces_gen PNGs)
+    mp = nt.nodes.get("sr_face_map")
+    if mp is not None:
+        if use_custom:
+            fuv = config.FACE_UV_TUNING.get(char["key"], {"zoom": 1.28, "shift_down": 0.0})
+            inv_z = 1.0 / max(0.5, float(fuv["zoom"]))
+            mp.inputs["Scale"].default_value = (inv_z, inv_z, 1.0)
+            mp.inputs["Location"].default_value = (
+                0.5 * (1.0 - inv_z),
+                0.5 * (1.0 - inv_z) + float(fuv["shift_down"]),
+                0.0,
+            )
+        else:
+            mp.inputs["Scale"].default_value = (1.0, 1.0, 1.0)
+            mp.inputs["Location"].default_value = (0.0, 0.0, 0.0)
 
 
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
@@ -1675,10 +1693,29 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
 
 
 def run_gate_2(manifest: dict[str, Any]) -> None:
-    """Gate 2: Rigid hair lock check + bbox dump + all 6 FacePlate presets for hero & girl."""
+    """Gate 2: Unobstructed close-up check of rigid hair lock + all 6 face emotions for hero & girl."""
     out_dir = config.GATES_DIR / "gate2_characters"
     out_dir.mkdir(parents=True, exist_ok=True)
-    chars, _, col_fx = _build_base_scene("kitchen", manifest, log_bboxes=True)
+    assets = manifest.get("assets", {})
+
+    hero_hair = Path(assets["hero_hair"]["path"]) if assets.get("hero_hair", {}).get("found") else None
+    girl_hair = Path(assets["girl_hair"]["path"]) if assets.get("girl_hair", {}).get("found") else None
+    hero_face = Path(assets["hero_face"]["path"]) if assets.get("hero_face", {}).get("found") else None
+    girl_face = Path(assets["girl_face"]["path"]) if assets.get("girl_face", {}).get("found") else None
+    hero_shirt = Path(assets["hero_shirt"]["path"]) if assets.get("hero_shirt", {}).get("found") else None
+    girl_shirt = Path(assets["girl_shirt"]["path"]) if assets.get("girl_shirt", {}).get("found") else None
+
+    clear_scene()
+    setup_render_42()
+    col_chr = _new_collection("chars")
+    col_fx = _new_collection("fx")
+    setup_lighting(col_fx, key_side="right", warm_kitchen=True)
+
+    chars = {
+        "hero": build_r6_character("hero", config.HERO_TARGET_HEIGHT_M, hero_hair, None, col_chr, shirt_png=hero_shirt, custom_face_png=hero_face),
+        "girl": build_r6_character("girl", config.GIRL_TARGET_HEIGHT_M, girl_hair, None, col_chr, shirt_png=girl_shirt, custom_face_png=girl_face),
+    }
+
     for ckey in ("hero", "girl"):
         other = "girl" if ckey == "hero" else "hero"
         chars[other]["arm"].hide_render = True
@@ -1688,15 +1725,32 @@ def run_gate_2(manifest: dict[str, Any]) -> None:
         for ch in chars[ckey]["arm"].children_recursive:
             ch.hide_render = False
         chars[ckey]["arm"].location = (0.0, 0.0, 0.0)
+
         # Natural relaxed pose facing -Y close-up camera
         apply_relaxed_pose(
             chars[ckey],
             yaw_deg=6.0 if ckey == "hero" else -6.0,
-            head_tilt_deg=2.5 if ckey == "hero" else -3.5,
+            head_tilt_deg=2.0 if ckey == "hero" else -2.5,
             arm_spread_deg=7.5,
             arm_fwd_deg=4.0,
         )
-        create_camera([0.0, -1.65, 1.32], [0.0, 0.0, 1.28], 68, 2.4, col_fx, focus_obj=chars[ckey]["eye_focus"])
+        # Dynamic head framing per character height (hero 1.56m vs girl 1.33m!)
+        h_mn, h_mx = _mesh_world_bbox([chars[ckey]["head"]])
+        h_ctr = (h_mn + h_mx) * 0.5
+        tgt = bpy.data.objects.new(f"Gate2Tgt_{ckey}", None)
+        tgt.location = (h_ctr.x, h_ctr.y, h_ctr.z - 0.02)
+        _link_only(tgt, col_fx)
+        _reposition_lights_around(Vector((0.0, 0.0, 0.0)), key_side="right")
+        create_camera(
+            [0.0, -1.65, h_ctr.z + 0.04],
+            [h_ctr.x, h_ctr.y, h_ctr.z - 0.02],
+            58.0,
+            2.8,
+            col_fx,
+            focus_obj=chars[ckey]["eye_focus"],
+            track_obj=tgt,
+        )
+        print(f"[GATE 2:{ckey}] head_z=[{h_mn.z:.3f}..{h_mx.z:.3f}] cam_z={h_ctr.z + 0.04:.3f}")
         for preset in config.FACE_PRESETS:
             set_face_image(chars[ckey], preset)
             out_p = out_dir / f"gate2_{ckey}_{preset}.png"
