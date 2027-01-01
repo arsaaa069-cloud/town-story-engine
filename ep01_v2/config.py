@@ -165,11 +165,11 @@ HAIR_TUNING: dict[str, dict[str, Any]] = {
         "scale_mode": os.environ.get("HERO_HAIR_SCALE_MODE", "auto"),
     },
     "girl": {
-        "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "-0.055")),
-        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.085")),
+        "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.005")),
+        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.015")),
+        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.300")),
         "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "-90.0")),
-        "scale": float(os.environ.get("GIRL_HAIR_SCALE", "0.92")),
+        "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.15")),
         "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", "1.48")),
         "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", "auto"),
         "auto_orient": os.environ.get("GIRL_HAIR_AUTO_ORIENT", "0").strip().lower() in ("1", "true", "yes", "on"),
@@ -184,7 +184,7 @@ FACE_UV_TUNING: dict[str, dict[str, float]] = {
     },
     "girl": {
         "zoom": float(os.environ.get("GIRL_FACE_ZOOM", "1.28")),
-        "shift_down": float(os.environ.get("GIRL_FACE_SHIFT_DOWN", "-0.02")),
+        "shift_down": float(os.environ.get("GIRL_FACE_SHIFT_DOWN", "0.0")),
     },
 }
 
