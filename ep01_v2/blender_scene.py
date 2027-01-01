@@ -2531,10 +2531,94 @@ def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
     return meta_path
 
 
+def _apply_act_lighting_mood(mood: str) -> None:
+    """Apply 3-act one-sided lighting mood WITHOUT touching room geometry or locked cast/hair."""
+    world = bpy.context.scene.world
+    bg = world.node_tree.nodes.get("Background") if (world and world.use_nodes) else None
+    key = bpy.data.objects.get("KeyLight")
+    fill = bpy.data.objects.get("CoolFill")
+    rim = bpy.data.objects.get("RimLight")
+
+    if mood == "cool_night_one_side":
+        # Act 1: dim cool rainy night background + 1 warm side lamp/window accent
+        if bg:
+            bg.inputs["Color"].default_value = (0.20, 0.28, 0.46, 1.0)
+            bg.inputs["Strength"].default_value = 0.28
+        if key and key.data:
+            key.data.energy = 215.0
+            key.data.color = (1.0, 0.78, 0.48)
+        if fill and fill.data:
+            fill.data.energy = 26.0
+            fill.data.color = (0.48, 0.62, 0.92)
+        if rim and rim.data:
+            rim.data.energy = 240.0
+    elif mood == "hallway_sconce":
+        # Act 2a: warm side sconce in hallway 4B
+        if bg:
+            bg.inputs["Color"].default_value = (0.56, 0.52, 0.48, 1.0)
+            bg.inputs["Strength"].default_value = 0.42
+        if key and key.data:
+            key.data.energy = 230.0
+            key.data.color = (1.0, 0.84, 0.60)
+        if fill and fill.data:
+            fill.data.energy = 44.0
+        if rim and rim.data:
+            rim.data.energy = 250.0
+    elif mood == "fridge_dramatic":
+        # Act 2b: slightly darker edges + focused light on drawings & noodle stack
+        if bg:
+            bg.inputs["Color"].default_value = (0.34, 0.36, 0.46, 1.0)
+            bg.inputs["Strength"].default_value = 0.30
+        if key and key.data:
+            key.data.energy = 245.0
+            key.data.color = (1.0, 0.88, 0.70)
+        if fill and fill.data:
+            fill.data.energy = 32.0
+    # Act 3 ('gate1_warm_bright'): keep exact v1.0-cast-locked bright warm lighting unchanged!
+
+
+def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = None) -> None:
+    """Fast comic-sheet storyboard: 1 static mid-shot still (360x640, 12 samples, EEVEE Next) per shot."""
+    sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
+    out_dir = config.GATES_DIR / "storyboard_frames"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for shot in sb["shots"]:
+        sid = shot["id"]
+        if only_segs and sid not in only_segs:
+            continue
+        loc = shot["location"]
+        chars, props, col_fx = _build_base_scene(loc, manifest)
+        setup_render_42(samples=12, res=(360, 640))
+        _apply_act_lighting_mood(str(shot.get("lighting_mood", "gate1_warm_bright")))
+
+        for ckey, ch_obj in chars.items():
+            vis = ckey in shot["actors"]
+            ch_obj["arm"].hide_render = not vis
+            for c in ch_obj["arm"].children_recursive:
+                c.hide_render = not vis
+            if vis:
+                spec = dict(shot["actors"][ckey])
+                spec["tears"] = False  # strictly enforce RULES.md (zero 3D tears)
+                keyframe_acting(ch_obj, 1, 12, spec)
+                z_val = float(ch_obj["arm"].location.z)
+                print(f"[SB_CHECK:{sid}:{ckey}] z={z_val:.3f} (target=0.000) emo={spec.get('emotion')}")
+
+        attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
+        bpy.context.scene.frame_set(6)  # clean mid-shot pose
+        create_camera(
+            shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
+            focus_obj=_pick_focus_obj(chars, shot),
+        )
+        out_p = out_dir / f"{sid}_{loc}.png"
+        bpy.context.scene.render.filepath = str(out_p)
+        bpy.ops.render.render(write_still=True)
+        print(f"[STORYBOARD_FRAME] {sid} act={shot.get('act')} mood={shot.get('lighting_mood')} -> {out_p}")
+
+
 def _parse_args() -> argparse.Namespace:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gate", type=int, choices=[1, 2, 3, 4], default=None)
+    ap.add_argument("--gate", choices=["1", "2", "3", "4", "storyboard"], default=None)
     ap.add_argument("--tune-girl-hair", action="store_true", help="Render fast 3x3 close-up girl_hair tuning grid")
     ap.add_argument("--only-segs", default="", help="Comma-separated segment IDs, e.g. S03,S07")
     return ap.parse_args(argv)
@@ -2548,14 +2632,16 @@ def main() -> int:
         run_tune_girl_hair(manifest)
         return 0
     if args.gate is None:
-        raise SystemExit("Pass --gate {1,2,3,4} or --tune-girl-hair")
-    if args.gate == 1:
+        raise SystemExit("Pass --gate {1,2,3,4,storyboard} or --tune-girl-hair")
+    if args.gate == "storyboard":
+        run_gate_storyboard(manifest, only_segs=only)
+    elif args.gate == "1":
         run_gate_1(manifest)
-    elif args.gate == 2:
+    elif args.gate == "2":
         run_gate_2(manifest)
-    elif args.gate == 3:
+    elif args.gate == "3":
         run_gate_3(manifest, only_segs=only)
-    elif args.gate == 4:
+    elif args.gate == "4":
         run_gate_4(manifest, only_segs=only)
     return 0
 

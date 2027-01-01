@@ -32,6 +32,7 @@ from ep01_v2.preflight import find_audio_ref_recursive, find_girl_ref_any
 LINE_RE = re.compile(r"^\[([A-Z_]+)\]\s*(.+?)\s*$")
 
 ACTION_TRIGGERS: list[tuple[str, str]] = [
+    ("rope", "rope_basket_sfx"),
     ("tapped on my glass", "rain_window_tap"),
     ("opened the window", "window_open"),
     ("Victorian ghost", "sticky_note_ghost_card"),
@@ -40,10 +41,11 @@ ACTION_TRIGGERS: list[tuple[str, str]] = [
     ("Thanks, Grandma", "sticky_note_thanks_card"),
     ("Sixty days", "calendar_60_card"),
     ("first real paycheck", "paycheck_450_card"),
+    ("climb up", "climb_stairs_sfx"),
     ("knocked", "door_knock_sfx"),
     ("door opened", "door_open_4b"),
     ("fridge", "climax_silence_start"),
-    ("For two whole months", "flashback_double_exposure_start"),
+    ("Two whole months", "flashback_double_exposure_start"),
     ("needed it more", "flashback_double_exposure_end"),
     ("My turn", "piano_enter_my_turn"),
     ("backpack", "sticky_note_lunch_card"),
@@ -357,16 +359,80 @@ def synthesize_sfx_bed(
             env1[i0:] = 0.0
         bed += b1[:n] * env1
 
-    # 2) Door knock (3 crisp muffled wooden knocks)
+    # 2) Subtle synchronized everyday SFX (clean procedural, soft under voice!)
+    def _mix_at(t_sec: float | None, sig_arr: np.ndarray, gain: float = 1.0) -> None:
+        if t_sec is None:
+            return
+        idx = int(max(0.0, t_sec) * sr)
+        ln = min(len(sig_arr), n - idx)
+        if ln > 0 and idx < n:
+            bed[idx:idx + ln] += sig_arr[:ln] * gain
+
+    # 2a) Glass tap (2 crisp light taps)
+    tap_t = actions.get("rain_window_tap")
+    if tap_t is not None:
+        for dt in (0.0, 0.16):
+            kt = np.arange(int(0.06 * sr), dtype=np.float32) / sr
+            tap = (np.sin(2.0 * math.pi * 1650.0 * kt) + 0.5 * np.sin(2.0 * math.pi * 2420.0 * kt)) * np.exp(-kt * 68.0)
+            _mix_at(tap_t + dt, tap, 0.12)
+
+    # 2b) Window slide open (soft airy whoosh)
+    win_t = actions.get("window_open")
+    if win_t is not None:
+        wl = int(0.32 * sr)
+        wn = rng.standard_normal(wl).astype(np.float32)
+        wk = np.ones(28, dtype=np.float32) / 28.0
+        whoosh = np.convolve(wn, wk, mode="same") * np.sin(np.linspace(0.0, math.pi, wl, dtype=np.float32))
+        _mix_at(win_t, whoosh, 0.22)
+
+    # 2c) Soft rope / basket creak
+    rope_t = actions.get("rope_basket_sfx")
+    if rope_t is not None:
+        rt = np.arange(int(0.28 * sr), dtype=np.float32) / sr
+        f_sweep = np.linspace(260.0, 195.0, len(rt), dtype=np.float32)
+        creak = np.sin(2.0 * math.pi * np.cumsum(f_sweep) / sr) * np.sin(np.linspace(0.0, math.pi, len(rt), dtype=np.float32))
+        _mix_at(rope_t, creak, 0.065)
+
+    # 2d) Quiet paper rustle on sticky-note card pop-ins
+    for skey in ("sticky_note_ghost_card", "sticky_note_carrots_card", "sticky_note_thanks_card", "sticky_note_lunch_card"):
+        st = actions.get(skey)
+        if st is not None:
+            pl = int(0.14 * sr)
+            pn = rng.standard_normal(pl).astype(np.float32)
+            penv = np.sin(np.linspace(0.0, math.pi, pl, dtype=np.float32)) ** 0.7
+            rustle = np.diff(pn, prepend=0.0) * penv
+            _mix_at(st, rustle, 0.055)
+
+    # 2e) Footsteps climbing stairs
+    stair_t = actions.get("climb_stairs_sfx")
+    if stair_t is not None:
+        for i in range(4):
+            kt = np.arange(int(0.08 * sr), dtype=np.float32) / sr
+            step = np.sin(2.0 * math.pi * (95.0 + (i % 2) * 14.0) * kt) * np.exp(-kt * 36.0)
+            _mix_at(stair_t + i * 0.28, step, 0.14)
+
+    # 2f) Door knock (3 crisp muffled wooden knocks)
     knock_t = actions.get("door_knock_sfx")
     if knock_t is not None:
         for dt in (0.0, 0.24, 0.48):
-            idx = int((knock_t + dt) * sr)
-            kn_len = int(0.09 * sr)
-            if 0 <= idx < n - kn_len:
-                kt = np.arange(kn_len, dtype=np.float32) / sr
-                kn = np.sin(2.0 * math.pi * 145.0 * kt) * np.exp(-kt * 42.0) * 0.28
-                bed[idx:idx + kn_len] += kn
+            kt = np.arange(int(0.09 * sr), dtype=np.float32) / sr
+            kn = np.sin(2.0 * math.pi * 145.0 * kt) * np.exp(-kt * 42.0)
+            _mix_at(knock_t + dt, kn, 0.28)
+
+    # 2g) Subtle wooden door creak
+    door_t = actions.get("door_open_4b")
+    if door_t is not None:
+        dt_arr = np.arange(int(0.38 * sr), dtype=np.float32) / sr
+        df_sw = 210.0 + 45.0 * np.sin(2.0 * math.pi * 4.5 * dt_arr)
+        dcreak = np.sin(2.0 * math.pi * np.cumsum(df_sw) / sr) * np.sin(np.linspace(0.0, math.pi, len(dt_arr), dtype=np.float32))
+        _mix_at(door_t, dcreak, 0.05)
+
+    # 2h) Soft muffled heartbeat pulse right into fridge silence (clears before "My turn." piano)
+    if sil_start is not None:
+        for beat in (0.0, 0.52):
+            kt = np.arange(int(0.16 * sr), dtype=np.float32) / sr
+            pulse = np.sin(2.0 * math.pi * 58.0 * kt) * np.exp(-kt * 16.0)
+            _mix_at(max(0.0, sil_start - 0.15) + beat, pulse, 0.18)
 
     # 3) Finale music track: real bgm_finale.mp3 entering strictly on "My turn." (or procedural piano fallback)
     fin_mode = "procedural_piano_fallback"
@@ -562,6 +628,28 @@ def run_tts_pipeline(
             check=True,
         )
         total_dur = _wav_duration(vo_wav)
+        # Keep brisk Tsumazi pacing (~3.0 w/s, target ~120-135s) without pitch distortion
+        total_words_n = max(1, len(all_words))
+        cur_wps = total_words_n / max(0.1, total_dur)
+        if cur_wps < 2.85:
+            tempo = min(1.12, 3.0 / max(1.0, cur_wps))
+            if tempo > 1.02:
+                vo_fast = work / "_vo_fast.wav"
+                subprocess.run(
+                    ["ffmpeg", "-y", "-loglevel", "error", "-i", str(vo_wav),
+                     "-af", f"atempo={tempo:.4f},silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse,silenceremove=start_periods=1:start_threshold=-46dB:start_silence=0.0,areverse",
+                     "-ar", "44100", "-ac", "1", "-c:a", "pcm_s16le", str(vo_fast)],
+                    check=True,
+                )
+                vo_fast.replace(vo_wav)
+                for lr in line_ranges:
+                    lr["start"] = round(lr["start"] / tempo, 3)
+                    lr["end"] = round(lr["end"] / tempo, 3)
+                for w in all_words:
+                    w["start"] = round(w["start"] / tempo, 3)
+                    w["end"] = round(w["end"] / tempo, 3)
+                total_dur = _wav_duration(vo_wav)
+                print(f"[TTS:PACE] {cur_wps:.2f} w/s -> atempo={tempo:.3f}x -> {total_words_n/max(0.1,total_dur):.2f} w/s ({total_dur:.2f}s)")
 
     actions = build_word_to_action(line_ranges, all_words)
     # Lip-sync words strictly for [HERO] and [GIRL] ([NARRATOR] keeps hero mouth closed!)
