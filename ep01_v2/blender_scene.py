@@ -2683,44 +2683,84 @@ def apply_handheld_sway(
 
 
 def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = None) -> None:
-    """Fast comic-sheet storyboard: 1 static mid-shot still (360x640, 12 samples, EEVEE Next) per shot."""
+    """Fast comic-sheet storyboard: build each room ONCE, skip existing frames, 360x640 @ 8 samples."""
+    import time
+
     sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
     out_dir = config.GATES_DIR / "storyboard_frames"
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Group pending shots by location so we import GLBs & lock hair only 3 times instead of 30!
+    by_loc: dict[str, list[dict[str, Any]]] = {}
+    skipped = 0
     for shot in sb["shots"]:
         sid = shot["id"]
         if only_segs and sid not in only_segs:
             continue
         loc = shot["location"]
-        chars, props, col_fx = _build_base_scene(loc, manifest)
-        setup_render_42(samples=12, res=(360, 640))
-        _apply_act_lighting_mood(str(shot.get("lighting_mood", "gate1_warm_bright")))
-        apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=12)
-
-        for ckey, ch_obj in chars.items():
-            vis = ckey in shot["actors"]
-            ch_obj["arm"].hide_render = not vis
-            for c in ch_obj["arm"].children_recursive:
-                c.hide_render = not vis
-            if vis:
-                spec = dict(shot["actors"][ckey])
-                spec["tears"] = False  # strictly enforce RULES.md (zero 3D tears)
-                keyframe_acting(ch_obj, 1, 12, spec)
-                z_val = float(ch_obj["arm"].location.z)
-                print(f"[SB_CHECK:{sid}:{ckey}] z={z_val:.3f} (target=0.000) emo={spec.get('emotion')}")
-
-        attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
-        bpy.context.scene.frame_set(6)  # clean mid-shot pose
-        cam = create_camera(
-            shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
-            focus_obj=_pick_focus_obj(chars, shot),
-        )
-        apply_handheld_sway(cam, 1, 12, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
-        bpy.context.scene.frame_set(6)
         out_p = out_dir / f"{sid}_{loc}.png"
-        bpy.context.scene.render.filepath = str(out_p)
-        bpy.ops.render.render(write_still=True)
-        print(f"[STORYBOARD_FRAME] {sid} act={shot.get('act')} mood={shot.get('lighting_mood')} -> {out_p}")
+        if not only_segs and out_p.is_file() and out_p.stat().st_size > 1024:
+            skipped += 1
+            continue
+        by_loc.setdefault(loc, []).append(shot)
+
+    total_todo = sum(len(v) for v in by_loc.values())
+    print(f"[RESUME] storyboard todo={total_todo} skipped={skipped} locs={list(by_loc.keys())}", flush=True)
+    if total_todo == 0:
+        return
+
+    for loc, loc_shots in by_loc.items():
+        t_scene = time.perf_counter()
+        chars, props, col_fx = _build_base_scene(loc, manifest)
+        setup_render_42(samples=8, res=(360, 640))
+        # Cache original daytime bedroom window material so Act 3 restores it after Act 1 night shots
+        win_obj = bpy.data.objects.get("bed_window_pane")
+        day_win_mat = win_obj.data.materials[0] if (win_obj and win_obj.data and win_obj.data.materials) else None
+        print(f"[SB_SCENE] Built {loc} once for {len(loc_shots)} shots in {time.perf_counter() - t_scene:.1f}s", flush=True)
+
+        for shot in loc_shots:
+            t0 = time.perf_counter()
+            sid = shot["id"]
+            mood = str(shot.get("lighting_mood", "gate1_warm_bright"))
+            if win_obj is not None and day_win_mat is not None:
+                win_obj.data.materials[0] = day_win_mat
+                wg = bpy.data.objects.get("CozyBedWindowGlow")
+                if wg and wg.data:
+                    wg.data.energy = 75.0
+                    wg.data.color = (1.0, 0.92, 0.76)
+            _apply_act_lighting_mood(mood)
+            apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=12)
+
+            for ckey, ch_obj in chars.items():
+                arm = ch_obj["arm"]
+                if arm.animation_data:
+                    arm.animation_data_clear()
+                vis = ckey in shot["actors"]
+                arm.hide_render = not vis
+                for c in arm.children_recursive:
+                    c.hide_render = not vis
+                if vis:
+                    spec = dict(shot["actors"][ckey])
+                    spec["tears"] = False  # strictly enforce RULES.md (zero 3D tears)
+                    keyframe_acting(ch_obj, 1, 12, spec)
+                    z_val = float(arm.location.z)
+                    print(f"[SB_CHECK:{sid}:{ckey}] z={z_val:.3f} (target=0.000) emo={spec.get('emotion')}", flush=True)
+
+            # Remove previous temporary camera before placing next shot camera
+            old_cam = bpy.data.objects.get("Cam")
+            if old_cam is not None:
+                bpy.data.objects.remove(old_cam, do_unlink=True)
+            bpy.context.scene.frame_set(6)
+            cam = create_camera(
+                shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
+                focus_obj=_pick_focus_obj(chars, shot),
+            )
+            apply_handheld_sway(cam, 1, 12, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
+            bpy.context.scene.frame_set(6)
+            out_p = out_dir / f"{sid}_{loc}.png"
+            bpy.context.scene.render.filepath = str(out_p)
+            bpy.ops.render.render(write_still=True)
+            print(f"[STORYBOARD_FRAME] {sid} act={shot.get('act')} mood={mood} dt={time.perf_counter() - t0:.1f}s -> {out_p.name}", flush=True)
 
 
 def _parse_args() -> argparse.Namespace:

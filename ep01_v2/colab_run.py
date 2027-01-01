@@ -24,6 +24,7 @@ KEY_LOG_TAGS = (
     "[HOOK:S01]",
     "[HAIR_PARENT:",
     "[SB_CHECK:",
+    "[SB_SCENE]",
     "[STORYBOARD_FRAME]",
     "[STORYBOARD]",
     "[SPLIT]",
@@ -90,16 +91,23 @@ def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> No
     if only_segs:
         cmd += ["--only-segs", only_segs]
     print(f">>> [blender:{gate}] {' '.join(cmd)}", flush=True)
-    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, text=True, capture_output=True)
-    for line in (res.stdout or "").splitlines():
+    tail: list[str] = []
+    proc = subprocess.Popen(
+        cmd, cwd=str(REPO_ROOT), env=env,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, bufsize=1,
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        tail.append(line)
+        if len(tail) > 50:
+            tail.pop(0)
         if any(tag in line for tag in KEY_LOG_TAGS):
-            print(line, flush=True)
-    if res.returncode != 0:
-        if res.stdout:
-            print("\n".join(res.stdout.splitlines()[-40:]), flush=True)
-        if res.stderr:
-            print(res.stderr, flush=True)
-        raise RuntimeError(f"blender --gate {gate} failed with exit={res.returncode}")
+            print(line, end="", flush=True)
+    rc = proc.wait()
+    if rc != 0:
+        print("".join(tail), flush=True)
+        raise RuntimeError(f"blender --gate {gate} failed with exit={rc}")
 
 
 def _maybe_display_colab(sheet_png: Path, vo_wav: Path) -> None:
@@ -126,6 +134,7 @@ def run_stage(
     trim_start: str = "0.5",
     skip_pull: bool = False,
     only_segs: str = "",
+    force_tts: bool = False,
 ) -> int:
     env = _build_env(engine=engine, trim_start=trim_start)
     if not skip_pull:
@@ -139,7 +148,12 @@ def run_stage(
     # 1) Prepare textures, custom-PNG emotion states, audio & storyboard
     _run_py("ep01_v2.room_textures", [], env, "room_textures")
     _run_py("ep01_v2.faces_gen", [], env, "faces_gen")
-    _run_py("ep01_v2.tts_pipeline", ["--engine", env["TTS_ENGINE"]], env, "tts_pipeline")
+
+    vo_wav = config.AUDIO_DIR / "vo_ep01.wav"
+    if not force_tts and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
+        print(f"[RESUME] Reusing existing {vo_wav.name} + timings.json (pass --force-tts to regenerate)", flush=True)
+    else:
+        _run_py("ep01_v2.tts_pipeline", ["--engine", env["TTS_ENGINE"]], env, "tts_pipeline")
     _run_py("ep01_v2.storyboard", [], env, "storyboard")
 
     if stage == "storyboard":
@@ -152,8 +166,8 @@ def run_stage(
             env,
             "sheet",
         )
-        _maybe_display_colab(sb_sheet, config.AUDIO_DIR / "vo_ep01.wav")
-        print(f"[DONE:storyboard] sheet={sb_sheet} | vo={config.AUDIO_DIR / 'vo_ep01.wav'}", flush=True)
+        _maybe_display_colab(sb_sheet, vo_wav)
+        print(f"[DONE:storyboard] sheet={sb_sheet} | vo={vo_wav}", flush=True)
         return 0
 
     if stage == "full":
@@ -172,6 +186,7 @@ def main() -> int:
     ap.add_argument("--sassy-trim", default="0.5")
     ap.add_argument("--skip-pull", action="store_true")
     ap.add_argument("--only-segs", default="")
+    ap.add_argument("--force-tts", action="store_true")
     args = ap.parse_args()
     return run_stage(
         stage=args.stage,
@@ -179,6 +194,7 @@ def main() -> int:
         trim_start=args.sassy_trim,
         skip_pull=args.skip_pull,
         only_segs=args.only_segs,
+        force_tts=args.force_tts,
     )
 
 
