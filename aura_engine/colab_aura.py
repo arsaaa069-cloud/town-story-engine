@@ -247,6 +247,8 @@ def run_aura(
             break
         if rc != 0:
             raise RuntimeError(f"aura/film.py exited with {rc} at {now} frames (completed frames preserved on Drive).")
+        if now == before and (total_frames is None or now < total_frames):
+            raise RuntimeError(f"aura/film.py made no progress (0 new frames rendered at {now}/{total_frames or '?'}). Stopping to prevent infinite loop.")
         if total_frames is not None and now >= total_frames:
             break
 
