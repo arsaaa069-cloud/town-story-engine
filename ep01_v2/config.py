@@ -157,8 +157,8 @@ FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 HAIR_TUNING: dict[str, dict[str, Any]] = {
     "hero": {
         "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.0")),
-        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.04")),
+        "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.02")),
+        "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.08")),
         "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", "0.0")),
         "scale": float(os.environ.get("HERO_HAIR_SCALE", "1.0")),
         "width_mult": float(os.environ.get("HERO_HAIR_WIDTH_MULT", "1.45")),
@@ -166,12 +166,24 @@ HAIR_TUNING: dict[str, dict[str, Any]] = {
     },
     "girl": {
         "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
-        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.0")),
-        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.04")),
-        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "180.0")),
+        "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.02")),
+        "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.16")),
+        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "0.0")),
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
         "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", "1.48")),
         "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", "auto"),
+    },
+}
+
+# UV zoom/vertical shift for custom Drive transparent PNG faces (crops ~20-30% empty margins)
+FACE_UV_TUNING: dict[str, dict[str, float]] = {
+    "hero": {
+        "zoom": float(os.environ.get("HERO_FACE_ZOOM", "1.28")),
+        "shift_down": float(os.environ.get("HERO_FACE_SHIFT_DOWN", "0.05")),
+    },
+    "girl": {
+        "zoom": float(os.environ.get("GIRL_FACE_ZOOM", "1.28")),
+        "shift_down": float(os.environ.get("GIRL_FACE_SHIFT_DOWN", "0.05")),
     },
 }
 

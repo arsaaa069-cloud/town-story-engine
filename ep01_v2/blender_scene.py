@@ -430,10 +430,13 @@ def make_r6_head_mat(
     name: str,
     skin_rgba: tuple[float, float, float, float],
     face_png: Path | None,
+    uv_zoom: float = 1.0,
+    uv_shift_down: float = 0.0,
 ) -> bpy.types.Material:
     """Authentic Roblox rounded R6 Head material: warm skin + face RGBA decal (extension=CLIP).
 
-    Leaves a named `sr_face_tex` node so Gate 2 can swap blink / blush / expressions directly.
+    Includes `sr_face_map` (ShaderNodeMapping) to zoom past ~20-30% transparent PNG margins
+    and lower the eyes cleanly below bangs, plus `sr_face_tex` for Gate 2 expression/blink swaps.
     """
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -445,6 +448,16 @@ def make_r6_head_mat(
     if "Specular IOR Level" in bsdf.inputs:
         bsdf.inputs["Specular IOR Level"].default_value = 0.22
     if face_png is not None and face_png.is_file():
+        tc = nt.nodes.new("ShaderNodeTexCoord")
+        mp = nt.nodes.new("ShaderNodeMapping")
+        mp.name = "sr_face_map"
+        mp.vector_type = "POINT"
+        inv_z = 1.0 / max(0.5, float(uv_zoom))
+        # Center zoom around (0.5, 0.5); positive shift moves rendered face DOWN toward center/chin
+        mp.inputs["Scale"].default_value = (inv_z, inv_z, 1.0)
+        mp.inputs["Location"].default_value = (0.5 * (1.0 - inv_z), 0.5 * (1.0 - inv_z) + float(uv_shift_down), 0.0)
+        nt.links.new(tc.outputs["UV"], mp.inputs["Vector"])
+
         tex = nt.nodes.new("ShaderNodeTexImage")
         tex.name = "sr_face_tex"
         img = bpy.data.images.load(str(face_png), check_existing=False)
@@ -452,6 +465,8 @@ def make_r6_head_mat(
         tex.image = img
         tex.interpolation = "Cubic"
         tex.extension = "CLIP"
+        nt.links.new(mp.outputs["Vector"], tex.inputs["Vector"])
+
         mix = nt.nodes.new("ShaderNodeMix")
         mix.name = "sr_face_mix"
         mix.data_type = "RGBA"
@@ -636,6 +651,40 @@ def _lock_hair_to_head_bone(
         m.matrix_world = mw
     bpy.context.view_layer.update()
 
+    # Step 8b: Live rigid-lock self-test (±30° pitch & yaw on Head bone -> drift must be 0.000m!)
+    pb_head = arm_obj.pose.bones["Head"]
+    old_mode = pb_head.rotation_mode
+    old_rot = pb_head.rotation_euler.copy() if old_mode != "QUATERNION" else pb_head.rotation_quaternion.copy()
+    pb_head.rotation_mode = "XYZ"
+    rel0_list = [head_mesh.matrix_world.inverted() @ m.matrix_world for m in meshes]
+    max_drift = 0.0
+    for test_euler in (
+        (math.radians(30.0), 0.0, 0.0),
+        (math.radians(-30.0), 0.0, 0.0),
+        (0.0, 0.0, math.radians(30.0)),
+        (0.0, 0.0, math.radians(-30.0)),
+    ):
+        pb_head.rotation_euler = Euler(test_euler, "XYZ")
+        bpy.context.view_layer.update()
+        for m, rel0 in zip(meshes, rel0_list):
+            rel_t = head_mesh.matrix_world.inverted() @ m.matrix_world
+            drift = (rel_t.translation - rel0.translation).length
+            if drift > max_drift:
+                max_drift = drift
+    pb_head.rotation_mode = old_mode
+    if old_mode != "QUATERNION":
+        pb_head.rotation_euler = old_rot
+    else:
+        pb_head.rotation_quaternion = old_rot
+    bpy.context.view_layer.update()
+
+    m0 = meshes[0]
+    print(
+        f"[HAIR_PARENT:{char_key}] obj={m0.name} count={len(meshes)} "
+        f"parent={m0.parent.name if m0.parent else None} type={m0.parent_type} bone={m0.parent_bone} "
+        f"max_drift_pm30={max_drift:.6f}m ({'PASS' if max_drift < 0.001 else 'FAIL'})"
+    )
+
     # Step 9: Log final HAIR_BBOX + HEAD_BBOX for Gate 1 inspection
     w_mn, w_mx = _mesh_world_bbox(meshes)
     w_ctr = (w_mn + w_mx) * 0.5
@@ -732,13 +781,19 @@ def build_r6_character(
     else:
         face_path = None
         face_src = "none"
+    fuv = config.FACE_UV_TUNING.get(char_key, {"zoom": 1.28, "shift_down": 0.05}) if face_src == "drive_custom" else {"zoom": 1.0, "shift_down": 0.0}
     print(
         f"[FACE_TEX:{char_key}] source={face_src} path={face_path} "
+        f"zoom={fuv['zoom']:.2f} shift_down={fuv['shift_down']:.3f} "
         f"exists={bool(face_path and face_path.is_file())} "
         f"bytes={face_path.stat().st_size if (face_path and face_path.is_file()) else 0}"
     )
 
-    head_mat = make_r6_head_mat(f"{char_key}_head_mat", skin_rgba, face_path)
+    head_mat = make_r6_head_mat(
+        f"{char_key}_head_mat", skin_rgba, face_path,
+        uv_zoom=float(fuv["zoom"]),
+        uv_shift_down=float(fuv["shift_down"]),
+    )
     cloth_tex = shirt_png if (shirt_png is not None and shirt_png.is_file()) else (
         config.TEXTURES_DIR / ("hero_hoodie.png" if char_key == "hero" else "girl_outfit.png")
     )
