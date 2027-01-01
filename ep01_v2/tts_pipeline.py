@@ -933,11 +933,24 @@ def _transcribe_full_vo_whisper(wav_path: Path, model_size: str = "small") -> li
             from faster_whisper import WhisperModel
 
     if WhisperModel is not None:
+        import numpy as np
+
         try:
             model = WhisperModel(model_size, device="cuda", compute_type="float16")
         except Exception:
             model = WhisperModel(model_size, device="cpu", compute_type="int8")
-        segments, _ = model.transcribe(str(wav_path), language="en", word_timestamps=True, vad_filter=False)
+        # Decode via ffmpeg to 16kHz mono float32 PCM to bypass PyAV metadata_errors bug in faster-whisper
+        proc = subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error",
+                "-i", str(wav_path),
+                "-ar", "16000", "-ac", "1", "-f", "f32le", "-",
+            ],
+            stdout=subprocess.PIPE,
+            check=True,
+        )
+        audio_np = np.frombuffer(proc.stdout, dtype=np.float32)
+        segments, _ = model.transcribe(audio_np, language="en", word_timestamps=True, vad_filter=False)
         out: list[dict[str, Any]] = []
         for seg in segments:
             for w in (seg.words or []):
