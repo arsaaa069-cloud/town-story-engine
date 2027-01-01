@@ -433,11 +433,273 @@ def compose_face_frame(
     return canvas
 
 
+def _detect_feature_boxes(alpha_img: Image.Image) -> dict[str, tuple[int, int, int, int]]:
+    """Auto-detect overall face artwork bbox, eye band, and mouth box from a transparent RGBA PNG."""
+    W, H = alpha_img.size
+    bbox = alpha_img.getbbox()
+    if bbox is None:
+        return {
+            "all": (int(W * 0.2), int(H * 0.25), int(W * 0.8), int(H * 0.8)),
+            "left_eye": (int(W * 0.22), int(H * 0.36), int(W * 0.45), int(H * 0.56)),
+            "right_eye": (int(W * 0.55), int(H * 0.36), int(W * 0.78), int(H * 0.56)),
+            "mouth": (int(W * 0.42), int(H * 0.65), int(W * 0.58), int(H * 0.76)),
+        }
+    x0, y0, x1, y1 = bbox
+    fw = max(1, x1 - x0)
+    fh = max(1, y1 - y0)
+    # Find row gap separating upper eyes/brows from lower mouth (scan 55%..90% height)
+    px = alpha_img.load()
+    min_density = 10**9
+    split_y = int(y0 + fh * 0.72)
+    for y in range(int(y0 + fh * 0.55), min(y1, int(y0 + fh * 0.90))):
+        d = sum(1 for x in range(x0, x1, max(1, fw // 64)) if px[x, y] > 30)
+        if d < min_density:
+            min_density = d
+            split_y = y
+            if d == 0:
+                # pick middle of clean gap
+                pass
+    # Refine mouth bbox below split_y
+    lower = alpha_img.crop((x0, split_y, x1, y1))
+    lb = lower.getbbox()
+    if lb is not None:
+        mouth_box = (x0 + lb[0], split_y + lb[1], x0 + lb[2], split_y + lb[3])
+    else:
+        mouth_box = (int(x0 + fw * 0.38), int(y0 + fh * 0.78), int(x0 + fw * 0.62), int(y0 + fh * 0.92))
+
+    # Eye band above split_y (skip top brows slightly by finding vertical center of dense ink)
+    eye_top = y0
+    eye_bot = max(y0 + 10, split_y - int(fh * 0.02))
+    mid_x = (x0 + x1) // 2
+    left_crop = alpha_img.crop((x0, eye_top, mid_x, eye_bot)).getbbox()
+    right_crop = alpha_img.crop((mid_x, eye_top, x1, eye_bot)).getbbox()
+    l_eye = (x0 + left_crop[0], eye_top + left_crop[1], x0 + left_crop[2], eye_top + left_crop[3]) if left_crop else (x0, eye_top, mid_x, eye_bot)
+    r_eye = (mid_x + right_crop[0], eye_top + right_crop[1], mid_x + right_crop[2], eye_top + right_crop[3]) if right_crop else (mid_x, eye_top, x1, eye_bot)
+    return {"all": bbox, "left_eye": l_eye, "right_eye": r_eye, "mouth": mouth_box}
+
+
+def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None = None) -> list[Path]:
+    """Generate all 6 emotions + blink + talk strictly on top of the user's real hero_face/girl_face PNG."""
+    root = Path(faces_dir or config.FACES_DIR)
+    sdir = root / char / "states"
+    sdir.mkdir(parents=True, exist_ok=True)
+
+    base = Image.open(src_png).convert("RGBA")
+    W, H = base.size
+    boxes = _detect_feature_boxes(base.split()[3])
+    ax0, ay0, ax1, ay1 = boxes["all"]
+    fw = max(1, ax1 - ax0)
+    fh = max(1, ay1 - ay0)
+    le = boxes["left_eye"]
+    re_ = boxes["right_eye"]
+    mb = boxes["mouth"]
+    mcx = (mb[0] + mb[2]) * 0.5
+    mcy = (mb[1] + mb[3]) * 0.5
+    mw = max(fw * 0.14, mb[2] - mb[0])
+    lw = max(2, int(round(fw * 0.011)))  # matches original thin anime line weight!
+    ink = (48, 36, 36, 240)
+    skin = SKIN_COLORS.get(char, (246, 206, 180, 255))
+
+    def _erase_rect(img: Image.Image, box: tuple[int, int, int, int], pad_x: float = 0.25, pad_y: float = 0.35) -> None:
+        x0, y0, x1, y1 = box
+        px = int((x1 - x0) * pad_x)
+        py = int((y1 - y0) * pad_y)
+        r = (max(0, x0 - px), max(0, y0 - py), min(W, x1 + px), min(H, y1 + py))
+        # Clear alpha strictly inside the mouth/eye area so underlying R6 skin color shows cleanly!
+        clear_m = Image.new("L", (r[2] - r[0], r[3] - r[1]), 0)
+        a_ch = img.split()[3]
+        a_ch.paste(clear_m, (r[0], r[1]))
+        img.putalpha(a_ch)
+
+    def _add_soft_blush(img: Image.Image, strength: float = 0.55, hatches: bool = True) -> None:
+        bl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        d = ImageDraw.Draw(bl)
+        for eb in (le, re_):
+            ecx = (eb[0] + eb[2]) * 0.5
+            ecy = eb[3] + fh * 0.085
+            rx = max(12, (eb[2] - eb[0]) * 0.56)
+            ry = max(8, fh * 0.068)
+            d.ellipse((ecx - rx, ecy - ry, ecx + rx, ecy + ry), fill=(244, 128, 146, int(135 * strength)))
+        bl = bl.filter(ImageFilter.GaussianBlur(radius=max(6.0, fw * 0.032)))
+        if hatches:
+            hd = ImageDraw.Draw(bl)
+            hlw = max(1, int(round(fw * 0.0055)))
+            for eb in (le, re_):
+                ecx = (eb[0] + eb[2]) * 0.5
+                ecy = eb[3] + fh * 0.085
+                for off in (-0.18, 0.0, 0.18):
+                    hx = ecx + (eb[2] - eb[0]) * off
+                    hd.line((hx - fw * 0.012, ecy + fh * 0.025, hx + fw * 0.012, ecy - fh * 0.025),
+                            fill=(226, 98, 118, int(165 * strength)), width=hlw)
+        img.alpha_composite(bl)
+
+    def _add_delicate_tears(img: Image.Image) -> None:
+        tl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tl)
+        for eb in (le, re_):
+            ecx = (eb[0] + eb[2]) * 0.5
+            ew = max(10, eb[2] - eb[0])
+            # Soft pale moisture gleam along lower iris
+            gy = eb[3] - (eb[3] - eb[1]) * 0.24
+            td.ellipse((ecx - ew * 0.22, gy - fh * 0.018, ecx + ew * 0.22, gy + fh * 0.016),
+                       fill=(230, 244, 255, 160))
+            # Thin translucent vertical tear streak running softly down cheek
+            sx = ecx + (ew * 0.16 if eb == le else -ew * 0.16)
+            sy0 = eb[3] - fh * 0.01
+            sy1 = eb[3] + fh * 0.24
+            td.line((sx, sy0, sx, sy1), fill=(195, 228, 255, 130), width=max(3, int(round(fw * 0.018))))
+            td.line((sx, sy0, sx, sy1 - fh * 0.03), fill=(255, 255, 255, 175), width=max(1, int(round(fw * 0.006))))
+        tl = tl.filter(ImageFilter.GaussianBlur(radius=max(1.5, fw * 0.006)))
+        img.alpha_composite(tl)
+
+    written: list[Path] = []
+
+    def _save(name: str, im: Image.Image) -> None:
+        p = sdir / f"{name}.png"
+        im.save(p)
+        written.append(p)
+
+    # 1) neutral: EXACT untouched hero_face.png / girl_face.png
+    _save("neutral", base.copy())
+
+    # 2) blush: original eyes & mouth + soft rosy gradient blush + 3 delicate hatches
+    im_blush = base.copy()
+    _add_soft_blush(im_blush, strength=0.82, hatches=True)
+    _save("blush", im_blush)
+
+    # 3) smug: original eyes & brows subtly half-lidded + thin curved smirk (NO :3!)
+    im_smug = base.copy()
+    lid = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ld = ImageDraw.Draw(lid)
+    for eb in (le, re_):
+        ew = eb[2] - eb[0]
+        eh = eb[3] - eb[1]
+        y_cut = int(eb[1] + eh * 0.44)
+        ld.rectangle((eb[0] - int(ew * 0.08), eb[1] + int(eh * 0.16), eb[2] + int(ew * 0.08), y_cut), fill=(skin[0], skin[1], skin[2], 235))
+        ld.line((eb[0] + int(ew * 0.04), y_cut, eb[2] - int(ew * 0.04), y_cut), fill=ink, width=max(2, int(lw * 1.1)))
+    im_smug.alpha_composite(lid)
+    _erase_rect(im_smug, mb, pad_x=0.35, pad_y=0.55)
+    md = ImageDraw.Draw(im_smug)
+    md.arc((mcx - mw * 0.55, mcy - fh * 0.055, mcx + mw * 0.65, mcy + fh * 0.032), start=12, end=152, fill=ink, width=lw)
+    _save("smug", im_smug)
+
+    # 4) sad: original eyes + subtle moisture gleam + delicate translucent tear streaks + gentle thin frown (NO www!)
+    im_sad = base.copy()
+    _add_delicate_tears(im_sad)
+    _erase_rect(im_sad, mb, pad_x=0.35, pad_y=0.55)
+    md = ImageDraw.Draw(im_sad)
+    md.arc((mcx - mw * 0.48, mcy - fh * 0.012, mcx + mw * 0.48, mcy + fh * 0.068), start=205, end=335, fill=ink, width=lw)
+    _save("sad", im_sad)
+
+    # 5) shock: original eyes with crisp subtle inner pinpoint gleam + small muted dusty-rose open mouth (NO neon-red pill!)
+    im_shock = base.copy()
+    hl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    hd = ImageDraw.Draw(hl)
+    for eb in (le, re_):
+        ecx = (eb[0] + eb[2]) * 0.5
+        ecy = (eb[1] + eb[3]) * 0.56
+        hr = max(2, int(round(fw * 0.011)))
+        hd.ellipse((ecx - hr, ecy - hr, ecx + hr, ecy + hr), fill=(255, 255, 255, 240))
+    im_shock.alpha_composite(hl)
+    _erase_rect(im_shock, mb, pad_x=0.35, pad_y=0.55)
+    md = ImageDraw.Draw(im_shock)
+    rx = max(5, mw * 0.24)
+    ry = max(6, fh * 0.044)
+    md.ellipse((mcx - rx, mcy - ry * 0.7, mcx + rx, mcy + ry * 0.9),
+               fill=(186, 114, 118, 225), outline=(62, 42, 42, 235), width=max(1, int(round(lw * 0.85))))
+    _save("shock", im_shock)
+
+    # 6) happy: clean thin smiling eye arcs in original lash tone + gentle smile + light blush
+    im_happy = base.copy()
+    for eb in (le, re_):
+        _erase_rect(im_happy, eb, pad_x=0.14, pad_y=0.10)
+    _erase_rect(im_happy, mb, pad_x=0.35, pad_y=0.55)
+    _add_soft_blush(im_happy, strength=0.42, hatches=False)
+    hd = ImageDraw.Draw(im_happy)
+    alw = max(3, int(round(lw * 1.55)))
+    for eb in (le, re_):
+        ecx = (eb[0] + eb[2]) * 0.5
+        ecy = (eb[1] + eb[3]) * 0.58
+        erx = max(12, (eb[2] - eb[0]) * 0.42)
+        ery = max(8, (eb[3] - eb[1]) * 0.34)
+        hd.arc((ecx - erx, ecy - ery, ecx + erx, ecy + ery), start=200, end=340, fill=ink, width=alw)
+    hd.arc((mcx - mw * 0.54, mcy - fh * 0.050, mcx + mw * 0.54, mcy + fh * 0.036), start=20, end=160, fill=ink, width=lw)
+    _save("happy", im_happy)
+
+    # 7) blink: relaxed closed thin arcs (keeps original mouth)
+    im_blink = base.copy()
+    for eb in (le, re_):
+        _erase_rect(im_blink, eb, pad_x=0.14, pad_y=0.10)
+    bd = ImageDraw.Draw(im_blink)
+    for eb in (le, re_):
+        ecx = (eb[0] + eb[2]) * 0.5
+        ecy = (eb[1] + eb[3]) * 0.62
+        erx = max(12, (eb[2] - eb[0]) * 0.42)
+        ery = max(6, (eb[3] - eb[1]) * 0.22)
+        bd.arc((ecx - erx, ecy - ery, ecx + erx, ecy + ery), start=18, end=162, fill=ink, width=max(3, int(round(lw * 1.4))))
+    _save("blink", im_blink)
+
+    # 8) talk: original eyes + subtle natural muted-rose open speaking mouth
+    im_talk = base.copy()
+    _erase_rect(im_talk, mb, pad_x=0.35, pad_y=0.55)
+    td = ImageDraw.Draw(im_talk)
+    rx = max(5, mw * 0.30)
+    ry = max(5, fh * 0.034)
+    td.ellipse((mcx - rx, mcy - ry * 0.5, mcx + rx, mcy + ry * 0.9),
+               fill=(182, 112, 118, 220), outline=(62, 42, 42, 230), width=max(1, int(round(lw * 0.8))))
+    _save("talk", im_talk)
+
+    # Extra animation aliases so storyboard/handler never falls back to missing files
+    for alias, src_name in (
+        ("half_blink", "blink"),
+        ("look_left", "neutral"),
+        ("look_right", "neutral"),
+        ("look_up", "neutral"),
+        ("shock_step1", "neutral"),
+        ("shock_step2", "shock"),
+    ):
+        p_dst = sdir / f"{alias}.png"
+        p_dst.write_bytes((sdir / f"{src_name}.png").read_bytes())
+        written.append(p_dst)
+
+    # Mark this directory as derived from custom Drive face PNG
+    (root / char / "_style_version.txt").write_text(f"custom:{src_png.name}\n", encoding="utf-8")
+    print(f"[FACE_CUSTOM:{char}] Built {len(written)} variants from {src_png} (size={W}x{H}) -> {sdir}")
+    return written
+
+
+def _find_custom_face_from_manifest(char: str) -> Path | None:
+    """Resolve hero_face.png / girl_face.png from asset_manifest.json if present."""
+    import json
+
+    key = f"{char}_face"
+    if config.MANIFEST_PATH.is_file():
+        try:
+            mf = json.loads(config.MANIFEST_PATH.read_text(encoding="utf-8"))
+            info = mf.get("assets", {}).get(key, {})
+            if info.get("found") and info.get("path"):
+                p = Path(info["path"])
+                if p.is_file():
+                    return p
+        except Exception:
+            pass
+    # Direct fallback check inside ASSET_ROOT/faces/
+    cand = config.ASSET_ROOT / "faces" / f"{char}_face.png"
+    return cand if cand.is_file() else None
+
+
 def generate_all_face_states(faces_dir: Path | None = None, force: bool = False) -> dict[str, list[Path]]:
-    """Generate 3-layer masters + 6 preset PNGs + blink/talk/intermediate states for hero & girl."""
+    """Generate 6 preset PNGs + blink/talk/intermediate states for hero & girl.
+
+    ALWAYS prefers the user's real hero_face.png / girl_face.png from Google Drive!
+    """
     root = Path(faces_dir or config.FACES_DIR)
     out: dict[str, list[Path]] = {}
     for char in ("hero", "girl"):
+        custom_src = _find_custom_face_from_manifest(char)
+        if custom_src is not None:
+            out[char] = build_custom_face_variants(char, custom_src, faces_dir=root)
+            continue
         generate_master_layers(char, faces_dir=root, force=force)
         sdir = root / char / "states"
         sdir.mkdir(parents=True, exist_ok=True)
@@ -446,7 +708,6 @@ def generate_all_face_states(faces_dir: Path | None = None, force: bool = False)
             p = sdir / f"{preset}.png"
             compose_face_frame(char, preset=preset, faces_dir=root).save(p)
             written.append(p)
-        # Blink + 3-step intermediate + look directions
         extras = {
             "blink": {"preset": "neutral", "blink": 1.0},
             "half_blink": {"preset": "neutral", "blink": 0.55},

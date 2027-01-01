@@ -47,37 +47,47 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
     scene.render.image_settings.color_mode = "RGBA"
     scene.render.use_motion_blur = False
 
-    # Color management: AgX (Medium High Contrast)
+    # Color management: AgX - Punchy (fallback: AgX - Medium High Contrast)
     scene.view_settings.view_transform = config.VIEW_TRANSFORM
-    try:
-        scene.view_settings.look = config.VIEW_LOOK
-    except Exception:
-        pass
-    scene.view_settings.exposure = 0.15
+    for look_name in ("AgX - Punchy", config.VIEW_LOOK):
+        try:
+            scene.view_settings.look = look_name
+            break
+        except Exception:
+            continue
+    scene.view_settings.exposure = 0.22
     scene.view_settings.gamma = 1.0
 
-    # EEVEE Next settings (NO use_bloom in 4.2!)
+    # EEVEE Next settings (NO use_bloom in 4.2! Keep skin silky-smooth without grainy GI/shadow noise)
     ee = scene.eevee
     ee.taa_render_samples = int(samples)
     ee.taa_samples = min(16, int(samples))
     if hasattr(ee, "use_raytracing"):
-        ee.use_raytracing = True
+        ee.use_raytracing = False
     if hasattr(ee, "use_shadows"):
         ee.use_shadows = True
+    if hasattr(ee, "shadow_ray_count"):
+        ee.shadow_ray_count = 2
+    if hasattr(ee, "shadow_step_count"):
+        ee.shadow_step_count = 8
 
-    # Compositor FOG_GLOW (replaces removed eevee.use_bloom)
+    # Compositor: HueSat (sat=1.15) + warm soft FOG_GLOW (replaces removed eevee.use_bloom)
     scene.use_nodes = True
     nt = scene.node_tree
     nt.nodes.clear()
     rl = nt.nodes.new("CompositorNodeRLayers")
+    hsv = nt.nodes.new("CompositorNodeHueSat")
+    hsv.inputs["Saturation"].default_value = 1.15
+    hsv.inputs["Value"].default_value = 1.04
     glare = nt.nodes.new("CompositorNodeGlare")
     glare.glare_type = config.GLARE_TYPE
     glare.quality = "HIGH"
-    glare.threshold = config.GLARE_THRESHOLD
-    glare.mix = config.GLARE_MIX
+    glare.threshold = 0.90
+    glare.mix = -0.40
     glare.size = config.GLARE_SIZE
     comp = nt.nodes.new("CompositorNodeComposite")
-    nt.links.new(rl.outputs["Image"], glare.inputs["Image"])
+    nt.links.new(rl.outputs["Image"], hsv.inputs["Image"])
+    nt.links.new(hsv.outputs["Image"], glare.inputs["Image"])
     nt.links.new(glare.outputs["Image"], comp.inputs["Image"])
 
 
@@ -493,10 +503,12 @@ def _center_group_origin(meshes: list[bpy.types.Object]) -> None:
 
 
 def _make_hair_matte_keep_textures(meshes: list[bpy.types.Object], roughness: float = 0.60) -> int:
-    """Keep embedded PNG textures from Roblox UGC hair GLBs; only tune matte roughness & kill metallic glare."""
+    """Keep embedded PNG textures from Roblox UGC hair GLBs; matte finish & ZERO grainy cheek shadows."""
     tex_count = 0
     seen_mats: set[int] = set()
     for m in meshes:
+        # Disable hair shadow casting on skin completely (fixes grainy black rash on cheeks/nose!)
+        m.visible_shadow = False
         for slot in m.material_slots:
             mat = slot.material
             if mat is None or id(mat) in seen_mats:
@@ -504,18 +516,35 @@ def _make_hair_matte_keep_textures(meshes: list[bpy.types.Object], roughness: fl
             seen_mats.add(id(mat))
             if not mat.use_nodes or mat.node_tree is None:
                 continue
-            for n in mat.node_tree.nodes:
+            nt = mat.node_tree
+            out_node = None
+            for n in nt.nodes:
                 if n.type == "TEX_IMAGE" and n.image is not None:
                     tex_count += 1
+                elif n.type == "OUTPUT_MATERIAL":
+                    out_node = n
                 elif n.type == "BSDF_PRINCIPLED":
                     if "Roughness" in n.inputs:
                         for lk in list(n.inputs["Roughness"].links):
-                            mat.node_tree.links.remove(lk)
+                            nt.links.remove(lk)
                         n.inputs["Roughness"].default_value = float(roughness)
                     if "Metallic" in n.inputs:
                         for lk in list(n.inputs["Metallic"].links):
-                            mat.node_tree.links.remove(lk)
+                            nt.links.remove(lk)
                         n.inputs["Metallic"].default_value = 0.0
+            # Light Path -> Is Shadow Ray mixed with Transparent BSDF (zero shadow noise on face!)
+            if out_node is not None and out_node.inputs["Surface"].is_linked and nt.nodes.get("hair_shadow_bypass") is None:
+                orig_sock = out_node.inputs["Surface"].links[0].from_socket
+                lp = nt.nodes.new("ShaderNodeLightPath")
+                lp.name = "hair_shadow_lp"
+                trans = nt.nodes.new("ShaderNodeBsdfTransparent")
+                trans.name = "hair_shadow_trans"
+                mix_sh = nt.nodes.new("ShaderNodeMixShader")
+                mix_sh.name = "hair_shadow_bypass"
+                nt.links.new(lp.outputs["Is Shadow Ray"], mix_sh.inputs["Fac"])
+                nt.links.new(orig_sock, mix_sh.inputs[1])
+                nt.links.new(trans.outputs["BSDF"], mix_sh.inputs[2])
+                nt.links.new(mix_sh.outputs["Shader"], out_node.inputs["Surface"])
     return tex_count
 
 
@@ -689,6 +718,31 @@ def _lock_hair_to_head_bone(
     for m in meshes:
         m.location += delta
     bpy.context.view_layer.update()
+
+    # Step 5b: Gently part & lift girl's viewer-left front bang strand so BOTH eyes are open symmetrically
+    # (smooth bell-curve falloff — leaves heart ahoge & long pink-hoodie curls 100% intact!)
+    if char_key == "girl":
+        moved_v = 0
+        eye_z_lo = h_mn.z + 0.16 * h_size.z
+        eye_z_hi = h_mx.z - 0.04 * h_size.z
+        for m in meshes:
+            mw_i = m.matrix_world.inverted()
+            mw_f = m.matrix_world
+            for v in m.data.vertices:
+                wp = mw_f @ v.co
+                # Only front hair (-Y) on viewer-left side (x < +0.02m) in eye band
+                if wp.y < (h_center.y - 0.06 * h_size.y) and (h_mn.x - 0.06) <= wp.x <= (h_center.x + 0.02) and eye_z_lo <= wp.z <= eye_z_hi:
+                    # Smooth falloff peaking right over viewer-left eye (-0.06m, center of eye band)
+                    tx = max(0.0, 1.0 - abs(wp.x - (h_center.x - 0.065)) / 0.13)
+                    tz = max(0.0, 1.0 - abs(wp.z - (h_mn.z + 0.50 * h_size.z)) / 0.16)
+                    w = (tx * tz) ** 1.35
+                    if w > 0.01:
+                        wp.x -= 0.075 * w  # part outward to viewer-left (-X)
+                        wp.z += 0.058 * w  # lift gently upward (+Z)
+                        v.co = mw_i @ wp
+                        moved_v += 1
+            m.data.update()
+        print(f"[GIRL_BANG_PART] Smoothly parted {moved_v} viewer-left eye-zone verts (-X/+Z)")
 
     # Step 6: Bake final rotation & scale cleanly (keep world location for bone pivot math)
     bpy.ops.object.select_all(action="DESELECT")
@@ -918,23 +972,13 @@ def build_r6_character(
         shoe.location = (lx, ly - 0.06 * stud_to_m, sole_h + upper_h * 0.5)
         _attach_to_bone(shoe, bone_name)
 
-    # 3D tear droplets parented to Head bone (hidden until tears=True)
+    # Compute head world bbox for hair lock & DoF eye focus
+    # NOTE: 3D tear sphere droplets completely removed (caused white 3D ovals under eyes in Gate 2!).
+    # Delicate translucent 2D tears are now painted directly onto sad.png.
     h_mn, h_mx = _mesh_world_bbox([head])
     h_ctr = (h_mn + h_mx) * 0.5
     h_sz = h_mx - h_mn
-    tear_mat = make_bsdf_mat(f"{char_key}_tear", (0.72, 0.88, 1.0, 0.82), roughness=0.08, alpha=0.82)
-    tears_objs = []
-    for side in (-1, 1):
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.045 * stud_to_m, location=(side * 0.25 * stud_to_m, h_mn.y - 0.015 * stud_to_m, h_ctr.z - 0.12 * stud_to_m))
-        td = bpy.context.active_object
-        td.name = f"{char_key}_Tear_{'L' if side < 0 else 'R'}"
-        td.scale = (0.85, 0.75, 1.35)
-        td.visible_shadow = False
-        td.data.materials.append(tear_mat)
-        td.hide_render = True
-        _link_only(td, col)
-        _attach_to_bone(td, "Head")
-        tears_objs.append(td)
+    tears_objs: list[bpy.types.Object] = []
 
     # Rigidly locked UGC GLB hair on native rounded R6 head
     hair_locked: list[bpy.types.Object] = []
@@ -1196,10 +1240,12 @@ def set_face_image(char: dict[str, Any], state_name: str) -> None:
     if target_node is not None:
         target_node.image = bpy.data.images.load(str(p), check_existing=True)
 
-    # Match UV Mapping zoom to the actual image margins (custom Drive PNGs vs full-frame faces_gen PNGs)
+    # Match UV Mapping zoom to the actual image margins (custom Drive PNGs & their variants vs faces_gen)
     mp = nt.nodes.get("sr_face_map")
     if mp is not None:
-        if use_custom:
+        ver_file = config.FACES_DIR / char["key"] / "_style_version.txt"
+        is_custom_variant = ver_file.is_file() and ver_file.read_text(encoding="utf-8").strip().startswith("custom:")
+        if use_custom or is_custom_variant:
             fuv = config.FACE_UV_TUNING.get(char["key"], {"zoom": 1.28, "shift_down": 0.0})
             inv_z = 1.0 / max(0.5, float(fuv["zoom"]))
             mp.inputs["Scale"].default_value = (inv_z, inv_z, 1.0)
@@ -1553,6 +1599,102 @@ def _check_camera_clearance(
     return best_pos, Vector((0.0, 0.0, 0.0)), best_ang
 
 
+def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: list[bpy.types.Object]) -> None:
+    """Place cozy stylized lived-in props strictly along the rear walls behind characters."""
+    wood_mat = make_bsdf_mat("cozy_wood", (0.42, 0.27, 0.17, 1.0), roughness=0.72)
+    cream_mat = make_bsdf_mat("cozy_cream", (0.94, 0.90, 0.84, 1.0), roughness=0.68)
+    frame_dark = make_bsdf_mat("cozy_frame_dark", (0.16, 0.14, 0.14, 1.0), roughness=0.58)
+    bulb_mat = make_bsdf_mat("cozy_warm_bulb", (1.0, 0.86, 0.62, 1.0), roughness=0.25, emission=(1.0, 0.82, 0.48, 1.0), emission_strength=4.2)
+    accent_colors = (
+        (0.86, 0.44, 0.42, 1.0),
+        (0.38, 0.56, 0.78, 1.0),
+        (0.46, 0.68, 0.52, 1.0),
+        (0.92, 0.76, 0.40, 1.0),
+    )
+
+    if location_key == "bedroom":
+        wy = 1.95
+        # Framed posters
+        for i, (px, col_rgba) in enumerate(((0.85, accent_colors[1]), (1.65, accent_colors[0]))):
+            fr = _make_beveled_box(f"cozy_bed_frame_{i}", (0.46, 0.03, 0.60), frame_dark, col, bevel=0.008)
+            fr.location = (px, wy, 1.56)
+            art = _make_beveled_box(f"cozy_bed_art_{i}", (0.38, 0.036, 0.52), make_bsdf_mat(f"cozy_art_{i}", col_rgba, roughness=0.80), col, bevel=0.004)
+            art.location = (px, wy - 0.004, 1.56)
+        # Floating shelf + colorful books + mug
+        shelf = _make_beveled_box("cozy_bed_shelf", (1.35, 0.22, 0.045), wood_mat, col, bevel=0.008)
+        shelf.location = (1.32, wy - 0.10, 1.18)
+        for bi in range(4):
+            bk = _make_beveled_box(f"cozy_book_{bi}", (0.055, 0.16, 0.22 + (bi % 2) * 0.04), make_bsdf_mat(f"cozy_bk_{bi}", accent_colors[bi], roughness=0.78), col, bevel=0.004)
+            bk.location = (0.86 + bi * 0.068, wy - 0.10, 1.31 + (bi % 2) * 0.02)
+        mug = _make_beveled_box("cozy_bed_mug", (0.09, 0.09, 0.10), cream_mat, col, bevel=0.02)
+        mug.location = (1.76, wy - 0.10, 1.25)
+        # Warm fairy-light string across rear wall
+        for li in range(9):
+            lx = 0.55 + li * 0.22
+            lz = 1.98 - math.sin((li / 8.0) * math.pi) * 0.14
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.026, location=(lx, wy - 0.05, lz))
+            b = bpy.context.active_object
+            b.name = f"cozy_fairy_{li}"
+            b.visible_shadow = False
+            b.data.materials.append(bulb_mat)
+            _link_only(b, col)
+        # Warm desk lamp glow
+        ld = bpy.data.lights.new("CozyBedLamp", type="POINT")
+        ld.energy = 28.0
+        ld.color = (1.0, 0.78, 0.48)
+        ld.shadow_soft_size = 0.25
+        lo = bpy.data.objects.new("CozyBedLamp", ld)
+        lo.location = (1.88, wy - 0.25, 1.32)
+        _link_only(lo, col)
+
+    elif location_key == "hallway":
+        wy = 1.75
+        # Apartment door panel + crisp 4B plaque
+        door = _make_beveled_box("cozy_hall_door", (0.96, 0.06, 2.02), wood_mat, col, bevel=0.015)
+        door.location = (0.0, wy, 1.01)
+        plaque = _make_beveled_box("cozy_hall_4b", (0.28, 0.03, 0.14), frame_dark, col, bevel=0.006)
+        plaque.location = (0.0, wy - 0.04, 1.54)
+        # Warm wall sconce beside door
+        sconce = _make_beveled_box("cozy_hall_sconce", (0.14, 0.12, 0.22), bulb_mat, col, bevel=0.02)
+        sconce.location = (0.76, wy - 0.05, 1.62)
+        sd = bpy.data.lights.new("CozyHallSconce", type="POINT")
+        sd.energy = 32.0
+        sd.color = (1.0, 0.80, 0.50)
+        sd.shadow_soft_size = 0.22
+        so = bpy.data.objects.new("CozyHallSconce", sd)
+        so.location = (0.76, wy - 0.22, 1.60)
+        _link_only(so, col)
+        # Cork bulletin board + pinned notes
+        cork = _make_beveled_box("cozy_hall_board", (0.58, 0.03, 0.44), make_bsdf_mat("cozy_cork", (0.64, 0.46, 0.28, 1.0), roughness=0.90), col, bevel=0.008)
+        cork.location = (-0.86, wy - 0.02, 1.44)
+        for ni, (ox, oz, cc) in enumerate(((-0.14, 0.08, cream_mat), (0.10, 0.06, make_bsdf_mat("cozy_pn1", (0.98, 0.90, 0.52, 1.0), roughness=0.8)), (-0.02, -0.09, make_bsdf_mat("cozy_pn2", (0.86, 0.94, 0.98, 1.0), roughness=0.8)))):
+            nt_obj = _make_beveled_box(f"cozy_note_{ni}", (0.14, 0.02, 0.14), cc, col, bevel=0.002)
+            nt_obj.location = (-0.86 + ox, wy - 0.04, 1.44 + oz)
+        # Woven doormat on floor
+        mat_obj = _make_beveled_box("cozy_hall_mat", (0.88, 0.48, 0.022), make_bsdf_mat("cozy_mat", (0.54, 0.38, 0.26, 1.0), roughness=0.96), col, bevel=0.008)
+        mat_obj.location = (0.0, wy - 0.35, 0.011)
+
+    elif location_key == "kitchen":
+        wy = 1.65
+        # Light ceramic tile backsplash
+        tile = _make_beveled_box("cozy_kit_backsplash", (2.6, 0.04, 0.72), cream_mat, col, bevel=0.008)
+        tile.location = (0.0, wy, 1.24)
+        # Wooden shelf + mugs & jars
+        kshelf = _make_beveled_box("cozy_kit_shelf", (1.65, 0.22, 0.045), wood_mat, col, bevel=0.008)
+        kshelf.location = (-0.15, wy - 0.10, 1.54)
+        for ji, (jx, jc) in enumerate(((-0.70, accent_colors[3]), (-0.42, accent_colors[0]), (-0.14, cream_mat), (0.16, accent_colors[2]), (0.44, accent_colors[1]))):
+            jar = _make_beveled_box(f"cozy_kit_item_{ji}", (0.11, 0.11, 0.15 if ji % 2 == 0 else 0.11), make_bsdf_mat(f"cozy_ki_{ji}", jc if isinstance(jc, tuple) else (0.94, 0.90, 0.84, 1.0), roughness=0.45), col, bevel=0.02)
+            jar.location = (jx, wy - 0.10, 1.63)
+        # Warm under-shelf light strip
+        kd = bpy.data.lights.new("CozyKitStrip", type="AREA")
+        kd.energy = 38.0
+        kd.color = (1.0, 0.86, 0.62)
+        kd.size = 1.4
+        ko = bpy.data.objects.new("CozyKitStrip", kd)
+        ko.location = (-0.15, wy - 0.18, 1.48)
+        _link_only(ko, col)
+
+
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
     clear_scene()
     setup_render_42()
@@ -1573,6 +1715,7 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
         floor.location = (0, 0, -0.05)
 
     props = build_procedural_props(col_fx, manifest, location_key=location_key)
+    dress_cozy_rooms(location_key, col_fx, env_objs)
     if location_key == "kitchen":
         build_fridge_drawings(col_fx, env_objs)
     setup_lighting(col_fx, key_side="left" if location_key == "bedroom" else "right", warm_kitchen=(location_key == "kitchen"))
