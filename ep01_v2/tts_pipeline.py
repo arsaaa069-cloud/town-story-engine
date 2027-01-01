@@ -776,17 +776,282 @@ def run_tts_pipeline(
     return timings
 
 
+def _norm_tok(tok: str) -> str:
+    return re.sub(r"[^\w']", "", str(tok).lower()).strip("'")
+
+
+def align_words_to_script(
+    script_items: list[dict[str, Any]],
+    recognized_words: list[dict[str, Any]],
+    total_dur: float,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Align Whisper word timestamps to EP01 script lines via SequenceMatcher.
+
+    Returns (line_ranges, role_tagged_words) matching the exact timings.json schema
+    expected by storyboard.py and post_assemble.py.
+    """
+    import difflib
+
+    flat_script: list[tuple[int, str, str, str]] = []  # (line_idx, norm, raw, role)
+    line_script_spans: list[tuple[int, int]] = []
+    for li, item in enumerate(script_items):
+        s_idx = len(flat_script)
+        for raw_tok in str(item["text"]).split():
+            nt = _norm_tok(raw_tok)
+            if nt:
+                flat_script.append((li, nt, raw_tok, str(item["role"])))
+        line_script_spans.append((s_idx, len(flat_script)))
+
+    rec_clean: list[dict[str, Any]] = []
+    rec_norms: list[str] = []
+    for w in recognized_words:
+        txt = str(w.get("word", "")).strip()
+        if not txt:
+            continue
+        ws = max(0.0, float(w.get("start", 0.0)))
+        we = max(ws + 0.02, float(w.get("end", ws + 0.08)))
+        rec_clean.append({"word": txt, "start": round(ws, 3), "end": round(we, 3)})
+        rec_norms.append(_norm_tok(txt))
+
+    if not rec_clean:
+        # Pure fallback if ASR returned nothing: proportional spread across total_dur
+        n_lines = max(1, len(script_items))
+        total_w = max(1, len(flat_script))
+        cur_t = 0.0
+        line_ranges: list[dict[str, Any]] = []
+        est_words: list[dict[str, Any]] = []
+        for li, item in enumerate(script_items):
+            s0, s1 = line_script_spans[li]
+            cnt = max(1, s1 - s0)
+            dur_l = (total_dur * cnt / float(total_w)) if flat_script else (total_dur / float(n_lines))
+            t0, t1 = cur_t, min(total_dur, cur_t + dur_l)
+            est_words.extend(_estimate_words(item["text"], t0, t1, item["role"]))
+            line_ranges.append({
+                "id": int(item.get("id", li)),
+                "index": int(item.get("id", li)),
+                "role": item["role"],
+                "ref_key": item.get("ref_key", "voice_hero"),
+                "voice": item.get("voice", config.VOICE_MAP.get(item["role"], "")),
+                "text": item["text"],
+                "start": round(t0, 3),
+                "end": round(max(t0 + 0.1, t1), 3),
+                "gap_after_s": 0.0,
+            })
+            cur_t = t1
+        return line_ranges, est_words
+
+    script_norms = [x[1] for x in flat_script]
+    sm = difflib.SequenceMatcher(a=script_norms, b=rec_norms, autojunk=False)
+
+    # Map each recognized word index -> matched script line index
+    rec_to_line: list[int | None] = [None] * len(rec_clean)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for k in range(i2 - i1):
+                rec_to_line[j1 + k] = flat_script[i1 + k][0]
+        elif tag == "replace" and (i2 - i1) > 0 and (j2 - j1) > 0:
+            s_len = i2 - i1
+            r_len = j2 - j1
+            for k in range(r_len):
+                s_pos = i1 + min(s_len - 1, int(k * s_len / float(r_len)))
+                rec_to_line[j1 + k] = flat_script[s_pos][0]
+
+    # Forward/backward fill any unmatched recognized tokens so every word gets a valid line index
+    last_li: int | None = None
+    for j in range(len(rec_to_line)):
+        if rec_to_line[j] is not None:
+            last_li = rec_to_line[j]
+        elif last_li is not None:
+            rec_to_line[j] = last_li
+    next_li: int | None = None
+    for j in range(len(rec_to_line) - 1, -1, -1):
+        if rec_to_line[j] is not None:
+            next_li = rec_to_line[j]
+        elif next_li is not None:
+            rec_to_line[j] = next_li
+
+    # Tag every recognized word with its matched script role
+    role_words: list[dict[str, Any]] = []
+    line_word_buckets: dict[int, list[dict[str, Any]]] = {li: [] for li in range(len(script_items))}
+    for j, rw in enumerate(rec_clean):
+        li = rec_to_line[j] if rec_to_line[j] is not None else 0
+        role = str(script_items[li]["role"])
+        tagged = {"word": rw["word"], "role": role, "start": rw["start"], "end": rw["end"]}
+        role_words.append(tagged)
+        line_word_buckets[li].append(tagged)
+
+    # Build monotonic line_ranges for all script lines
+    line_ranges = []
+    prev_end = 0.0
+    for li, item in enumerate(script_items):
+        bucket = line_word_buckets.get(li, [])
+        if bucket:
+            t0 = max(prev_end, bucket[0]["start"])
+            t1 = max(t0 + 0.08, bucket[-1]["end"])
+        else:
+            # Interpolate between prev_end and next line that has words
+            nxt_start = total_dur
+            for nl in range(li + 1, len(script_items)):
+                nb = line_word_buckets.get(nl, [])
+                if nb:
+                    nxt_start = max(prev_end + 0.1, nb[0]["start"])
+                    break
+            t0 = prev_end
+            t1 = max(t0 + 0.08, min(nxt_start, t0 + max(0.35, len(item["text"].split()) / 3.2)))
+        line_ranges.append({
+            "id": int(item.get("id", li)),
+            "index": int(item.get("id", li)),
+            "role": item["role"],
+            "ref_key": item.get("ref_key", "voice_hero"),
+            "voice": item.get("voice", config.VOICE_MAP.get(item["role"], "")),
+            "text": item["text"],
+            "start": round(t0, 3),
+            "end": round(min(total_dur, t1) if total_dur > t0 else t1, 3),
+            "gap_after_s": 0.0,
+        })
+        prev_end = t1
+
+    # Ensure last line does not exceed total_dur
+    if line_ranges:
+        line_ranges[-1]["end"] = round(max(line_ranges[-1]["start"] + 0.08, total_dur), 3)
+    return line_ranges, role_words
+
+
+def _transcribe_full_vo_whisper(wav_path: Path, model_size: str = "small") -> list[dict[str, Any]]:
+    """Transcribe custom full VO with word_timestamps=True (faster-whisper preferred, openai-whisper fallback)."""
+    # 1) Try faster-whisper (auto-install only if neither package is available)
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError:
+        try:
+            import whisper  # noqa: F401
+            WhisperModel = None  # type: ignore[assignment]
+        except ImportError:
+            import sys
+            print("[CUSTOM_VO] Installing faster-whisper for word-level timestamps...", flush=True)
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "faster-whisper"], check=True)
+            from faster_whisper import WhisperModel
+
+    if WhisperModel is not None:
+        try:
+            model = WhisperModel(model_size, device="cuda", compute_type="float16")
+        except Exception:
+            model = WhisperModel(model_size, device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(wav_path), language="en", word_timestamps=True, vad_filter=False)
+        out: list[dict[str, Any]] = []
+        for seg in segments:
+            for w in (seg.words or []):
+                tok = (w.word or "").strip()
+                if tok:
+                    out.append({"word": tok, "start": float(w.start), "end": float(w.end)})
+        print(f"[CUSTOM_VO] faster-whisper ({model_size}) recognized {len(out)} words", flush=True)
+        return out
+
+    import whisper
+    model = whisper.load_model(model_size)
+    res = model.transcribe(str(wav_path), language="en", word_timestamps=True)
+    out = []
+    for seg in res.get("segments", []):
+        for w in seg.get("words", []):
+            tok = str(w.get("word", "")).strip()
+            if tok:
+                out.append({"word": tok, "start": float(w["start"]), "end": float(w["end"])})
+    print(f"[CUSTOM_VO] openai-whisper ({model_size}) recognized {len(out)} words", flush=True)
+    return out
+
+
+def import_custom_vo(
+    custom_audio_path: Path | str,
+    out_wav: Path | str,
+    out_timings: Path | str,
+    script_path: Path | None = None,
+    word_action_path: Path | None = None,
+    model_size: str = "small",
+    no_bgm: bool = False,
+) -> dict[str, Any]:
+    """Import a user-provided full VO file (.wav/.mp3/.m4a), convert to 48kHz PCM WAV,
+    run Whisper word_timestamps=True, align to EP01 script lines, and write timings.json + word_to_action.json.
+    """
+    src = Path(custom_audio_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"Custom VO file not found: {src}")
+    dst_wav = Path(out_wav)
+    dst_tm = Path(out_timings)
+    dst_wa = Path(word_action_path or (dst_tm.parent / "word_to_action.json"))
+    dst_wav.parent.mkdir(parents=True, exist_ok=True)
+    dst_tm.parent.mkdir(parents=True, exist_ok=True)
+
+    # Convert input audio (.wav/.mp3/.m4a) to clean 48000 Hz mono PCM WAV
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error",
+            "-i", str(src),
+            "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
+            str(dst_wav),
+        ],
+        check=True,
+    )
+    total_dur = _wav_duration(dst_wav)
+    print(f"[CUSTOM_VO] Converted {src.name} -> {dst_wav} (48000Hz PCM, dur={total_dur:.2f}s)", flush=True)
+
+    items = parse_script(script_path)
+    raw_words = _transcribe_full_vo_whisper(dst_wav, model_size=model_size)
+    line_ranges, aligned_words = align_words_to_script(items, raw_words, total_dur)
+    actions = build_word_to_action(line_ranges, aligned_words)
+    lip_sync_words = {
+        "hero": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in aligned_words if w.get("role") == "HERO"],
+        "girl": [{"start": w["start"], "end": w["end"], "word": w["word"]} for w in aligned_words if w.get("role") == "GIRL"],
+    }
+    music_mode = "custom_vo_no_bgm" if no_bgm else "custom_vo_with_sfx"
+    timings = {
+        "episode": "ep01_food_on_a_rope",
+        "mode": "custom_vo",
+        "music_mode": music_mode,
+        "custom_vo_source": str(src),
+        "no_bgm": bool(no_bgm),
+        "duration": round(total_dur, 3),
+        "line_ranges": line_ranges,
+        "words": aligned_words,
+        "lip_sync_words": lip_sync_words,
+        "vo_wav": str(dst_wav),
+        "sfx_wav": "",
+        "preview_mix_wav": str(dst_wav),
+    }
+    dst_tm.write_text(json.dumps(timings, indent=2, ensure_ascii=False), encoding="utf-8")
+    dst_wa.write_text(
+        json.dumps({"duration": round(total_dur, 3), "actions": actions, "lip_sync_words": lip_sync_words}, indent=2, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    print(f"[TTS] mode=custom_vo music={music_mode} lines={len(line_ranges)} words={len(aligned_words)} dur={total_dur:.2f}s", flush=True)
+    print(f"[TTS] Saved {dst_tm} and {dst_wa} ({len(actions)} action triggers)", flush=True)
+    return timings
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="EP01 F5-TTS / edge-tts pipeline + faster-whisper + bgm_finale.mp3")
+    ap = argparse.ArgumentParser(description="EP01 F5-TTS / edge-tts / custom-vo pipeline + faster-whisper")
     ap.add_argument("--script", default=str(config.SCRIPT_PATH))
     ap.add_argument("--audio-dir", default=str(config.AUDIO_DIR))
     ap.add_argument("--timings", default=str(config.TIMINGS_PATH))
     ap.add_argument("--word-action", default=str(config.WORD_ACTION_PATH))
     ap.add_argument("--asset-root", default=str(config.ASSET_ROOT))
     ap.add_argument("--engine", default=config.TTS_ENGINE, choices=["f5", "edge"])
+    ap.add_argument("--custom-vo", default="", help="Path to user-provided full VO (.wav/.mp3/.m4a)")
+    ap.add_argument("--no-bgm", action="store_true", help="Do not mix BGM (music already embedded in custom VO)")
+    ap.add_argument("--whisper-model", default="small", help="Whisper model size for custom VO (default: small)")
     ap.add_argument("--no-whisper", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="Estimate timings without calling TTS/FFmpeg")
     args = ap.parse_args()
+    if args.custom_vo:
+        import_custom_vo(
+            custom_audio_path=Path(args.custom_vo),
+            out_wav=Path(args.audio_dir) / "vo_ep01.wav",
+            out_timings=Path(args.timings),
+            script_path=Path(args.script),
+            word_action_path=Path(args.word_action),
+            model_size=args.whisper_model,
+            no_bgm=bool(args.no_bgm),
+        )
+        return 0
     run_tts_pipeline(
         Path(args.script),
         Path(args.audio_dir),

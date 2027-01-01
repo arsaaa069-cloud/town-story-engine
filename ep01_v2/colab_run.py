@@ -179,6 +179,8 @@ def run_stage(
     only_segs: str = "",
     force_tts: bool = False,
     force_storyboard: bool = False,
+    custom_vo: str = "",
+    no_bgm: bool = False,
 ) -> int:
     env = _build_env(engine=engine, trim_start=trim_start)
     if not skip_pull:
@@ -195,7 +197,19 @@ def run_stage(
 
     vo_wav = config.AUDIO_DIR / "vo_ep01.wav"
     preview_mix_wav = config.AUDIO_DIR / "audio_preview_mix.wav"
-    if not force_tts and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
+    if custom_vo:
+        tts_args = ["--custom-vo", str(custom_vo)]
+        if no_bgm:
+            tts_args.append("--no-bgm")
+        _run_py("ep01_v2.tts_pipeline", tts_args, env, "tts_pipeline")
+        # Clear stale _DONE segment caches since shot durations changed with custom VO
+        cleared = 0
+        if config.SEGS_DIR.is_dir():
+            for dm in config.SEGS_DIR.glob("*/_DONE"):
+                dm.unlink(missing_ok=True)
+                cleared += 1
+        print(f"[CUSTOM_VO] Cleared {cleared} stale _DONE segment markers in {config.SEGS_DIR}", flush=True)
+    elif not force_tts and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
         print(f"[RESUME] Reusing existing {vo_wav.name} + timings.json (pass --force-tts to regenerate)", flush=True)
     else:
         _run_py("ep01_v2.tts_pipeline", ["--engine", env["TTS_ENGINE"]], env, "tts_pipeline")
@@ -210,10 +224,12 @@ def run_stage(
             tm = json.loads(config.TIMINGS_PATH.read_text(encoding="utf-8"))
             tts_mode_used = str(tm.get("mode", "unknown"))
             music_mode_used = str(tm.get("music_mode", ""))
+            if tm.get("no_bgm"):
+                no_bgm = True
         except Exception:
             pass
 
-    audio_preview = preview_mix_wav if preview_mix_wav.is_file() else vo_wav
+    audio_preview = vo_wav if (no_bgm or not preview_mix_wav.is_file()) else preview_mix_wav
 
     if stage == "storyboard":
         sb_dir = config.GATES_DIR / "storyboard_frames"
@@ -262,7 +278,8 @@ def run_stage(
     if stage == "preview_mp4":
         prev_segs = "S01,S13,S22_FB_TOP,S22_FB_BOT"
         _run_blender_gate("4", env, only_segs=prev_segs)
-        _run_py("ep01_v2.post_assemble", ["--preview-mp4"], env, "preview_mp4")
+        pa_args = ["--preview-mp4"] + (["--no-bgm"] if no_bgm else [])
+        _run_py("ep01_v2.post_assemble", pa_args, env, "preview_mp4")
         out_prev = config.GATES_DIR / "ep01_preview_3shots.mp4"
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(f"[DONE:preview_mp4] mp4={out_prev} (segments cached in {config.SEGS_DIR} for Gate 4 resume)", flush=True)
@@ -270,7 +287,8 @@ def run_stage(
 
     if stage == "full":
         _run_blender_gate("4", env, only_segs=only_segs)
-        _run_py("ep01_v2.post_assemble", [], env, "post_assemble")
+        pa_args = ["--no-bgm"] if no_bgm else []
+        _run_py("ep01_v2.post_assemble", pa_args, env, "post_assemble")
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(f"[DONE:full] final={config.FINAL_MP4}", flush=True)
         return 0
@@ -287,6 +305,8 @@ def main() -> int:
     ap.add_argument("--only-segs", default="")
     ap.add_argument("--force-tts", action="store_true")
     ap.add_argument("--force-storyboard", action="store_true")
+    ap.add_argument("--custom-vo", default="", help="Path to user-provided full VO (.wav/.mp3/.m4a)")
+    ap.add_argument("--no-bgm", action="store_true", help="Skip BGM mixing (music already embedded in custom VO)")
     args = ap.parse_args()
     return run_stage(
         stage=args.stage,
@@ -296,6 +316,8 @@ def main() -> int:
         only_segs=args.only_segs,
         force_tts=args.force_tts,
         force_storyboard=args.force_storyboard,
+        custom_vo=args.custom_vo,
+        no_bgm=args.no_bgm,
     )
 
 

@@ -286,6 +286,7 @@ def assemble_final_mp4(
     cards_dir: Path,
     out_mp4: Path,
     nvenc: bool = True,
+    no_bgm: bool = False,
 ) -> Path:
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
     timings = json.loads(timings_path.read_text(encoding="utf-8"))
@@ -433,10 +434,12 @@ def assemble_final_mp4(
     if vo_idx is not None:
         inputs += ["-i", str(vo_wav)]
         idx_next += 1
-    sfx_idx = idx_next if sfx_wav.is_file() else None
+    sfx_idx = idx_next if (not no_bgm and sfx_wav.is_file()) else None
     if sfx_idx is not None:
         inputs += ["-i", str(sfx_wav)]
         idx_next += 1
+    elif no_bgm:
+        print("[AUDIO] --no-bgm enabled: skipping BGM bed, using vo_ep01.wav + SFX accents only", flush=True)
 
     # Gather key shot timestamps for act-pivot transitions & procedural SFX accents
     shot_map_f = {s["id"]: s for s in sb["shots"]}
@@ -533,6 +536,7 @@ def assemble_preview_mp4(
     segs_dir: Path,
     audio_dir: Path,
     out_mp4: Path,
+    no_bgm: bool = False,
 ) -> Path:
     """Assemble fast 3-shot HD test video (S01, S13, S22_FB) using audio_preview_mix.wav + Montserrat Black ASS."""
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
@@ -627,7 +631,9 @@ def assemble_preview_mp4(
     )
 
     mix_wav = audio_dir / "audio_preview_mix.wav"
-    audio_src = mix_wav if mix_wav.is_file() else (audio_dir / "vo_ep01.wav")
+    audio_src = (audio_dir / "vo_ep01.wav") if no_bgm else (mix_wav if mix_wav.is_file() else (audio_dir / "vo_ep01.wav"))
+    if no_bgm:
+        print("[AUDIO] --no-bgm enabled in preview: using vo_ep01.wav + SFX accents only", flush=True)
     if not audio_src.is_file():
         raise FileNotFoundError(f"Missing audio preview source: {audio_src}")
 
@@ -703,6 +709,7 @@ def main() -> int:
     ap.add_argument("--sheet-thumb-w", type=int, default=360)
     ap.add_argument("--exclude-split-parts", action="store_true")
     ap.add_argument("--cpu", action="store_true", help="Use libx264 instead of h264_nvenc")
+    ap.add_argument("--no-bgm", action="store_true", help="Skip BGM mixing (use vo_ep01.wav + SFX accents only)")
     args = ap.parse_args()
 
     if args.sheet_dir:
@@ -723,6 +730,7 @@ def main() -> int:
             Path(args.segs_dir),
             Path(args.audio_dir),
             out_p,
+            no_bgm=bool(args.no_bgm),
         )
         return 0
     if args.ass_only:
@@ -739,6 +747,7 @@ def main() -> int:
         Path(args.cards_dir),
         Path(args.out),
         nvenc=not args.cpu,
+        no_bgm=bool(args.no_bgm),
     )
     return 0
 
