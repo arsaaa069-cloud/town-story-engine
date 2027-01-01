@@ -1,0 +1,55 @@
+{
+ "name": "kai",
+ "about": "A calm boy with white hair and a sand coloured hood cloak. Bandaged arms. He never opens his left hand.",
+ "role": "hero",
+ "size": 1.0,
+ "build": "slim",
+ "skin": "#8a5a3c",
+ "hair": {
+  "style": "short_curls",
+  "color": "#eef0f4",
+  "tips": "#39e0d0"
+ },
+ "face": {
+  "eyes": "sharp",
+  "iris": "#27d3c3",
+  "brows": "#2a2622"
+ },
+ "head": [
+  "earring"
+ ],
+ "top": {
+  "type": "cloak",
+  "color": "#c9a46a",
+  "material": "cloth",
+  "inside": "#0f5f63",
+  "trim": "#d9b36a",
+  "shirt": "#1d2126"
+ },
+ "arms": {
+  "sleeves": "rolled",
+  "gloves": "bandages",
+  "gloves_color": "#e9dfcb"
+ },
+ "legs": {
+  "type": "baggy",
+  "color": "#23262e",
+  "boots": "boots",
+  "boots_color": "#4a3423"
+ },
+ "extras": [
+  "belt:#5a3a22",
+  "strap:#5a3a22"
+ ],
+ "emblem": "moon",
+ "aura": {
+  "color": "#12cdbb",
+  "light": "#dcfffa",
+  "sign": "sun"
+ },
+ "voice": {
+  "free": "am_fenrir",
+  "speed": 0.95,
+  "sound": "hero"
+ }
+}

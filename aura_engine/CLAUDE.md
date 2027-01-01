@@ -1,0 +1,1 @@
+This folder is the Aura Kit. Whatever the user types here is about making an Aura video: use the `aura-video` skill (`.claude/skills/aura-video/SKILL.md`), also for "set me up" and "fix this". Speak in simple words and run the commands yourself.

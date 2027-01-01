@@ -1,0 +1,6 @@
+.venv/
+voice/
+__pycache__/
+aura/out/
+keys.env
+.env

@@ -1,0 +1,175 @@
+"""Prop library metadata (no Blender). The geometry lives in render/proplib.py; this file says how big each prop is,
+whether it can be held, how a hand holds it, and where the furniture surfaces are in each set.
+
+Use in plan.json:
+    "props": [{"prop": "cookie_jar", "on": "dining_table", "x": -3},            # sits on the table top
+              {"prop": "lamp_broken", "pos": [1.6, -1.0, 0], "yaw": 30}]        # on the floor
+    {"who": "leo", "do": "hold", "item": "controller", "at": "w2", "until": "w9"}   # in the right hand
+"""
+
+# name: size (x, y, z studs, base at z=0, front = +y), hand: can be held. Held items use the classic Roblox tool
+# hold: the right arm points forward and the item sits upright in the fist, its front (+y) pointing away from the
+# body (grip computed by grip()). Optional per-item "grip" (x, y, z in arm space) / "hold_rot" overrides.
+PROPS = {
+    # hand props
+    "controller":   dict(size=(1.4, 0.8, 0.45), hand=True),
+    "mug":          dict(size=(0.9, 0.7, 0.9), hand=True),
+    "knife":        dict(size=(0.25, 2.0, 0.12), hand=True),
+    "soda":         dict(size=(0.55, 0.55, 1.0), hand=True),
+    "toothbrush":   dict(size=(0.18, 1.5, 0.2), hand=True),
+    "ticket":       dict(size=(1.0, 0.04, 0.55), hand=True),
+    "remote":       dict(size=(0.4, 1.3, 0.18), hand=True),
+    "cookie":       dict(size=(0.6, 0.6, 0.15), hand=True),
+    "pizza_slice":  dict(size=(1.0, 1.4, 0.15), hand=True),
+    "homework":     dict(size=(1.3, 1.7, 0.12), hand=True),
+    "phone":        dict(size=(0.55, 0.12, 0.95), hand=True),          # built in blender_render._hand_item
+    "camera":       dict(size=(1.0, 0.6, 0.65), hand=True),
+    # table / floor props
+    "lamp":         dict(size=(1.4, 1.4, 3.2)),
+    "lamp_broken":  dict(size=(3.0, 2.4, 0.6)),
+    "mud":          dict(size=(4.5, 3.5, 0.06)),
+    "cookie_jar":   dict(size=(1.3, 1.3, 1.7), hand=True),
+    "plates_broken": dict(size=(3.2, 2.6, 0.2)),
+    "plate_stack":  dict(size=(1.6, 1.6, 0.7)),
+    "pizza_box":    dict(size=(2.4, 2.4, 0.5), hand=True),          # held flat, like a tray
+    "nest":         dict(size=(1.8, 1.8, 0.7)),
+    "night_light":  dict(size=(0.5, 0.25, 0.7)),
+    "homework_desk": dict(size=(2.2, 1.6, 0.2)),
+    "console":      dict(size=(3.0, 1.6, 2.6)),
+    "skateboard":   dict(size=(0.9, 2.8, 0.45)),
+    "bike":         dict(size=(0.7, 4.6, 3.0)),
+    "swing_set":    dict(size=(10.0, 4.0, 7.0)),
+    "bleachers":    dict(size=(12.0, 6.0, 4.5)),
+    "stairs":       dict(size=(5.0, 6.0, 3.0)),
+    "remote_floor": dict(size=(0.4, 1.3, 0.18)),
+    "tray":         dict(size=(1.8, 1.3, 0.55), hand=True),
+    # cooties (2026-11-19)
+    "marker":       dict(size=(0.5, 0.5, 2.7), hand=True),
+    "pool_noodle":  dict(size=(0.64, 5.0, 0.64), hand=True, grip=(0.0, 0.0, -1.7)),
+    "oven_mitt":    dict(size=(0.9, 0.7, 1.0), hand=True),
+    "mailbag":      dict(size=(1.5, 0.6, 1.4), hand=True),
+    "microphone":   dict(size=(1.2, 1.2, 4.9)),
+    "soccer_ball":  dict(size=(1.3, 1.3, 1.3)),
+    "cereal_bowl":  dict(size=(1.6, 1.6, 0.7)),
+    "wedding_arch": dict(size=(8.0, 1.0, 7.8)),
+    "rocking_chair": dict(size=(2.2, 2.8, 4.0)),
+    "shelf_photo":  dict(size=(3.0, 0.9, 1.4)),
+    "sandbox":      dict(size=(9.0, 8.4, 0.9)),
+    "slide":        dict(size=(3.0, 11.0, 6.4)),
+    "jungle_gym":   dict(size=(6.4, 3.4, 5.0)),
+    "exam_bed":     dict(size=(2.7, 6.1, 3.2)),
+    "medical_cabinet": dict(size=(4.1, 1.7, 5.2)),
+    # the maze (2026-11-20)
+    "maze_door":    dict(size=(7.4, 2.0, 36.0)),
+    "maze_slab":    dict(size=(16.0, 3.0, 36.0)),
+    "door_leaf":    dict(size=(3.6, 0.4, 5.6)),
+    "statue_broken": dict(size=(4.4, 4.4, 8.4)),
+    "puddle":       dict(size=(4.4, 4.4, 0.1)),
+    "fallen_slab":  dict(size=(9.0, 7.0, 7.5)),
+    "map_paper":    dict(size=(1.5, 0.05, 1.15), hand=True),
+    "map_stack":    dict(size=(2.6, 2.0, 9.8)),
+    "map_pile":     dict(size=(3.0, 2.0, 0.4)),
+    "pizza_box_open": dict(size=(2.4, 2.4, 2.6), hand=True),
+    "finish_ribbon": dict(size=(8.4, 0.6, 4.8)),
+    # bells (2026-12-25). "wear": "Head" = worn on the head; stage it with the hold verb + "arm": "down"
+    "ice_cream_truck": dict(size=(11.4, 5.4, 10.4)),
+    "ice_cream_cone": dict(size=(0.9, 0.9, 2.2), hand=True),
+    "hand_bell":    dict(size=(1.3, 1.3, 1.9), hand=True),
+    "earmuffs":     dict(size=(2.4, 1.2, 1.6), hand=True, wear="Head"),
+    "guard_cap":    dict(size=(1.9, 1.9, 1.7), hand=True, wear="Head"),
+    "claw":         dict(size=(1.1, 1.1, 2.4), hand=True, grip=(0.0, 0.0, -1.35), hold_rot=(180.0, 0.0, 0.0)),
+    # the six o'clock bell (2026-12-26). doorway + door_*: put on a town house's front wall (doors: town_kit docstring)
+    "doorway":      dict(size=(4.4, 0.8, 7.8)),
+    "doorway_dark": dict(size=(4.4, 0.8, 7.8)),
+    "door_yellow":  dict(size=(3.6, 0.3, 7.2)),
+    "door_green":   dict(size=(3.6, 0.3, 7.2)),
+    "door_red":     dict(size=(3.6, 0.3, 7.2)),
+    "door_old":     dict(size=(3.6, 0.3, 7.2)),
+    "closet_l":     dict(size=(2.4, 0.25, 7.4)),
+    "closet_r":     dict(size=(2.4, 0.25, 7.4)),
+    "open_window":  dict(size=(5.6, 0.7, 5.0)),
+    "letter":       dict(size=(1.7, 0.1, 1.15), hand=True),
+    "teddy":        dict(size=(1.5, 1.2, 2.0), hand=True),
+    "baby":         dict(size=(2.2, 1.6, 1.4)),
+    "slipper":      dict(size=(0.8, 1.6, 0.8)),
+    "blanket":      dict(size=(5.8, 5.6, 1.2)),
+    "burglar_hat":  dict(size=(1.6, 1.6, 1.9), hand=True, wear="Head"),
+    # finders keepers (2026-12-26). *_drag: pulled along +y by a rope (sofa 6, cart 5 studs ahead). gold_car: verb "drive"
+    "sofa":         dict(size=(8.4, 3.4, 3.6)),
+    "sofa_drag":    dict(size=(8.4, 3.4, 3.6)),
+    "haul_drag":    dict(size=(3.8, 4.2, 3.6)),
+    "gold_car":     dict(size=(6.4, 12.6, 4.2)),
+    "gold_chair":   dict(size=(4.8, 4.0, 9.0)),
+    "car_key":      dict(size=(1.0, 0.3, 2.6), hand=True),
+    "house_key":    dict(size=(1.6, 0.3, 2.5), hand=True),
+    "baker_keys":   dict(size=(1.2, 0.3, 2.1), hand=True),
+    "gold_shoe":    dict(size=(1.1, 2.2, 1.2), hand=True),
+    "sock":         dict(size=(1.1, 1.6, 1.0)),
+    "backpack":     dict(size=(2.0, 1.6, 3.2), hand=True),
+    "cake_slice":   dict(size=(1.9, 1.9, 1.5), hand=True),
+    "cake_table":   dict(size=(3.4, 3.4, 5.5)),
+    # nobody sang (2026-12-27). tricycle: verb "ride" + "item". hide_box: "tow" with gap 0. photo_1..4: Ben never grows, Mom does
+    "birthday_cake": dict(size=(2.2, 2.2, 2.0), hand=True, held_scale=0.8),
+    "cake_splat":   dict(size=(4.4, 4.2, 1.0)),
+    "candle":       dict(size=(0.4, 0.4, 1.9), hand=True),
+    "balloons":     dict(size=(3.2, 1.6, 5.9), hand=True, grip=(0.0, -0.3, -1.6)),
+    "party_hat":    dict(size=(1.1, 1.1, 2.6), hand=True, wear="Head"),
+    "tricycle":     dict(size=(2.4, 4.6, 3.1)),
+    "hide_box":     dict(size=(3.6, 2.8, 3.2)),
+    "baby_mom":     dict(size=(2.2, 1.6, 1.4)),
+    "photo_1":      dict(size=(2.6, 0.12, 3.1), hand=True),
+    "photo_2":      dict(size=(2.6, 0.12, 3.1), hand=True),
+    "photo_3":      dict(size=(2.6, 0.12, 3.1), hand=True),
+    "photo_4":      dict(size=(2.6, 0.12, 3.1), hand=True),
+    "ben_mark":     dict(size=(3.0, 0.1, 0.8)),
+    # mom's day off (2026-12-27). shopping_cart: verb "ride" + "item", "hip": 2.1. suitcase: hold + "arm": "down"
+    "pancake":      dict(size=(1.6, 0.4, 1.6), hand=True),
+    "baby_bow":     dict(size=(1.6, 1.4, 1.9), hand=True, wear="Head"),
+    "pancake_mouth": dict(size=(0.8, 0.4, 0.8), hand=True, wear="Head"),
+    "pancake_plate": dict(size=(2.5, 2.5, 0.45)),
+    "pancake_stack": dict(size=(2.5, 2.5, 1.9)),
+    "high_chair":   dict(size=(2.2, 2.0, 4.0)),
+    "shopping_cart": dict(size=(3.1, 5.2, 3.3)),
+    "pizza_hat":    dict(size=(3.2, 3.2, 1.8), hand=True, wear="Head"),
+    "barbecue":     dict(size=(5.6, 2.2, 3.8)),
+    "smoke":        dict(size=(2.2, 2.2, 5.0)),
+    "spatula":      dict(size=(0.75, 2.4, 0.3), hand=True),
+    "garden_hose":  dict(size=(0.6, 1.0, 0.6), hand=True),
+    "dish_pile":    dict(size=(5.2, 3.0, 2.0)),
+    "splash":       dict(size=(4.4, 4.4, 2.2)),
+    "suitcase":     dict(size=(0.8, 2.3, 2.3), hand=True, grip=(0.0, 0.0, -3.95), hold_rot=(0.0, 0.0, 0.0)),
+    "sunglasses":   dict(size=(1.4, 1.1, 0.7), hand=True, wear="Head"),
+    "deck_chair":   dict(size=(3.4, 7.6, 4.8)),
+    "beach_umbrella": dict(size=(8.8, 8.8, 9.6)),
+    "home_phone":   dict(size=(0.75, 0.75, 1.75), hand=True),
+    "poof_cloud":   dict(size=(4.6, 4.6, 6.0)),
+    # Team Claude or Team GPT (2026-12-27), built in render/proplib_teams.py. team_line: 120 along x. cable_*: 16 along x
+    "robot_claude": dict(size=(3.5, 2.4, 5.3)),
+    "robot_gpt":    dict(size=(3.5, 2.4, 5.3)),
+    "robot_claude_off": dict(size=(3.5, 2.4, 5.3)),
+    "robot_gpt_off": dict(size=(3.5, 2.4, 5.3)),
+    "flag_claude":  dict(size=(0.3, 0.3, 5.4), hand=True, grip=(0.0, -0.9, -1.6)),
+    "flag_gpt":     dict(size=(0.3, 0.3, 5.4), hand=True, grip=(0.0, -0.9, -1.6)),
+    "team_line":    dict(size=(120.0, 2.2, 0.06)),
+    "cable_claude": dict(size=(16.0, 1.5, 0.35)),
+    "cable_gpt":    dict(size=(16.0, 1.5, 0.35)),
+    "megaphone":    dict(size=(1.6, 2.0, 1.55), hand=True),
+    "old_phone":    dict(size=(2.3, 1.7, 1.4)),
+    "shoe_untied":  dict(size=(4.6, 3.1, 1.65)),
+    "sign_claudey": dict(size=(4.6, 0.6, 4.9)),
+    "sign_pizza":   dict(size=(4.6, 0.6, 5.1)),
+    "cookies_accept": dict(size=(3.0, 2.8, 1.9)),
+    "bread":        dict(size=(1.95, 1.2, 1.1), hand=True),
+    "jacket":       dict(size=(3.2, 0.5, 2.5), hand=True),
+    "fence_gap":    dict(size=(9.0, 0.4, 4.5)),
+    "doormat":      dict(size=(4.6, 2.6, 0.2)),
+}
+
+
+def grip(name):
+    """-> (loc, rot_deg) of a held item in the right arm's space (arm local -z runs shoulder -> fist, arm local +y
+    = world up when the arm points forward)."""
+    info = PROPS.get(name, {})
+    sx, sy, sz = info.get("size", (0.5, 0.5, 0.5))
+    loc = info.get("grip", (0.0, -sz * 0.5 + 0.25, -1.6 - max(0.0, sy / 2 - 0.35)))
+    return loc, info.get("hold_rot", (-90.0, 0.0, 0.0))

@@ -1,0 +1,55 @@
+{
+ "name": "morrow",
+ "about": "A giant forest judge in white bone armour, with antlers and a cold blue light for a face. Ragged grey cape, iron claws.",
+ "role": "villain",
+ "size": 3.6,
+ "build": "wide",
+ "skin": "#0a0c10",
+ "face": {
+  "eyes": "light",
+  "iris": "#5a3cff",
+  "brows": "#15111c"
+ },
+ "head": [
+  "helmet",
+  "antlers"
+ ],
+ "top": {
+  "type": "armour",
+  "color": "#cfc6b4",
+  "material": "bone",
+  "inside": "#26343c",
+  "trim": "#5b6b70",
+  "shirt": "#15191c"
+ },
+ "arms": {
+  "sleeves": "armour",
+  "gloves": "claws",
+  "gloves_color": "#3b444a"
+ },
+ "legs": {
+  "type": "armour",
+  "color": "#b9b09e",
+  "boots": "iron",
+  "boots_color": "#3b444a"
+ },
+ "extras": [
+  "torn_cape:#3a464d",
+  "shoulder_plates",
+  "spikes:#d8cfbd",
+  "chains",
+  "fur_collar:#6f6a60"
+ ],
+ "emblem": null,
+ "aura": {
+  "color": "#2aa8ff",
+  "light": "#e2f6ff",
+  "sign": "none"
+ },
+ "hair": null,
+ "voice": {
+  "free": "am_fenrir",
+  "speed": 0.95,
+  "sound": "hero"
+ }
+}
