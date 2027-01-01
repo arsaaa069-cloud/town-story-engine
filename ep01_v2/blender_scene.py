@@ -1861,6 +1861,7 @@ def attach_hand_props(
             if pb_g is not None:
                 for c in list(pb_g.constraints):
                     pb_g.constraints.remove(c)
+                pb_g.location = (0.0, 0.0, 0.0)
                 pb_g.rotation_mode = "XYZ"
                 pb_g.rotation_euler = (0.0, 0.0, 0.0)
                 pb_g.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
@@ -1879,13 +1880,34 @@ def attach_hand_props(
             xs, ys, zs = [p.x for p in corners], [p.y for p in corners], [p.z for p in corners]
             return Vector((min(xs), min(ys), min(zs))), Vector((max(xs), max(ys), max(zs))), corners
 
+        def _top_inner_shoulder_pt(corners: list[Vector], torso_ctr: Vector) -> Vector:
+            max_z = max(p.z for p in corners)
+            top_pts = [p for p in corners if p.z >= max_z - 0.05]
+            top_pts.sort(key=lambda p: abs(p.x - torso_ctr.x))
+            return top_pts[0].copy()
+
         r_pb = g_arm.pose.bones.get("RightArm")
         r_mesh = _find_girl_rarm_mesh()
+        torso_obj = next(
+            (ch for ch in g_arm.children_recursive if ch.type == "MESH" and "torso" in ch.name.lower()),
+            None,
+        )
         pos = _torso_front_pos("girl", -0.22, -0.26, 0.01)
 
         if r_pb is not None and r_mesh is not None:
-            rest_bmin, rest_bmax, _ = _eval_mesh_bbox_world(r_mesh)
+            rest_bmin, rest_bmax, rest_corners = _eval_mesh_bbox_world(r_mesh)
             rest_ctr = (rest_bmin + rest_bmax) * 0.5
+            if torso_obj is not None:
+                tbmin, tbmax, _ = _eval_mesh_bbox_world(torso_obj)
+                torso_ctr_w = (tbmin + tbmax) * 0.5
+            else:
+                torso_ctr_w = g_arm.matrix_world.translation.copy()
+            shoulder_rest_w = _top_inner_shoulder_pt(rest_corners, torso_ctr_w)
+            inward_w = torso_ctr_w - rest_ctr
+            inward_w.z = 0.0
+            inward_w = inward_w.normalized() if inward_w.length > 1e-5 else Vector((1.0, 0.0, 0.0))
+
+            # Step 1: pick best 24° forward axis
             ang = math.radians(24.0)
             candidates = [
                 (ang, 0.0, 0.0),
@@ -1898,13 +1920,13 @@ def attach_hand_props(
             best_euler = None
             best_fwd = -999.0
             for cand in candidates:
+                r_pb.location = (0.0, 0.0, 0.0)
                 r_pb.rotation_mode = "XYZ"
                 r_pb.rotation_euler = cand
                 bpy.context.view_layer.update()
                 bmin, bmax, _ = _eval_mesh_bbox_world(r_mesh)
                 ctr = (bmin + bmax) * 0.5
                 fwd_delta = (ctr - rest_ctr).dot(char_fwd_w)
-                # Keep upper edge of arm at shoulder level (never over head)
                 shoulder_ok = bmax.z <= (rest_bmax.z + 0.08)
                 deg_t = tuple(round(math.degrees(a), 1) for a in cand)
                 print(
@@ -1917,16 +1939,55 @@ def attach_hand_props(
                     best_euler = cand
 
             if best_euler is not None and best_fwd > 0.01:
-                r_pb.rotation_euler = best_euler
+                # Step 2: add gentle ~12° inward tilt toward chest center so ramen cup stays inside S13 frame
+                in_ang = math.radians(12.0)
+                fwd_axis = next(i for i, v in enumerate(best_euler) if abs(v) > 1e-5)
+                final_euler = best_euler
+                best_in = -999.0
+                for ax in (0, 1, 2):
+                    if ax == fwd_axis:
+                        continue
+                    for sgn in (1.0, -1.0):
+                        e_list = list(best_euler)
+                        e_list[ax] += sgn * in_ang
+                        cand_in = (e_list[0], e_list[1], e_list[2])
+                        r_pb.rotation_euler = cand_in
+                        bpy.context.view_layer.update()
+                        bmin_i, bmax_i, corners_i = _eval_mesh_bbox_world(r_mesh)
+                        low_i = sorted(corners_i, key=lambda p: p.z)[:2]
+                        hand_i = (low_i[0] + low_i[1]) * 0.5
+                        in_delta = (hand_i - rest_ctr).dot(inward_w)
+                        if bmax_i.z <= (rest_bmax.z + 0.10) and in_delta > best_in:
+                            best_in = in_delta
+                            final_euler = cand_in
+
+                # Step 3: apply final rotation and compensate shoulder pivot gap via pb.location
+                r_pb.location = (0.0, 0.0, 0.0)
+                r_pb.rotation_euler = final_euler
                 bpy.context.view_layer.update()
+                _, _, rot_corners = _eval_mesh_bbox_world(r_mesh)
+                shoulder_rot_w = _top_inner_shoulder_pt(rot_corners, torso_ctr_w)
+                delta_w = shoulder_rest_w - shoulder_rot_w
+                bone_to_world = (g_arm.matrix_world @ r_pb.bone.matrix_local).to_3x3()
+                r_pb.location = bone_to_world.inverted() @ delta_w
+                bpy.context.view_layer.update()
+
+                # Step 4: seat ramen cup at the lower front edge (hand) of the compensated arm
                 _, _, win_corners = _eval_mesh_bbox_world(r_mesh)
-                # Lower front edge (hand) of the extended right arm mesh
+                shoulder_chk_w = _top_inner_shoulder_pt(win_corners, torso_ctr_w)
+                gap_after = (shoulder_rest_w - shoulder_chk_w).length
                 hand_sorted = sorted(win_corners, key=lambda p: p.dot(char_fwd_w) - 0.85 * p.z, reverse=True)
                 hand_pt = (hand_sorted[0] + hand_sorted[1]) * 0.5
                 pos = hand_pt + Vector((0.0, 0.0, 0.12))
-                deg_w = tuple(round(math.degrees(a), 1) for a in best_euler)
-                print(f"[GIRL_RARM_WIN] euler_deg={deg_w} fwd_delta={best_fwd:+.3f} hand=({hand_pt.x:.2f},{hand_pt.y:.2f},{hand_pt.z:.2f})", flush=True)
+                deg_w = tuple(round(math.degrees(a), 1) for a in final_euler)
+                print(
+                    f"[GIRL_RARM_WIN] euler_deg={deg_w} fwd_delta={best_fwd:+.3f} "
+                    f"shoulder_gap_before={(delta_w.length):.3f}m after={gap_after:.3f}m "
+                    f"hand=({hand_pt.x:.2f},{hand_pt.y:.2f},{hand_pt.z:.2f})",
+                    flush=True,
+                )
             else:
+                r_pb.location = (0.0, 0.0, 0.0)
                 r_pb.rotation_euler = (0.0, 0.0, 0.0)
                 bpy.context.view_layer.update()
                 print("[GIRL_RARM_WIN] FALLBACK rest pose (0, 0, 0)", flush=True)
