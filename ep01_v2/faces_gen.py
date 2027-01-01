@@ -691,14 +691,14 @@ def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None 
                start=18, end=162, fill=ink, width=max(3, int(round(lw * 1.4))))
     _save("blink", im_blink)
 
-    # 8) talk: original eyes + subtle natural muted-rose open speaking mouth
+    # 8) talk: untouched original eyes & brows + alpha=0 mouth erase + thin delicate natural speaking mouth
     im_talk = base.copy()
     _erase_rect(im_talk, mb, pad_x=0.35, pad_y=0.55)
     td = ImageDraw.Draw(im_talk)
-    rx = max(5, mw * 0.30)
-    ry = max(5, fh * 0.034)
-    td.ellipse((mcx - rx, mcy - ry * 0.5, mcx + rx, mcy + ry * 0.9),
-               fill=(182, 112, 118, 220), outline=(62, 42, 42, 230), width=max(1, int(round(lw * 0.8))))
+    rx = max(4, mw * 0.28)
+    ry = max(3, fh * 0.026)
+    td.ellipse((mcx - rx, mcy - ry * 0.45, mcx + rx, mcy + ry * 0.85),
+               fill=(152, 98, 104, 190), outline=ink, width=max(1, int(round(lw * 0.85))))
     _save("talk", im_talk)
 
     # Extra animation aliases so storyboard/handler never falls back to missing files

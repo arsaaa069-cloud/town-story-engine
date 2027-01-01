@@ -419,17 +419,30 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         note="Seamless loop back to S01 window & rope",
     ))
 
-    # Dedicated short flashback shot (rendered separately and overlaid at 35% opacity on S22)
-    fb_shot = _shot(
-        "S22_FB", "bedroom", 1, 0.0, 2.2, "flashback_double_exposure", 44,
-        [bx + 0.10, -2.05, 1.28], [bx, 0.48, 1.18], 0.10, "left",
-        "window_frame_rain",
-        {"hero": _actor_spec([bx - 0.18, 0.46, 0.0], 14, "neutral", look_dy=-0.35)},
-        ["rope_basket", "bento_box", "rain", "sticky_note_ghost"],
-        note="DEDICATED FLASHBACK SHOT (overlaid at 35% opacity on S22 in FFmpeg)",
+    # Dedicated 50/50 split-screen "Upstairs" climax pair (composed into S22_FB by post_assemble.py)
+    fb_top = _shot(
+        "S22_FB_TOP", "kitchen", 2, 0.0, 2.2, "split_top_girl_alone", 48,
+        [0.10, -1.65, 1.24], [0.22, 0.40, 1.18], 0.08, "right",
+        "counter_edge",
+        {"girl": _actor_spec([0.22, 0.40, 0.0], -10, "sad", "neutral", hand_prop="ramen")},
+        ["apron", "ramen", "noodle_stack", "fridge_drawings"],
+        note="SPLIT-SCREEN TOP HALF: girl alone upstairs with instant noodles (cool dim kitchen)",
     )
-    fb_shot["is_flashback"] = True
-    shots.append(fb_shot)
+    fb_top["is_flashback"] = True
+    fb_top["split_role"] = "top"
+    shots.append(fb_top)
+
+    fb_bot = _shot(
+        "S22_FB_BOT", "bedroom", 1, 0.0, 2.2, "split_bot_hero_eating", 48,
+        [bx + 0.08, -1.55, 1.32], [bx - 0.14, 0.46, 1.26], 0.08, "left",
+        "window_frame_rain",
+        {"hero": _actor_spec([bx - 0.14, 0.46, 0.0], 10, "happy", "neutral")},
+        ["rope_basket", "bento_box", "rain"],
+        note="SPLIT-SCREEN BOTTOM HALF: hero happily eating her hot meal (warm lamp glow)",
+    )
+    fb_bot["is_flashback"] = True
+    fb_bot["split_role"] = "bot"
+    shots.append(fb_bot)
 
     # Attach focus_actor (DoF focus_object) and lip_sync_words ([HERO]/[GIRL] only; NARRATOR=closed!)
     lip_all = timings.get("lip_sync_words") or {
@@ -469,10 +482,15 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         "duration": round(float(timings["duration"]), 3),
         "total_shots": len(shots),
         "flashback_double_exposure": {
+            "mode": "split_screen_50_50",
             "start": round(fb_start, 3),
             "end": round(fb_end, 3),
-            "opacity": 0.35,
+            "opacity": 1.0,
             "source_seg": "S22_FB",
+            "top_seg": "S22_FB_TOP",
+            "bot_seg": "S22_FB_BOT",
+            "divider_px": 6,
+            "divider_rgb": [255, 244, 224],
         },
         "climax_silence_start": actions.get("climax_silence_start", s15),
         "piano_enter_my_turn": actions.get("piano_enter_my_turn", s19),

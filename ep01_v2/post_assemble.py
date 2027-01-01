@@ -105,9 +105,47 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     return out_ass
 
 
-def build_contact_sheet(images_dir: Path, out_png: Path, cols: int = 4, thumb_w: int = 360) -> Path:
-    """Stitch Gate 1 / 2 / 3 preview stills into a clean inspection contact sheet."""
+def build_split_screen_still(
+    top_png: Path,
+    bot_png: Path,
+    out_png: Path,
+    divider_px: int = 6,
+    divider_rgb: tuple[int, int, int] = (255, 244, 224),
+) -> Path:
+    """Compose a crisp 50/50 horizontal split-screen still (top half + thin warm-white line + bottom half)."""
     from PIL import Image, ImageDraw
+
+    im_t = Image.open(top_png).convert("RGB")
+    im_b = Image.open(bot_png).convert("RGB")
+    W, H = im_t.size
+    if im_b.size != (W, H):
+        im_b = im_b.resize((W, H), Image.Resampling.LANCZOS)
+    half_h = H // 2
+    # Crop centered vertical band of each frame so faces/props sit cleanly in each half
+    crop_t = im_t.crop((0, (H - half_h) // 2, W, (H - half_h) // 2 + half_h))
+    crop_b = im_b.crop((0, (H - half_h) // 2, W, (H - half_h) // 2 + half_h))
+    canvas = Image.new("RGB", (W, H), divider_rgb)
+    canvas.paste(crop_t, (0, 0))
+    canvas.paste(crop_b, (0, H - half_h))
+    d = ImageDraw.Draw(canvas)
+    y0 = half_h - max(2, divider_px // 2)
+    y1 = y0 + max(2, divider_px)
+    d.rectangle((0, y0, W, y1), fill=divider_rgb)
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_png)
+    print(f"[SPLIT] Composed 50/50 still {out_png} from {top_png.name} + {bot_png.name}")
+    return out_png
+
+
+def build_contact_sheet(images_dir: Path, out_png: Path, cols: int = 4, thumb_w: int = 360) -> Path:
+    """Stitch Gate 1 / 2 / 3 / storyboard preview stills into a clean inspection contact sheet."""
+    from PIL import Image, ImageDraw
+
+    # Auto-compose S22_FB_split.png whenever S22_FB_TOP & S22_FB_BOT stills are present
+    top_hits = sorted(images_dir.glob("S22_FB_TOP*.png"))
+    bot_hits = sorted(images_dir.glob("S22_FB_BOT*.png"))
+    if top_hits and bot_hits:
+        build_split_screen_still(top_hits[0], bot_hits[0], images_dir / "S22_FB_split.png")
 
     imgs = sorted(images_dir.glob("*.png"))
     if not imgs:
@@ -182,8 +220,29 @@ def assemble_final_mp4(
     fb = sb.get("flashback_double_exposure", {})
     fb_s = float(fb.get("start", 0.0))
     fb_e = float(fb.get("end", 0.0))
-    fb_op = float(fb.get("opacity", 0.35))
+    fb_op = float(fb.get("opacity", 1.0))
     fb_seg = tmp_dir / f"{fb.get('source_seg', 'S22_FB')}.mp4"
+    if fb.get("mode") == "split_screen_50_50":
+        top_mp4 = tmp_dir / f"{fb.get('top_seg', 'S22_FB_TOP')}.mp4"
+        bot_mp4 = tmp_dir / f"{fb.get('bot_seg', 'S22_FB_BOT')}.mp4"
+        if top_mp4.is_file() and bot_mp4.is_file():
+            hh = config.RES_Y // 2
+            div_px = max(2, int(fb.get("divider_px", 6)))
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-loglevel", "error",
+                    "-i", str(top_mp4), "-i", str(bot_mp4),
+                    "-filter_complex",
+                    f"[0:v]crop=iw:{hh}:0:(ih-{hh})/2[top];"
+                    f"[1:v]crop=iw:{hh}:0:(ih-{hh})/2[bot];"
+                    f"[top][bot]vstack=inputs=2,"
+                    f"drawbox=x=0:y={hh - div_px // 2}:w=iw:h={div_px}:color=#FFF4E0:t=fill[out]",
+                    "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
+                    str(fb_seg),
+                ],
+                check=True,
+            )
+            print(f"[SPLIT] Built 50/50 video {fb_seg}")
     sil_s = float(sb.get("climax_silence_start", 0.0))
     piano_s = float(sb.get("piano_enter_my_turn", sil_s + 10.0))
 
@@ -202,7 +261,13 @@ def assemble_final_mp4(
         fb_idx = idx_next
         idx_next += 1
 
+    print(
+        f"[PRECHECK] font={config.FONT_PATH.name}(exists={config.FONT_PATH.is_file()}) "
+        f"vo={(audio_dir / 'vo_ep01.wav').is_file()} sfx={(audio_dir / 'sfx_bed.wav').is_file()}"
+    )
+
     # Stage 2D overlay cards inside YouTube Shorts Safe Zone (X:10%-82%, Y:15%-52%)
+    # On closeup_*/macro_*/pov_* shots shift to UPPER free corner so cards NEVER cover eyes/faces!
     safe_x0 = int(round(config.RES_X * config.CARD_SAFE_X_RANGE[0]))  # 108
     safe_x1 = int(round(config.RES_X * config.CARD_SAFE_X_RANGE[1]))  # 885
     safe_y0 = int(round(config.RES_Y * config.CARD_SAFE_Y_RANGE[0]))  # 288
@@ -222,14 +287,21 @@ def assemble_final_mp4(
         cpath = cards_dir / cname
         if not cpath.is_file():
             continue
+        stype = str(shot.get("shot_type", "")).lower()
+        is_close = stype.startswith(("closeup", "macro", "pov"))
         # Ensure square sticky notes also get placed cleanly in Safe Zone with soft drop shadow
         im = Image.open(cpath).convert("RGBA")
         if im.size != (config.RES_X, config.RES_Y):
             framed = Image.new("RGBA", (config.RES_X, config.RES_Y), (0, 0, 0, 0))
-            side = min(safe_max_w - 60, safe_max_h - 60, 560)
+            side = min(safe_max_w - 60, safe_max_h - 60, 410 if is_close else 560)
             sq = im.resize((side, side), Image.Resampling.LANCZOS)
-            px = safe_cx - side // 2
-            py = safe_cy - side // 2
+            if is_close:
+                # Upper-right inside Shorts Safe Zone — keeps center face 100% clear!
+                px = safe_x1 - side - 12
+                py = safe_y0 + 16
+            else:
+                px = safe_cx - side // 2
+                py = safe_cy - side // 2
             sh = Image.new("RGBA", framed.size, (0, 0, 0, 0))
             ImageDraw.Draw(sh).rounded_rectangle((px + 10, py + 16, px + side + 10, py + side + 16), radius=18, fill=(0, 0, 0, 140))
             sh = sh.filter(ImageFilter.GaussianBlur(radius=16))

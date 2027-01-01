@@ -506,6 +506,11 @@ def run_tts_pipeline(
         {k: (str(v) if v else "MISSING") for k, v in refs.items()},
         f"| engine={chosen_engine} | sassy_trim_start={config.GIRL_SASSY_TRIM_START}s",
     )
+    print(
+        f"[PRECHECK] F5_hero={bool(refs.get('voice_hero'))} F5_girl={bool(refs.get('voice_girl_sassy') or refs.get('voice_girl_soft'))} "
+        f"bgm_act1={bool(refs.get('bgm_act1'))} bgm_finale={bool(refs.get('bgm_finale'))} "
+        f"font={config.FONT_PATH.name}(exists={config.FONT_PATH.is_file()})"
+    )
 
     items = parse_script(s_path)
     line_ranges: list[dict[str, Any]] = []

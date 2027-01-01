@@ -287,6 +287,89 @@ def _make_sticky_notes(out: Path) -> None:
     im.save(out)
 
 
+def _make_sticky_dinner_7pm(out: Path) -> None:
+    S = 256
+    im = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rectangle((14, 18, S - 10, S - 10), fill=(180, 150, 90, 90))
+    d.rectangle((10, 10, S - 14, S - 14), fill=(255, 240, 128, 255), outline=(218, 192, 82, 255), width=3)
+    # Red pushpin
+    d.ellipse((S // 2 - 10, 20, S // 2 + 10, 40), fill=(232, 82, 88, 255))
+    f_big = _font(32)
+    f_sm = _font(22)
+    d.text((S // 2 - 2, 108), "DINNER", fill=(64, 52, 46, 255), anchor="mm", font=f_big)
+    d.text((S // 2 - 2, 146), "7PM!", fill=(214, 72, 78, 255), anchor="mm", font=f_big)
+    d.text((S // 2 - 2, 198), "STILL SKINNY", fill=(78, 66, 58, 255), anchor="mm", font=f_sm)
+    im.save(out)
+
+
+def _make_fridge_drawings_panel(out: Path) -> None:
+    W, H = 512, 512
+    im = Image.new("RGB", (W, H), (255, 252, 244))
+    d = ImageDraw.Draw(im)
+    # Subtle tape strips at corners
+    for tx, ty in ((24, 12), (W - 96, 12)):
+        d.rectangle((tx, ty, tx + 72, ty + 24), fill=(246, 232, 196))
+    # Hilariously goofy stick-figure grandma wearing a GIANT chef hat
+    cx = 256
+    # Giant puffy chef hat
+    d.ellipse((cx - 88, 42, cx - 12, 118), fill=(255, 255, 255), outline=(44, 40, 42), width=6)
+    d.ellipse((cx - 44, 24, cx + 44, 110), fill=(255, 255, 255), outline=(44, 40, 42), width=6)
+    d.ellipse((cx + 12, 42, cx + 88, 118), fill=(255, 255, 255), outline=(44, 40, 42), width=6)
+    d.rectangle((cx - 56, 98, cx + 56, 142), fill=(255, 255, 255), outline=(44, 40, 42), width=6)
+    # Wobble stick-figure head & happy face
+    d.ellipse((cx - 44, 142, cx + 44, 228), outline=(44, 40, 42), width=7)
+    d.ellipse((cx - 22, 174, cx - 10, 186), fill=(44, 40, 42))
+    d.ellipse((cx + 10, 174, cx + 22, 186), fill=(44, 40, 42))
+    d.arc((cx - 20, 188, cx + 20, 214), start=15, end=165, fill=(44, 40, 42), width=6)
+    # Stick body + waving arms + holding ladle
+    d.line((cx, 228, cx, 336), fill=(44, 40, 42), width=8)
+    d.line((cx, 260, cx - 72, 232), fill=(44, 40, 42), width=8)
+    d.line((cx, 260, cx + 76, 220), fill=(44, 40, 42), width=8)
+    d.line((cx, 336, cx - 44, 406), fill=(44, 40, 42), width=8)
+    d.line((cx, 336, cx + 44, 406), fill=(44, 40, 42), width=8)
+    # Ladle on right arm
+    d.line((cx + 76, 220, cx + 126, 168), fill=(110, 96, 86), width=6)
+    d.ellipse((cx + 114, 152, cx + 148, 182), fill=(185, 192, 200), outline=(44, 40, 42), width=4)
+    # Crooked cute heart
+    d.ellipse((78, 198, 114, 234), fill=(242, 108, 120))
+    d.ellipse((106, 194, 142, 230), fill=(242, 108, 120))
+    d.polygon([(80, 224), (140, 220), (114, 268)], fill=(242, 108, 120))
+    # Bold readable caption for pause frames
+    d.text((cx, 456), "BEST GRANDMA", fill=(224, 74, 82), anchor="mm", font=_font(42))
+    im.save(out)
+
+
+def _make_window_night_rain(out: Path) -> None:
+    W = H = 512
+    im = Image.new("RGB", (W, H), (22, 30, 58))
+    d = ImageDraw.Draw(im)
+    # Deep indigo-blue rainy night sky gradient
+    for y in range(H):
+        t = y / max(1, H - 1)
+        r = int(18 + 26 * (t ** 1.3))
+        g = int(26 + 34 * (t ** 1.2))
+        b = int(58 + 46 * (t ** 1.1))
+        d.line((0, y, W, y), fill=(r, g, b))
+    # Soft pale moon glow through overcast night clouds
+    d.ellipse((340, 62, 434, 156), fill=(216, 228, 250))
+    d.ellipse((110, 128, 290, 174), fill=(36, 48, 82))
+    d.ellipse((270, 180, 445, 222), fill=(32, 44, 78))
+    # Distant silhouette apartment blocks with warm glowing windows
+    for bx, bw, bh in ((0, 75, 118), (72, 68, 156), (138, 86, 108), (220, 74, 168), (292, 92, 134), (382, 72, 154), (450, 70, 112)):
+        d.rectangle((bx, H - bh, bx + bw, H), fill=(16, 22, 44))
+        for wy in range(H - bh + 18, H - 18, 26):
+            for wx in range(bx + 12, bx + bw - 14, 20):
+                if (wx * 3 + wy) % 5 == 0:
+                    d.rectangle((wx, wy, wx + 9, wy + 13), fill=(255, 214, 138))
+    # Diagonal rain streaks across glass
+    for i in range(55):
+        rx = (i * 37) % W
+        ry = (i * 73) % H
+        d.line((rx, ry, rx - 14, ry + 42), fill=(150, 184, 232), width=2)
+    im.save(out)
+
+
 def generate_room_textures() -> dict[str, Path]:
     rd = _rooms_dir()
     makers = {
@@ -295,6 +378,7 @@ def generate_room_textures() -> dict[str, Path]:
         "wall_cream_wainscot.png": _make_wainscot_wall,
         "wall_bedroom_pastel.png": _make_bedroom_wall,
         "window_sky.png": _make_window_sky,
+        "window_night_rain.png": _make_window_night_rain,
         "poster_city.png": _make_poster_city,
         "poster_cat.png": _make_poster_cat,
         "poster_sunset.png": _make_poster_sunset,
@@ -303,6 +387,8 @@ def generate_room_textures() -> dict[str, Path]:
         "plaque_4b.png": _make_plaque_4b,
         "clock_face.png": _make_clock_face,
         "sticky_notes.png": _make_sticky_notes,
+        "sticky_dinner_7pm.png": _make_sticky_dinner_7pm,
+        "fridge_drawings_panel.png": _make_fridge_drawings_panel,
     }
     paths: dict[str, Path] = {}
     for fname, fn in makers.items():

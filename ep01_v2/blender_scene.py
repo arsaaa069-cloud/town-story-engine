@@ -1972,6 +1972,20 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         # Cozy side desk with laptop & potted floor plant
         desk = _make_beveled_box("bed_desk", (0.86, 0.42, 0.04), oak_light, col, bevel=0.008)
         desk.location = (cx + 0.56, wy - 0.24, 0.72)
+        # Act 1 lonely desk props (glass of water + textbook) — hidden in Act 3
+        w_glass = _make_beveled_box("bed_act1_water", (0.068, 0.068, 0.11), make_bsdf_mat("bed_water_m", (0.76, 0.90, 0.98, 0.72), roughness=0.08, alpha=0.72), col, bevel=0.018)
+        w_glass.location = (cx + 0.26, wy - 0.28, 0.795)
+        w_glass.visible_shadow = False
+        tb = _make_beveled_box("bed_act1_book", (0.24, 0.18, 0.032), make_bsdf_mat("bed_tb_m", (0.42, 0.56, 0.76, 1.0), roughness=0.76), col, bevel=0.004)
+        tb.location = (cx + 0.72, wy - 0.28, 0.756)
+        # Act 3 warm shared desk props (two mugs + her yellow sticky note) — hidden in Act 1
+        for mi, (mx, mc) in enumerate(((cx + 0.24, cream_mat), (cx + 0.36, make_bsdf_mat("bed_mug_pink", (0.98, 0.78, 0.82, 1.0), roughness=0.45)))):
+            mg = _make_beveled_box(f"bed_act3_mug_{mi}", (0.075, 0.075, 0.092), mc, col, bevel=0.02)
+            mg.location = (mx, wy - 0.28, 0.786)
+            mg.hide_render = True
+        sn_mat = _make_room_tex_mat("bed_act3_note_mat", "sticky_dinner_7pm.png", (1.0, 0.94, 0.52, 1.0), roughness=0.80, emission_strength=0.14)
+        sn_obj = _make_uv_quad("bed_act3_note", 0.14, 0.14, sn_mat, col, (cx + 0.68, wy - 0.34, 0.755), horizontal=True)
+        sn_obj.hide_render = True
         laptop = _make_beveled_box("bed_laptop", (0.30, 0.22, 0.018), white_mat, col, bevel=0.004)
         laptop.location = (cx + 0.48, wy - 0.22, 0.75)
         lap_scr = _make_beveled_box("bed_lap_scr", (0.30, 0.014, 0.20), make_bsdf_mat("bed_scr", (0.76, 0.88, 1.0, 1.0), emission=(0.70, 0.86, 1.0, 1.0), emission_strength=1.5), col, bevel=0.003)
@@ -2075,6 +2089,13 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         fridge.location = (cx + 0.88, wy - 0.28, 0.89)
         fnotes = _make_room_tex_mat("kit_fnotes", "sticky_notes.png", (0.95, 0.92, 0.85, 1.0), roughness=0.82, emission_strength=0.10)
         _make_uv_quad("kit_fridge_notes", 0.42, 0.36, fnotes, col, (cx + 0.84, wy - 0.56, 1.38))
+        # Hilariously goofy readable drawing on fridge for pause frames (stick figure chef + BEST GRANDMA)
+        fdraw = _make_room_tex_mat("kit_fdraw", "fridge_drawings_panel.png", (0.99, 0.98, 0.94, 1.0), roughness=0.78, emission_strength=0.14)
+        _make_uv_quad("kit_fridge_drawings", 0.30, 0.30, fdraw, col, (cx + 0.84, wy - 0.566, 1.02))
+        # Act 3 Easter egg sticky note (hidden in Acts 1-2, appears in Act 3: S22-S27!)
+        k3_mat = _make_room_tex_mat("kit_act3_note_mat", "sticky_dinner_7pm.png", (1.0, 0.94, 0.52, 1.0), roughness=0.80, emission_strength=0.16)
+        k3_note = _make_uv_quad("kit_act3_note", 0.22, 0.22, k3_mat, col, (cx + 0.66, wy - 0.568, 1.44))
+        k3_note.hide_render = True
 
         # Hanging rail + cute pan/ladle + countertop kettle, toaster, cutting board & fruit bowl
         rail = _make_beveled_box("kit_rail", (0.76, 0.025, 0.025), brass_mat, col, bevel=0.006)
@@ -2383,7 +2404,10 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
     """Gate 4: Render shot segments to Google Drive with checkpointing & RENDER_ONLY_SEGS."""
     sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
     config.SEGS_DIR.mkdir(parents=True, exist_ok=True)
-    for shot in sb["shots"]:
+    all_shots = sb["shots"]
+    done_n = sum(1 for sh in all_shots if (config.SEGS_DIR / sh["id"] / "_DONE").is_file())
+    print(f"[RESUME] {done_n}/{len(all_shots)} shots already rendered on Drive (skipping completed unless --only-segs).")
+    for shot in all_shots:
         sid = shot["id"]
         if only_segs and sid not in only_segs:
             continue
@@ -2396,6 +2420,8 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
 
         chars, props, col_fx = _build_base_scene(shot["location"], manifest)
         n_frames = max(6, int(round(shot["duration"] * config.FPS)))
+        _apply_act_lighting_mood(str(shot.get("lighting_mood", "gate1_warm_bright")))
+        apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=n_frames)
         bpy.context.scene.frame_start = 1
         bpy.context.scene.frame_end = n_frames
         for ckey, ch_obj in chars.items():
@@ -2420,6 +2446,7 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         cam.keyframe_insert("location", frame=1)
         cam.location = p0 + fwd * float(shot.get("push_in_m", 0.0))
         cam.keyframe_insert("location", frame=n_frames)
+        apply_handheld_sway(cam, 1, n_frames, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
         if cam.animation_data and cam.animation_data.action:
             for fc in cam.animation_data.action.fcurves:
                 for kp in fc.keyframe_points:
@@ -2552,6 +2579,17 @@ def _apply_act_lighting_mood(mood: str) -> None:
             fill.data.color = (0.48, 0.62, 0.92)
         if rim and rim.data:
             rim.data.energy = 240.0
+        # Swap bedroom window to rainy indigo night sky so Act 1 never shows daytime clouds!
+        win_obj = bpy.data.objects.get("bed_window_pane")
+        night_png = config.TEXTURES_DIR / "rooms" / "window_night_rain.png"
+        if win_obj is not None and win_obj.data and win_obj.data.materials:
+            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.10, 0.14, 0.28, 1.0), roughness=0.45, emission_strength=1.25)
+            win_obj.data.materials[0] = wm
+            print(f"[NIGHT_WIN] Swapped bed_window_pane -> {night_png.name} (exists={night_png.is_file()})")
+        wg = bpy.data.objects.get("CozyBedWindowGlow")
+        if wg and wg.data:
+            wg.data.energy = 28.0
+            wg.data.color = (0.48, 0.64, 0.98)
     elif mood == "hallway_sconce":
         # Act 2a: warm side sconce in hallway 4B
         if bg:
@@ -2577,6 +2615,72 @@ def _apply_act_lighting_mood(mood: str) -> None:
     # Act 3 ('gate1_warm_bright'): keep exact v1.0-cast-locked bright warm lighting unchanged!
 
 
+def apply_act_easter_eggs(act: int, seg_id: str, props: dict[str, bpy.types.Object], f0: int = 1, f1: int = 12) -> None:
+    """Toggle Act 1 vs Act 3 room Easter eggs & animate S01 descending rope-basket hook."""
+    is_act3 = act >= 3 or seg_id in ("S22", "S22_POV", "S23", "S24", "S25", "S26", "S27")
+    for obj in bpy.data.objects:
+        if obj.name.startswith("bed_act1_"):
+            obj.hide_render = is_act3
+        elif obj.name.startswith("bed_act3_") or obj.name == "kit_act3_note":
+            obj.hide_render = not is_act3
+
+    # S01 visual hook: basket on rope already descending into frame in the first 0.3-0.5s
+    if seg_id == "S01":
+        rb = props.get("rope_basket") or bpy.data.objects.get("rope_basket")
+        if rb is not None:
+            base_loc = rb.location.copy()
+            rb.location = base_loc + Vector((0.0, 0.0, 0.55))
+            rb.keyframe_insert(data_path="location", frame=f0)
+            rb.location = base_loc
+            rb.keyframe_insert(data_path="location", frame=min(f1, f0 + 11))
+            print(f"[HOOK:S01] rope_basket descending over frames {f0}..{min(f1, f0 + 11)}")
+
+
+def apply_handheld_sway(
+    cam_obj: bpy.types.Object,
+    f0: int,
+    f1: int,
+    shot_type: str = "",
+    seg_id: str = "",
+) -> None:
+    """Add gentle organic handheld camera sway (~0.26 deg rot, ~4mm drift).
+
+    Halved on macro_insert; smoothly damped to 0.0 on first frame of S01 & last frame of S27 (seamless Loop).
+    """
+    if cam_obj is None or f1 <= f0:
+        return
+    amp = 0.5 if shot_type == "macro_insert" else 1.0
+    rot_amp = math.radians(0.26) * amp
+    loc_amp = 0.004 * amp
+    base_loc = cam_obj.location.copy()
+    base_rot = cam_obj.rotation_euler.copy()
+    total = max(1, f1 - f0)
+    step = max(1, total // 16)
+    frames = sorted(set(list(range(f0, f1 + 1, step)) + [f0, f1]))
+    for fr in frames:
+        u = (fr - f0) / float(total)
+        # Smoothly damp to 0.0 at S01 start & S27 end for seamless loop seam
+        env = 1.0
+        if seg_id == "S01":
+            env = min(1.0, u / 0.25)
+            env = env * env * (3.0 - 2.0 * env)
+        elif seg_id == "S27":
+            env = min(1.0, (1.0 - u) / 0.25)
+            env = env * env * (3.0 - 2.0 * env)
+        t = fr / float(config.FPS)
+        sx = (math.sin(t * 1.9) * 0.65 + math.sin(t * 4.3 + 1.1) * 0.35) * env
+        sy = (math.sin(t * 1.5 + 2.3) * 0.60 + math.sin(t * 3.7 + 0.4) * 0.40) * env
+        sz = (math.sin(t * 1.2 + 0.8) * 0.70 + math.sin(t * 3.1 + 1.9) * 0.30) * env
+        cam_obj.location = base_loc + Vector((sx * loc_amp, sy * loc_amp * 0.5, sz * loc_amp))
+        cam_obj.rotation_euler = Euler((
+            base_rot.x + sy * rot_amp,
+            base_rot.y + sz * rot_amp * 0.45,
+            base_rot.z + sx * rot_amp,
+        ), "XYZ")
+        cam_obj.keyframe_insert(data_path="location", frame=fr)
+        cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
+
+
 def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = None) -> None:
     """Fast comic-sheet storyboard: 1 static mid-shot still (360x640, 12 samples, EEVEE Next) per shot."""
     sb = json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
@@ -2590,6 +2694,7 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
         chars, props, col_fx = _build_base_scene(loc, manifest)
         setup_render_42(samples=12, res=(360, 640))
         _apply_act_lighting_mood(str(shot.get("lighting_mood", "gate1_warm_bright")))
+        apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=12)
 
         for ckey, ch_obj in chars.items():
             vis = ckey in shot["actors"]
@@ -2605,10 +2710,12 @@ def run_gate_storyboard(manifest: dict[str, Any], only_segs: list[str] | None = 
 
         attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
         bpy.context.scene.frame_set(6)  # clean mid-shot pose
-        create_camera(
+        cam = create_camera(
             shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
             focus_obj=_pick_focus_obj(chars, shot),
         )
+        apply_handheld_sway(cam, 1, 12, shot_type=str(shot.get("shot_type", "")), seg_id=sid)
+        bpy.context.scene.frame_set(6)
         out_p = out_dir / f"{sid}_{loc}.png"
         bpy.context.scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
