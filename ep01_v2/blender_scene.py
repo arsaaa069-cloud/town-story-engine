@@ -55,7 +55,7 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
             break
         except Exception:
             continue
-    scene.view_settings.exposure = 0.34
+    scene.view_settings.exposure = 0.06
     scene.view_settings.gamma = 1.0
 
     # EEVEE Next settings (NO use_bloom in 4.2! Keep skin silky-smooth without grainy GI/shadow noise)
@@ -71,19 +71,19 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
     if hasattr(ee, "shadow_step_count"):
         ee.shadow_step_count = 8
 
-    # Compositor: HueSat (sat=1.20, val=1.06) + warm soft FOG_GLOW (replaces removed eevee.use_bloom)
+    # Compositor: crisp juicy HueSat (sat=1.20, val=1.00) + subtle warm FOG_GLOW (zero milky haze!)
     scene.use_nodes = True
     nt = scene.node_tree
     nt.nodes.clear()
     rl = nt.nodes.new("CompositorNodeRLayers")
     hsv = nt.nodes.new("CompositorNodeHueSat")
     hsv.inputs["Saturation"].default_value = 1.20
-    hsv.inputs["Value"].default_value = 1.06
+    hsv.inputs["Value"].default_value = 1.00
     glare = nt.nodes.new("CompositorNodeGlare")
     glare.glare_type = config.GLARE_TYPE
     glare.quality = "HIGH"
-    glare.threshold = 0.85
-    glare.mix = -0.35
+    glare.threshold = 1.05
+    glare.mix = -0.55
     glare.size = config.GLARE_SIZE
     comp = nt.nodes.new("CompositorNodeComposite")
     nt.links.new(rl.outputs["Image"], hsv.inputs["Image"])
@@ -1018,9 +1018,31 @@ def build_r6_character(
             sx_mat = Matrix.Diagonal((body_sx, 1.0, 1.0, 1.0))
             part_obj.matrix_world = sx_mat @ pmw
         bpy.context.view_layer.update()
-        print(f"[GIRL_BODY_SLIM] scale_x={body_sx:.2f} (torso/arms/legs only; head, Y-depth, Z-height & hair untouched)")
 
-    # Neat procedural cream café/kitchen apron on girl (rigidly locked to slimmed Torso, +5.5mm offset)
+        # Additionally slim ONLY girl's arms (X: -19%, Y: -16%), keeping inner shoulder edges pinned flush to torso!
+        t_mn0, t_mx0 = _mesh_world_bbox([torso])
+        arm_extra_sx, arm_sy = 0.81, 0.84
+        for arm_obj, inner_target_x, is_left in ((l_arm, t_mn0.x, True), (r_arm, t_mx0.x, False)):
+            amn, amx = _mesh_world_bbox([arm_obj])
+            actr = (amn + amx) * 0.5
+            amw = arm_obj.matrix_world
+            amw_i = amw.inverted()
+            # Scale vertices around arm center in world space (preserves bone/pivot origin cleanly!)
+            for v in arm_obj.data.vertices:
+                wp = amw @ v.co
+                wp.x = actr.x + (wp.x - actr.x) * arm_extra_sx
+                wp.y = actr.y + (wp.y - actr.y) * arm_sy
+                v.co = amw_i @ wp
+            arm_obj.data.update()
+            bpy.context.view_layer.update()
+            # Shift arm inward so inner shoulder edge touches torso flush with ZERO gap
+            nmn, nmx = _mesh_world_bbox([arm_obj])
+            dx = (inner_target_x - nmx.x) if is_left else (inner_target_x - nmn.x)
+            arm_obj.location.x += dx
+        bpy.context.view_layer.update()
+        print(f"[GIRL_BODY_SLIM] torso_sx={body_sx:.2f} arm_extra_sx={arm_extra_sx:.2f} arm_sy={arm_sy:.2f} (flush shoulders; head & hair untouched)")
+
+    # Neat procedural cream café/kitchen apron on girl (ONE continuous piece from chest to mid-thigh, +5.5mm offset)
     if char_key == "girl":
         bpy.context.view_layer.update()
         t_mn, t_mx = _mesh_world_bbox([torso])
@@ -1039,20 +1061,26 @@ def build_r6_character(
             _attach_to_bone(o, "Torso")
             return o
 
-        # Bib on chest + delicate top trim bar
-        bib_w = t_sz.x * 0.62
-        bib_h = t_sz.z * 0.48
-        bib_z = t_mn.z + t_sz.z * 0.60
+        # Waist tie belt coordinates computed first so bib tucks cleanly underneath (ZERO pink gap!)
+        belt_z = t_mn.z + t_sz.z * 0.22
+        belt_h = 0.036
+
+        # Continuous bib from chest straight down UNDER the waist belt
+        bib_w = t_sz.x * 0.66
+        bib_top = t_mn.z + t_sz.z * 0.84
+        bib_bot = belt_z - 0.014
+        bib_h = bib_top - bib_bot
+        bib_z = (bib_top + bib_bot) * 0.5
         _ap_box("girl_apron_bib", (bib_w, thick, bib_h), (t_ctr.x, front_y - thick * 0.5, bib_z), apron_mat, bevel=0.004)
-        _ap_box("girl_apron_bib_trim", (bib_w + 0.004, thick + 0.002, 0.012), (t_ctr.x, front_y - thick * 0.6, bib_z + bib_h * 0.5 - 0.006), trim_mat, bevel=0.002)
+        _ap_box("girl_apron_bib_trim", (bib_w + 0.004, thick + 0.002, 0.012), (t_ctr.x, front_y - thick * 0.6, bib_top - 0.006), trim_mat, bevel=0.002)
 
         # Two thin shoulder straps over collar/shoulders
         strap_w = 0.032
         for side in (-1.0, 1.0):
             sx = t_ctr.x + side * (bib_w * 0.5 - strap_w * 0.5)
             # Front strap segment rising from bib top to shoulder
-            f_h = max(0.06, t_mx.z - (bib_z + bib_h * 0.5) + 0.014)
-            _ap_box(f"girl_apron_strap_f_{'L' if side < 0 else 'R'}", (strap_w, thick, f_h), (sx, front_y - thick * 0.5, bib_z + bib_h * 0.5 + f_h * 0.5 - 0.004), apron_mat, bevel=0.002)
+            f_h = max(0.06, t_mx.z - bib_top + 0.014)
+            _ap_box(f"girl_apron_strap_f_{'L' if side < 0 else 'R'}", (strap_w, thick, f_h), (sx, front_y - thick * 0.5, bib_top + f_h * 0.5 - 0.004), apron_mat, bevel=0.002)
             # Top shoulder bridge
             _ap_box(f"girl_apron_strap_t_{'L' if side < 0 else 'R'}", (strap_w, t_sz.y + gap * 2 + thick * 2, 0.012), (sx, t_ctr.y, t_mx.z + 0.007), apron_mat, bevel=0.002)
             # Short back strap down toward waist
@@ -1060,8 +1088,6 @@ def build_r6_character(
             _ap_box(f"girl_apron_strap_b_{'L' if side < 0 else 'R'}", (strap_w, thick, b_h), (sx, back_y + thick * 0.5, t_mx.z - b_h * 0.5 + 0.006), apron_mat, bevel=0.002)
 
         # Waist tie belt wrapping cleanly around torso + cute bow & ties at back
-        belt_z = t_mn.z + t_sz.z * 0.22
-        belt_h = 0.036
         _ap_box("girl_apron_belt", (t_sz.x + gap * 2 + 0.010, t_sz.y + gap * 2 + 0.012, belt_h), (t_ctr.x, t_ctr.y, belt_z), apron_mat, bevel=0.004)
         # Back bow knot + loops + hanging tails
         _ap_box("girl_apron_bow_knot", (0.036, 0.022, 0.030), (t_ctr.x, back_y + 0.016, belt_z), trim_mat, bevel=0.006)
@@ -1082,7 +1108,7 @@ def build_r6_character(
         pk_z = sk_z + 0.018
         _ap_box("girl_apron_pocket", (pk_w, 0.009, pk_h), (t_ctr.x, front_y - thick - 0.006, pk_z), apron_mat, bevel=0.003)
         _ap_box("girl_apron_pocket_trim", (pk_w + 0.003, 0.010, 0.010), (t_ctr.x, front_y - thick - 0.007, pk_z + pk_h * 0.5 - 0.005), trim_mat, bevel=0.002)
-        print(f"[GIRL_APRON] Built & locked to Torso (bib={bib_w:.3f}x{bib_h:.3f}m, skirt_h={sk_h:.3f}m, gap={gap*1000:.1f}mm)")
+        print(f"[GIRL_APRON] Continuous apron locked to Torso (bib={bib_w:.3f}x{bib_h:.3f}m, skirt_h={sk_h:.3f}m, gap={gap*1000:.1f}mm)")
 
     # Clean simple low-top sneakers seated flush on Z=0.00 over bottom of R6 legs
     leg_w = 1.0 * stud_to_m * body_sx
@@ -1263,27 +1289,27 @@ def setup_lighting(
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        # Bright airy sky-cream daylight base so shadows stay pastel, soft & sunny like @tsumazi (NEVER muddy black!)
-        bg.inputs["Color"].default_value = (0.72, 0.78, 0.88, 1.0) if not warm_kitchen else (0.84, 0.80, 0.74, 1.0)
-        bg.inputs["Strength"].default_value = 0.92 if not warm_kitchen else 0.98
+        # Clean airy daylight base lowered ~0.35 EV so whites, wood & pastel colors stay rich & NEVER milky!
+        bg.inputs["Color"].default_value = (0.64, 0.72, 0.86, 1.0) if not warm_kitchen else (0.78, 0.74, 0.68, 1.0)
+        bg.inputs["Strength"].default_value = 0.50 if not warm_kitchen else 0.54
 
     sgn = -1.0 if key_side == "left" else 1.0
-    # Warm sunny golden Key Light from one side (bright daylight / warm window bounce)
+    # Crisp sunny directional golden Key Light for rich volume & soft contact shadows
     kd = bpy.data.lights.new("KeyLight", type="AREA")
-    kd.energy = 205.0 if warm_kitchen else 185.0
-    kd.color = (1.0, 0.88, 0.70)
-    kd.size = 1.85
+    kd.energy = 240.0 if warm_kitchen else 225.0
+    kd.color = (1.0, 0.88, 0.68)
+    kd.size = 1.45
     key = bpy.data.objects.new("KeyLight", kd)
     key.location = ctr + Vector((sgn * 2.0, -1.55, 2.35))
     key_dir = (ctr + Vector((0.0, 0.0, 1.08))) - key.location
     key.rotation_euler = key_dir.to_track_quat("-Z", "Y").to_euler()
     _link_only(key, col)
 
-    # Soft airy sky-peach fill (keeps shadow side bright, clean & pastel)
+    # Gentle cool-sky bounce fill (keeps shadows readable without flattening contrast)
     cd = bpy.data.lights.new("CoolFill", type="AREA")
-    cd.energy = 105.0
-    cd.color = (0.84, 0.86, 0.98)
-    cd.size = 3.2
+    cd.energy = 62.0
+    cd.color = (0.78, 0.84, 0.98)
+    cd.size = 3.0
     if hasattr(cd, "use_shadow"):
         cd.use_shadow = False
     fill = bpy.data.objects.new("CoolFill", cd)
@@ -1869,15 +1895,30 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         (0.82, 0.64, 0.88, 1.0),
     )
 
+    # Re-tint any imported flat grey table slab in bedroom/kitchen foreground to warm light honey-oak wood
+    if location_key in ("bedroom", "kitchen"):
+        warm_tbl_mat = make_bsdf_mat("cozy_warm_table", (0.76, 0.58, 0.39, 1.0), roughness=0.52)
+        for eo in env_objs:
+            if eo.type != "MESH" or not eo.data or not eo.data.vertices:
+                continue
+            pts = [eo.matrix_world @ v.co for v in eo.data.vertices]
+            z0 = min(p.z for p in pts)
+            z1 = max(p.z for p in pts)
+            w = max(p.x for p in pts) - min(p.x for p in pts)
+            # Target foreground table/desk slabs (waist height ~0.45..0.95m)
+            if 0.35 <= z1 <= 1.05 and (z1 - z0) <= 0.85 and 0.45 <= w <= 2.4:
+                eo.data.materials.clear()
+                eo.data.materials.append(warm_tbl_mat)
+
     if location_key == "bedroom":
         cx, wy = 1.41, 1.72
-        # Bright light oak floor + pastel striped wallpaper wall (replaces dark black cabinets!)
-        _make_uv_quad("bed_bright_floor", 3.6, 4.4, floor_mat, col, (cx, 0.25, 0.004), horizontal=True)
+        # Bright light oak floor cleanly above any grey imported floor + pastel striped wallpaper wall
+        _make_uv_quad("bed_bright_floor", 4.6, 5.4, floor_mat, col, (cx, 0.15, 0.010), horizontal=True)
         wall_mat = _make_room_tex_mat("bed_wall_mat", "wall_bedroom_pastel.png", (0.97, 0.92, 0.86, 1.0), roughness=0.88, emission_strength=0.14)
         _make_uv_quad("bed_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
         # Cozy pastel rug under characters
         rug = _make_beveled_box("bed_cozy_rug", (1.75, 1.25, 0.012), make_bsdf_mat("bed_rug_mat", (0.92, 0.84, 0.78, 1.0), roughness=0.94), col, bevel=0.006)
-        rug.location = (cx, 0.55, 0.008)
+        rug.location = (cx, 0.55, 0.016)
 
         # Bright sunlit window with anime sky & curtains on viewer-right side
         win_sky = _make_room_tex_mat("bed_win_sky", "window_sky.png", (0.76, 0.88, 1.0, 1.0), roughness=0.4, emission_strength=1.65)
@@ -2173,10 +2214,31 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
         chars["girl"]["arm"].location = (gx, gy, gz)
         # Natural relaxed Tsumazi stance facing the resolved camera azimuth
         apply_relaxed_pose(chars["hero"], yaw_deg=cam_az_deg + 10.0, torso_twist_deg=-5.0, head_tilt_deg=3.0, head_nod_deg=2.0, arm_spread_deg=7.5, arm_fwd_deg=4.5)
-        apply_relaxed_pose(chars["girl"], yaw_deg=cam_az_deg - 12.0, torso_twist_deg=6.0, head_tilt_deg=-4.5, head_nod_deg=-1.5, arm_spread_deg=9.0, arm_fwd_deg=6.0)
+        apply_relaxed_pose(chars["girl"], yaw_deg=cam_az_deg - 12.0, torso_twist_deg=6.0, head_tilt_deg=-4.5, head_nod_deg=-1.5, arm_spread_deg=4.5, arm_fwd_deg=5.0)
 
         # Compute exact final midpoint target AFTER placement & lock camera via TRACK_TO
         mid_floor = Vector(((hx + gx) * 0.5, (hy + gy) * 0.5, (hz + gz) * 0.5))
+
+        # Guarantee hallway cozy backdrop (oak floor, wainscot, 4B door, sconce, frames) sits
+        # dead-center behind characters EVEN if _check_camera_clearance() rotated the camera!
+        if loc == "hallway":
+            hall_root = bpy.data.objects.new("HallDecorRoot", None)
+            hall_root.location = Vector((0.0, 0.55, 0.0))
+            _link_only(hall_root, col_fx)
+            hall_objs = [o for o in col_fx.objects if o is not hall_root and (o.name.startswith("hall_") or o.name == "CozyHallSconce")]
+            bpy.context.view_layer.update()
+            for o in hall_objs:
+                mw = o.matrix_world.copy()
+                o.parent = hall_root
+                o.matrix_parent_inverse = hall_root.matrix_world.inverted()
+                o.matrix_world = mw
+                if o.name == "hall_bright_floor":
+                    o.location.z = 0.014
+            hall_root.location = Vector((mid_floor.x, mid_floor.y, mid_floor.z))
+            hall_root.rotation_euler = Euler((0.0, 0.0, math.radians(cam_az_deg)), "XYZ")
+            bpy.context.view_layer.update()
+            print(f"[HALLWAY_ALIGN] Aligned {len(hall_objs)} decor objs behind mid_floor rotated cam_az={cam_az_deg:+.1f}deg")
+
         cam_tgt = Vector((mid_floor.x, mid_floor.y, mid_floor.z + 0.92))
         mid_empty = bpy.data.objects.new(f"CamTarget_{loc}", None)
         mid_empty.location = cam_tgt
