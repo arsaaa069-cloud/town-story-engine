@@ -1498,13 +1498,54 @@ POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
 }
 
 
-def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
-    """BEZIER idle breath + clean flush pose + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
+_AURA_FEEL: dict[str, tuple[float, float, float, float]] = {
+    # (speed, damping, anticipation, windup_len) ported from aura_engine/aura/motion.py
+    "snap": (15.0, 0.56, 0.10, 0.17),
+    "soft": (6.5, 0.85, 0.04, 0.25),
+    "heavy": (9.0, 0.60, 0.10, 0.28),
+    "hit": (21.0, 0.55, 0.00, 0.10),
+    "slow": (3.0, 1.00, 0.00, 0.10),
+    "whip": (13.0, 1.00, 0.00, 0.10),
+}
+_AURA_LAG: dict[str, float] = {
+    # Head leads (-0.05s), torso follows (0.00s), arms arrive last (+0.04..+0.06s)
+    "Head": -0.05,
+    "Torso": 0.00,
+    "RightArm": 0.04,
+    "LeftArm": 0.06,
+}
+
+
+def _aura_spring(x: float, w: float, z: float) -> float:
+    if x <= 0.0:
+        return 0.0
+    if z >= 1.0:
+        return 1.0 - math.exp(-w * x) * (1.0 + w * x)
+    d = w * math.sqrt(max(1e-6, 1.0 - z * z))
+    return 1.0 - math.exp(-z * w * x) * (math.cos(d * x) + z * w / d * math.sin(d * x))
+
+
+def _aura_go(x: float, feel: str = "snap", firm: bool = False) -> float:
+    """0 before move -> anticipation -> fast snap -> slight overshoot -> settle at 1."""
+    w, z, back, ln = _AURA_FEEL.get(feel, _AURA_FEEL["snap"])
+    if x <= 0.0:
+        if firm or x < -ln or not back:
+            return 0.0
+        return -back * math.sin(math.pi * 0.5 * (1.0 + x / ln)) ** 2
+    q = _aura_spring(x, w * (0.8 if firm else 1.0), 1.0 if firm else z)
+    return q if (firm or not back) else (q - back * math.exp(-x * 26.0))
+
+
+def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any], seg_id: str = "") -> None:
+    """aura_engine spring physics + joint LAG (head -0.05s -> torso 0 -> arms +0.04..+0.06s) + living reactions."""
     arm = char["arm"]
+    ckey = str(char.get("key", ""))
     arm.location = Vector(spec["pos"])
     # FacePlate/R6 head faces local -Y, matching approved Gate 1 apply_relaxed_pose(yaw_deg=0 -> faces -Y camera)
     arm.rotation_euler = Euler((0.0, 0.0, math.radians(float(spec["yaw_deg"]))), "XYZ")
-    set_face_image(char, spec.get("emotion", "neutral"))
+    emo = str(spec.get("emotion", "neutral"))
+    prev_emo = str(spec.get("prev_emotion", emo))
+    set_face_image(char, emo)
     for td in char["tears"]:
         td.hide_render = not bool(spec.get("tears", False))
 
@@ -1526,49 +1567,33 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     head_pb.rotation_mode = "XYZ"
     torso_pb.rotation_mode = "XYZ"
 
-    # Lag order: pupils (+0) -> head (+5) -> shoulders (+10), plus continuous living breathing & head turns
-    f_head = min(f1, f0 + 5)
-    f_sh = min(f1, f0 + 10)
-    head_tilt = math.radians(float(spec.get("look_dx", 0.0)) * 9.0)
-    head_nod = math.radians(float(spec.get("look_dy", 0.0)) * 11.0)
+    # Story-driven readable head/torso targets (10-18 deg turns visible on a phone screen!)
+    emo_changed = prev_emo != emo
+    head_yaw_tgt = math.radians(float(spec.get("look_dx", 0.0)) * 14.0)
+    head_pitch_tgt = math.radians(float(spec.get("look_dy", 0.0)) * 12.0)
+    feel = "soft" if emo in ("sad", "blush") else "snap"
+    if seg_id == "S01" and ckey == "hero":
+        # Glance sharply up toward the rainy window / descending basket
+        head_yaw_tgt += math.radians(15.0)
+        head_pitch_tgt += math.radians(-11.0)
+        feel = "snap"
+    elif seg_id == "S13":
+        # Turn toward each other at door 4B
+        head_yaw_tgt += math.radians(12.0 if ckey == "hero" else -12.0)
+        feel = "snap"
+    elif emo_changed:
+        # Synchronized nod/tilt on emotion change
+        head_pitch_tgt += math.radians(6.5 if emo in ("happy", "smug") else (-5.5 if emo in ("shock", "surprised") else 4.0))
+
     h_base = tuple(math.radians(v) for v in pose_def["Head"])
     t_base = tuple(math.radians(v) for v in pose_def["Torso"])
     base_loc = Vector(spec["pos"])
-    phase = 0.0 if char["key"] == "hero" else 1.7
+    phase = 0.0 if ckey == "hero" else 1.7
+    t_move = 0.14  # start spring transition slightly after cut so anticipation reads cleanly
 
     total_f = max(1, f1 - f0)
-    breath_step = max(2, min(8, total_f // 10))
-    breath_frames = sorted(set(list(range(f0, f1 + 1, breath_step)) + [f0, f_head, f_sh, f1]))
-    for fr in breath_frames:
-        t_sec = (fr - f0) / float(config.FPS)
-        breath = math.sin(t_sec * 1.95 + phase)
-        sway = math.sin(t_sec * 1.15 + phase * 0.7)
-        lag_u = min(1.0, max(0.0, (fr - f0) / float(max(1, f_head - f0))))
-        lag_u = lag_u * lag_u * (3.0 - 2.0 * lag_u)
-        sh_u = min(1.0, max(0.0, (fr - f0) / float(max(1, f_sh - f0))))
-        sh_u = sh_u * sh_u * (3.0 - 2.0 * sh_u)
-
-        # Subtle living head drift (1.5-3.2 deg)
-        h_yaw_d = math.radians(2.4) * sway
-        h_pitch_d = math.radians(1.6) * breath
-        h_roll_d = math.radians(1.3) * math.sin(t_sec * 0.85 + phase + 0.6)
-        head_pb.rotation_euler = (
-            h_base[0] + head_nod * lag_u + h_pitch_d,
-            h_base[1] + h_roll_d,
-            h_base[2] + head_tilt * lag_u + h_yaw_d,
-        )
-        head_pb.keyframe_insert("rotation_euler", frame=fr)
-
-        # Gentle torso breath + subtle vertical chest rise
-        torso_pb.rotation_euler = (
-            t_base[0] + math.radians(1.2) * (0.5 + 0.5 * breath) + math.radians(0.8) * sh_u,
-            t_base[1] + math.radians(0.6) * sway,
-            t_base[2] + head_tilt * 0.30 * sh_u + math.radians(1.1) * sway,
-        )
-        torso_pb.keyframe_insert("rotation_euler", frame=fr)
-
-        arm.location = base_loc + Vector((0.0, 0.0, 0.008 * (0.5 + 0.5 * breath)))
-        arm.keyframe_insert("location", frame=fr)
+    breath_step = max(2, min(5, total_f // 16))
+    breath_frames = sorted(set(list(range(f0, f1 + 1, breath_step)) + [f0, min(f1, f0 + 4), min(f1, f0 + 8), min(f1, f0 + 14), f1]))
 
     # Remove stale DAMPED_TRACK hold constraints before setting pose
     for bn in ("RightArm", "LeftArm"):
@@ -1578,26 +1603,66 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
                 if c.name == "ep01_hold_track":
                     pb.constraints.remove(c)
 
-    # For hold poses, zero out LeftArm/RightArm (DAMPED_TRACK in attach_hand_props drives them cleanly!)
     is_hold_pose = pose_name in ("hold_cake_and_bag", "hold_ramen_cup", "sit_eat_table")
-    for bn in ("RightArm", "LeftArm"):
-        pb = arm.pose.bones.get(bn)
-        if pb is not None and bn in pose_def:
-            pb.rotation_mode = "XYZ"
-            if is_hold_pose:
+
+    for fr in breath_frames:
+        t_sec = (fr - f0) / float(config.FPS)
+        breath = math.sin(t_sec * 2.05 + phase)
+        sway = math.sin(t_sec * 1.18 + phase * 0.7)
+
+        # Joint LAG: head leads (-0.05s) -> torso (0.00s) -> arms (+0.04..+0.06s)
+        g_head = _aura_go(t_sec - t_move - _AURA_LAG["Head"], feel)
+        g_torso = _aura_go(t_sec - t_move - _AURA_LAG["Torso"], feel)
+
+        # Living head turn + subtle organic drift
+        h_yaw_d = math.radians(3.4) * sway
+        h_pitch_d = math.radians(2.1) * breath
+        h_roll_d = math.radians(1.8) * math.sin(t_sec * 0.92 + phase + 0.6)
+        head_pb.rotation_euler = (
+            h_base[0] + head_pitch_tgt * g_head + h_pitch_d,
+            h_base[1] + h_roll_d + head_yaw_tgt * 0.12 * g_head,
+            h_base[2] + head_yaw_tgt * g_head + h_yaw_d,
+        )
+        head_pb.keyframe_insert("rotation_euler", frame=fr)
+
+        # Readable torso breath + weight shift
+        torso_pb.rotation_euler = (
+            t_base[0] + math.radians(2.2) * (0.5 + 0.5 * breath) + math.radians(1.6) * g_torso,
+            t_base[1] + math.radians(1.6) * sway,
+            t_base[2] + head_yaw_tgt * 0.34 * g_torso + math.radians(2.0) * sway,
+        )
+        torso_pb.keyframe_insert("rotation_euler", frame=fr)
+
+        # Subtle vertical breathing + gentle side-to-side weight shift
+        arm.location = base_loc + Vector((0.012 * sway, 0.0, 0.014 * (0.5 + 0.5 * breath)))
+        arm.keyframe_insert("location", frame=fr)
+
+        # Delayed arm follow-through on non-hold poses (hold poses stay clean for prop grips!)
+        if not is_hold_pose:
+            for bn in ("RightArm", "LeftArm"):
+                pb = arm.pose.bones.get(bn)
+                if pb is not None and bn in pose_def:
+                    pb.rotation_mode = "XYZ"
+                    a_base = tuple(math.radians(v) for v in pose_def[bn])
+                    g_arm = _aura_go(t_sec - t_move - _AURA_LAG[bn], feel)
+                    sgn = 1.0 if bn == "RightArm" else -1.0
+                    pb.rotation_euler = (
+                        a_base[0] + math.radians(4.5) * g_arm + math.radians(2.2) * math.sin(t_sec * 1.65 + phase + sgn * 0.4),
+                        a_base[1] + math.radians(1.8 * sgn) * (0.5 + 0.5 * breath),
+                        a_base[2],
+                    )
+                    pb.keyframe_insert("rotation_euler", frame=fr)
+
+    if is_hold_pose:
+        for bn in ("RightArm", "LeftArm"):
+            pb = arm.pose.bones.get(bn)
+            if pb is not None:
+                pb.rotation_mode = "XYZ"
                 pb.rotation_euler = (0.0, 0.0, 0.0)
-                if char["key"] == "girl":
+                if ckey == "girl":
                     for c in list(pb.constraints):
                         pb.constraints.remove(c)
                     pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
-            else:
-                a_base = tuple(math.radians(v) for v in pose_def[bn])
-                pb.rotation_euler = a_base
-                pb.keyframe_insert("rotation_euler", frame=f0)
-                pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
-                pb.keyframe_insert("rotation_euler", frame=f_sh)
-                pb.rotation_euler = a_base
-                pb.keyframe_insert("rotation_euler", frame=f1)
 
     if arm.animation_data and arm.animation_data.action:
         for fc in arm.animation_data.action.fcurves:
@@ -2060,6 +2125,15 @@ def attach_hand_props(
         chars["hero"]["attach_to_bone"](bag, "Torso")
         temp_objs.extend([bag, gr1, gr2])
         _attach_arm_damped_track("hero", cake_box, half_w_x=0.24, y_off=0.0, z_off=-0.02)
+        # Slightly lower hero's LeftArm in S13 so the sleeve doesn't stick out like a stiff vertical board
+        h_arm_o = chars["hero"]["arm"]
+        l_pb = h_arm_o.pose.bones.get("LeftArm")
+        l_con = l_pb.constraints.get("ep01_hold_track") if l_pb is not None else None
+        if l_con is not None:
+            l_con.influence = 0.42
+            if l_con.target is not None:
+                l_con.target.location = l_con.target.location + Vector((0.0, 0.0, -0.075))
+            bpy.context.view_layer.update()
         print(f"[PROP_POS:hero:cake_and_bag] cake=({c_pos.x:.2f},{c_pos.y:.2f},{c_pos.z:.2f}) bag=({b_pos.x:.2f},{b_pos.y:.2f},{b_pos.z:.2f})", flush=True)
 
     # 3) Hero holds warm ceramic bowl of rice & curry visibly in front of chest (S22_FB_BOT)
@@ -2937,7 +3011,7 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
             for c in ch_obj["arm"].children_recursive:
                 c.hide_render = not vis
             if vis:
-                keyframe_acting(ch_obj, 1, n_frames, shot["actors"][ckey])
+                keyframe_acting(ch_obj, 1, n_frames, shot["actors"][ckey], seg_id=sid)
 
         attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
         register_lipsync_handler(chars, shot)
@@ -3283,6 +3357,20 @@ def apply_handheld_sway(
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
 
 
+_AURA_SHAKES_CACHE: dict[str, Any] | None = None
+
+
+def _load_aura_shakes() -> dict[str, Any]:
+    global _AURA_SHAKES_CACHE
+    if _AURA_SHAKES_CACHE is None:
+        sp = config.REPO_ROOT / "aura_engine" / "aura" / "shakes.json"
+        try:
+            _AURA_SHAKES_CACHE = json.loads(sp.read_text(encoding="utf-8")) if sp.is_file() else {}
+        except Exception:
+            _AURA_SHAKES_CACHE = {}
+    return _AURA_SHAKES_CACHE
+
+
 def animate_cinematic_camera(
     cam_obj: bpy.types.Object,
     p0: Vector,
@@ -3294,104 +3382,149 @@ def animate_cinematic_camera(
     shot_idx: int = 0,
     base_push_in: float = 0.0,
 ) -> None:
-    """Tsumazi-style living camera:
-    - Alternating push-in (8-12%) or lateral parallax truck/orbit (0.18-0.30m)
-    - Energetic ease-out fly-in over the first 10-12 frames
-    - Organic handheld drift (+-0.018m X/Z, +-0.35 deg roll)
-    - 4-6 frame impact micro-shake on S01, door 4B (S11/S12), and fridge reveal (S18/S19)
-    - Calm slow 6% push-in on macro_insert / pov_* so text stays razor sharp
+    """aura_engine-powered cinema camera for ep01_v2:
+    - Real recorded camera shake tracks from aura_engine/aura/shakes.json
+    - Fast whip / cubic ease-out fly-in during the first 6-8 frames
+    - Alternating confident push/pull (18-25% dist) and arc/slide parallax (15-22 deg orbit)
+    - Subtle 3/4 / light over-shoulder angle (removes flat passport framing, keeps FACING_CHECK PASS)
+    - Short FOV punch zoom-hit + decaying tremor on key beats (S01, S11/S12, S18/S19, S22/S22_FB)
+    - Calm gentle push-in on macro_insert / pov_* so text stays razor sharp
     """
     if cam_obj is None or f1 <= f0:
         return
     st = (shot_type or "").lower()
     is_macro = st == "macro_insert" or st.startswith("pov_")
-    vec_to_tgt = tgt - p0
-    dist = max(0.35, vec_to_tgt.length)
-    fwd = vec_to_tgt.normalized()
-    right = fwd.cross(Vector((0.0, 0.0, 1.0)))
-    right = right.normalized() if right.length > 1e-5 else Vector((1.0, 0.0, 0.0))
+    vec_from_tgt = p0 - tgt
+    dist = max(0.45, vec_from_tgt.length)
+    base_lens = float(cam_obj.data.lens) if cam_obj.data else 38.0
 
+    # Pick real shake profile & strength from aura_engine/aura/shakes.json
+    shakes = _load_aura_shakes()
     if is_macro:
-        move_mode = "macro_push"
-        push_dist = max(float(base_push_in), dist * 0.06)
-        truck_dist = 0.0
-        drift_loc = 0.002
-        drift_roll_deg = 0.06
-    elif shot_idx % 2 == 0:
-        move_mode = "push_in"
-        push_dist = max(float(base_push_in), dist * 0.10)
-        truck_dist = (0.06 if (shot_idx // 2) % 2 == 0 else -0.06)
-        drift_loc = 0.018
-        drift_roll_deg = 0.35
+        shake_key, shake_gain = "close", 0.10
+    elif seg_id in ("S18", "S19"):
+        shake_key, shake_gain = "stand", 0.65
+    elif seg_id in ("S11", "S12"):
+        shake_key, shake_gain = "walk", 0.55
     else:
-        move_mode = "parallax_truck"
-        push_dist = max(float(base_push_in), dist * 0.05)
-        truck_dist = 0.22 if (shot_idx // 2) % 2 == 0 else -0.22
-        drift_loc = 0.018
-        drift_roll_deg = 0.35
+        shake_key, shake_gain = ("close", 0.48) if (shot_idx % 2 == 0) else ("stand", 0.45)
+    R = shakes.get(shake_key)
 
-    impact_start = None
+    # Subtle 3/4 horizontal offset so shots avoid flat "passport" head-on angles
+    # (kept gentle at +-11..14 deg so FACING_CHECK stays PASS and shoulders never block!)
+    if is_macro:
+        yaw_bias = 0.0
+        arc_deg = 0.0
+        push_frac = 0.07
+        move_mode = "macro_push"
+    elif shot_idx % 3 == 0:
+        move_mode = "push_in"
+        yaw_bias = math.radians(11.0 if (shot_idx % 2 == 0) else -11.0)
+        arc_deg = 7.0 if (shot_idx % 2 == 0) else -7.0
+        push_frac = 0.22
+    elif shot_idx % 3 == 1:
+        move_mode = "circle_parallax"
+        yaw_bias = math.radians(-12.0 if (shot_idx // 3) % 2 == 0 else 12.0)
+        arc_deg = 18.0 if (shot_idx // 3) % 2 == 0 else -18.0
+        push_frac = 0.10
+    else:
+        move_mode = "pull_reveal"
+        yaw_bias = math.radians(10.0 if (shot_idx // 3) % 2 == 0 else -10.0)
+        arc_deg = -15.0 if (shot_idx // 3) % 2 == 0 else 15.0
+        push_frac = -0.19
+
+    # Keep S22_FB split halves crisp & well-framed inside 50/50 crop
+    if seg_id in ("S22_FB_TOP", "S22_FB_BOT"):
+        yaw_bias *= 0.6
+        arc_deg *= 0.55
+        push_frac = 0.14 if seg_id == "S22_FB_TOP" else -0.12
+
+    # Key-beat punch (short FOV zoom-hit + decaying tremor from aura/film.py)
+    punch_frames: list[tuple[int, float]] = []
     if seg_id == "S01":
-        impact_start = f0 + 4
-    elif seg_id in ("S11", "S12", "S18", "S19"):
-        impact_start = f0 + 2
+        punch_frames = [(f0 + 4, 0.85)]
+    elif seg_id in ("S11", "S12"):
+        punch_frames = [(f0 + 2, 0.70)]
+    elif seg_id in ("S18", "S19"):
+        punch_frames = [(f0 + 2, 1.00)]
+    elif seg_id in ("S22", "S22_FB_BOT"):
+        punch_frames = [(f0 + 3, 0.65)]
 
     total = max(1, f1 - f0)
-    step = max(2, total // 20)
+    step = max(2, total // 22)
     frames_set = set(range(f0, f1 + 1, step))
-    frames_set.update(range(f0, min(f1, f0 + 12) + 1, 2))
-    if impact_start is not None:
-        frames_set.update(range(impact_start, min(f1, impact_start + 6) + 1))
+    frames_set.update(range(f0, min(f1, f0 + 9) + 1))  # dense crisp whip/ease-out entry (6-8 frames)
+    for pf, _ in punch_frames:
+        frames_set.update(range(pf, min(f1, pf + 7) + 1))
     frames_set.update((f0, f1))
     frames = sorted(frames_set)
 
+    # Rotate horizontal vector from tgt for base 3/4 framing
+    base_rel_xy = Vector((vec_from_tgt.x, vec_from_tgt.y, 0.0))
+    base_rel_z = vec_from_tgt.z
+    base_r = max(0.30, base_rel_xy.length)
+    base_ang = math.atan2(base_rel_xy.y, base_rel_xy.x)
+
     for fr in frames:
         u = (fr - f0) / float(total)
-        # Energetic ease-out fly-in over the first ~10-12 frames blended with smooth progression
-        eased = 1.0 - (1.0 - u) ** 2.15
-        # Smooth loop damping only on very start of S01 and very end of S27
+        q = (fr - f0) / float(config.FPS)
+        # Fast whip / cubic ease-out fly-in over the first 6-8 frames blended with smooth ride
+        entry_u = min(1.0, (fr - f0) / 7.0)
+        entry_ease = 1.0 - (1.0 - entry_u) ** 3.0
+        ride_ease = 0.28 * entry_ease + 0.72 * (1.0 - (1.0 - u) ** 2.35)
+
+        # Seamless loop damping on S01 start and S27 end
         loop_env = 1.0
         if seg_id == "S01":
-            lu = min(1.0, u / 0.18)
+            lu = min(1.0, u / 0.16)
             loop_env = lu * lu * (3.0 - 2.0 * lu)
         elif seg_id == "S27":
             lu = min(1.0, (1.0 - u) / 0.22)
             loop_env = lu * lu * (3.0 - 2.0 * lu)
 
-        t = fr / float(config.FPS)
-        sx = (math.sin(t * 1.73 + shot_idx) * 0.62 + math.sin(t * 3.91 + 0.8) * 0.38) * loop_env
-        sz = (math.sin(t * 1.37 + 1.9 + shot_idx) * 0.68 + math.sin(t * 3.17 + 0.3) * 0.32) * loop_env
-        sr = (math.sin(t * 1.11 + 2.4 + shot_idx) * 0.70 + math.sin(t * 2.83 + 1.1) * 0.30) * loop_env
+        # Orbital arc + push/pull distance
+        cur_ang = base_ang + yaw_bias + math.radians(arc_deg) * ride_ease
+        cur_push = push_frac * dist * ride_ease + float(base_push_in) * (ride_ease if push_frac >= 0 else 0.0)
+        cur_r = max(0.45, base_r - cur_push)
+        cam_pos = tgt + Vector((math.cos(cur_ang) * cur_r, math.sin(cur_ang) * cur_r, base_rel_z))
+        look_tgt = tgt.copy()
 
-        shake_x = 0.0
-        shake_z = 0.0
-        shake_r = 0.0
-        if impact_start is not None and impact_start <= fr <= impact_start + 5:
-            k = fr - impact_start
-            decay = (1.0 - k / 6.0) ** 1.4
-            sgn = 1.0 if k % 2 == 0 else -1.0
-            shake_x = sgn * 0.015 * decay
-            shake_z = -sgn * 0.012 * decay
-            shake_r = math.radians(0.42 * sgn * decay)
+        # Real shake track from aura_engine/aura/shakes.json
+        fwd = (look_tgt - cam_pos).normalized()
+        right = fwd.cross(Vector((0.0, 0.0, 1.0)))
+        right = right.normalized() if right.length > 1e-5 else Vector((1.0, 0.0, 0.0))
+        roll_rad = 0.0
+        if R and len(R) >= 6:
+            idx_s = (fr + 37 * shot_idx) % len(R[0])
+            v = [float(R[k][idx_s]) * shake_gain * loop_env for k in range(6)]
+            cam_pos = cam_pos + right * (v[0] * 0.55) + Vector((0.0, 0.0, v[1] * 0.55))
+            look_tgt = look_tgt + right * (-v[4] * cur_r * 0.22) + Vector((0.0, 0.0, v[3] * cur_r * 0.22))
+            roll_rad += v[5] * 0.65
 
-        cam_pos = (
-            p0
-            + fwd * (push_dist * eased)
-            + right * (truck_dist * eased + sx * drift_loc + shake_x)
-            + Vector((0.0, 0.0, sz * drift_loc + shake_z))
-        )
-        look_tgt = tgt + right * (sx * drift_loc * 0.35) + Vector((0.0, 0.0, sz * drift_loc * 0.35))
+        # Punch zoom-hit + decaying tremor (aura/film.py)
+        hit = sum(g * math.exp(-((fr - pf) / float(config.FPS)) * 7.5) for pf, g in punch_frames if fr >= pf)
+        if hit > 1e-4:
+            roll_rad += math.radians(1.1 * hit * math.sin(q * 47.0))
+            look_tgt = look_tgt + right * (cur_r * 0.014 * hit * math.sin(q * 51.0)) + Vector((0.0, 0.0, cur_r * 0.012 * hit * math.sin(q * 60.0 + 1.0)))
+
         base_rot = (look_tgt - cam_pos).to_track_quat("-Z", "Y").to_euler("XYZ")
         cam_obj.location = cam_pos
-        cam_obj.rotation_euler = Euler((base_rot.x, base_rot.y + math.radians(drift_roll_deg) * sr + shake_r, base_rot.z), "XYZ")
+        cam_obj.rotation_euler = Euler((base_rot.x, base_rot.y + roll_rad, base_rot.z), "XYZ")
         cam_obj.keyframe_insert(data_path="location", frame=fr)
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
+        if cam_obj.data:
+            cam_obj.data.lens = base_lens * (1.0 + 0.10 * hit)
+            cam_obj.data.keyframe_insert(data_path="lens", frame=fr)
 
     if cam_obj.animation_data and cam_obj.animation_data.action:
         for fc in cam_obj.animation_data.action.fcurves:
             for kp in fc.keyframe_points:
                 kp.interpolation = "BEZIER"
-    print(f"[CAM_DYN] {seg_id} mode={move_mode} push={push_dist:.2f}m truck={truck_dist:+.2f}m impact={impact_start}", flush=True)
+    print(
+        f"[CAM_DYN] {seg_id} mode={move_mode} shake={shake_key}({len(R[0]) if R else 0}) "
+        f"yaw_bias={math.degrees(yaw_bias):+.1f} arc={arc_deg:+.1f} push={push_frac:+.2f} punches={len(punch_frames)}",
+        flush=True,
+    )
 
 
 def spawn_atmospheric_particles(

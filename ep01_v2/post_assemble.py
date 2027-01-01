@@ -64,15 +64,17 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Word,Montserrat Black,92,&H00FFFFFF&,&H00FFFFFF&,&H00000000&,&H80000000&,1,0,0,0,100,100,1,0,1,7,3,5,40,40,40,1
-Style: Watermark,Montserrat Black,28,&HA6FFFFFF&,&HA6FFFFFF&,&H80000000&,&H00000000&,0,0,0,0,100,100,2,0,1,2,0,5,40,40,40,1
+Style: Watermark,Montserrat Black,28,&HA6FFFFFF&,&HA6FFFFFF&,&H80000000&,&H00000000&,0,0,0,0,100,100,2,0,1,2,0,3,40,40,40,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header.rstrip()]
-    # Tiny translucent watermark just below subtitles
+    # Tiny translucent watermark in bottom-right corner with safe padding (clear of split-screen hero neck)
+    wm_x_br = w_res - 56
+    wm_y_br = h_res - 96
     lines.append(
-        f"Dialogue: 0,{_fmt_ass_time(0.0)},{_fmt_ass_time(end_all)},Watermark,,0,0,0,,{{\\pos({sub_x},{wm_y})}}{wm_text}"
+        f"Dialogue: 0,{_fmt_ass_time(0.0)},{_fmt_ass_time(end_all)},Watermark,,0,0,0,,{{\\an3\\pos({wm_x_br},{wm_y_br})}}{wm_text}"
     )
 
     raw_words = list(timings.get("words", []))
