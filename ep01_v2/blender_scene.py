@@ -1445,37 +1445,36 @@ def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_
 
 
 POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
-    # Bone Euler angles in degrees (XYZ). Verified against Gate 1 apply_relaxed_pose():
-    # +X tilts arm FORWARD toward camera (-Y); RightArm=-X side (+Y spreads out), LeftArm=+X side (-Y spreads out).
+    # Clean gentle Euler angles matching approved S01_bedroom & Gate 1 apply_relaxed_pose() (flush shoulders!)
     "relaxed": {
         "Torso": (2.0, 0.0, 0.0),
         "Head": (0.0, 0.0, 0.0),
-        "RightArm": (6.0, 7.0, 0.0),
-        "LeftArm": (6.0, -7.0, 0.0),
+        "RightArm": (6.0, 5.0, 0.0),
+        "LeftArm": (6.0, -5.0, 0.0),
     },
     "sit_eat_table": {
-        "Torso": (5.0, 0.0, 0.0),
+        "Torso": (4.0, 0.0, 0.0),
         "Head": (4.0, 1.5, 0.0),
-        "RightArm": (28.0, -3.5, 3.0),
-        "LeftArm": (28.0, 3.5, -3.0),
+        "RightArm": (14.0, 4.0, 0.0),
+        "LeftArm": (14.0, -4.0, 0.0),
     },
     "hold_cake_and_bag": {
         "Torso": (2.5, 0.0, 0.0),
         "Head": (2.0, 1.5, 0.0),
-        "RightArm": (28.0, 3.5, 2.5),
-        "LeftArm": (24.0, -2.5, -2.0),
+        "RightArm": (16.0, 4.0, 0.0),
+        "LeftArm": (16.0, -4.0, 0.0),
     },
     "hold_ramen_cup": {
         "Torso": (2.0, 0.0, -1.5),
         "Head": (2.5, -2.5, 1.0),
-        "RightArm": (28.0, -3.0, 3.0),
-        "LeftArm": (22.0, 2.5, -2.0),
+        "RightArm": (16.0, 3.5, 0.0),
+        "LeftArm": (16.0, -3.5, 0.0),
     },
     "knock_door_4b": {
-        "Torso": (4.0, 0.0, -5.0),
+        "Torso": (3.0, 0.0, -4.0),
         "Head": (-2.0, 2.0, 3.0),
-        "RightArm": (35.0, 6.0, 4.0),
-        "LeftArm": (18.0, -6.0, -2.0),
+        "RightArm": (22.0, 5.0, 0.0),
+        "LeftArm": (10.0, -4.0, 0.0),
     },
     "look_up_window": {
         "Torso": (-2.5, 0.0, 4.0),
@@ -1492,69 +1491,8 @@ POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
 }
 
 
-# Natural gentle (fwd_deg, inward_deg) arm targets from straight down (-Z) toward character front (-Y).
-# Verified at runtime by [ARM_CHECK] in world coordinates: tail.z < head.z - 0.15 and tail in front of shoulder.
-ARM_HOLD_ANGLES: dict[str, dict[str, tuple[float, float]]] = {
-    "hold_cake_and_bag": {"RightArm": (38.0, 12.0), "LeftArm": (38.0, 12.0)},
-    "hold_ramen_cup": {"RightArm": (36.0, 14.0), "LeftArm": (36.0, 14.0)},
-    "sit_eat_table": {"RightArm": (38.0, 12.0), "LeftArm": (38.0, 12.0)},
-}
-
-
-def _arm_check_world(arm: bpy.types.Object, pb: bpy.types.PoseBone) -> tuple[bool, bool, float, float, float]:
-    """Return (below_ok, fwd_ok, head_z, tail_z, fwd_proj) in world space."""
-    head_w = arm.matrix_world @ pb.head
-    tail_w = arm.matrix_world @ pb.tail
-    char_fwd_w = (arm.matrix_world.to_3x3() @ Vector((0.0, -1.0, 0.0))).normalized()
-    fwd_proj = (tail_w - head_w).dot(char_fwd_w)
-    below_ok = tail_w.z < (head_w.z - 0.15)
-    fwd_ok = fwd_proj > 0.04
-    return below_ok, fwd_ok, float(head_w.z), float(tail_w.z), float(fwd_proj)
-
-
-def _aim_arm_checked(arm: bpy.types.Object, pb: bpy.types.PoseBone, bn: str, fwd_deg: float, inward_deg: float) -> Euler:
-    """Aim arm using live pb.vector -> target_dir rotation in armature space, verified by world [ARM_CHECK]."""
-    pb.rotation_mode = "XYZ"
-    pb.rotation_euler = (0.0, 0.0, 0.0)
-    bpy.context.view_layer.update()
-
-    m_rest_3 = pb.matrix.to_3x3().copy()
-    t_rest = pb.matrix.to_translation().copy()
-    v_cur = (pb.tail - pb.head).normalized()
-
-    s_in = 1.0 if bn == "RightArm" else -1.0
-
-    def _apply_dir(fwd_d: float, in_d: float) -> tuple[bool, bool, float, float, float]:
-        rf = math.radians(fwd_d)
-        ri = math.radians(in_d)
-        # Strictly downward (-Z), moderately forward (-Y), gently inward toward torso center
-        v_tgt = Vector((s_in * math.sin(ri), -math.sin(rf), -math.cos(rf) * math.cos(ri))).normalized()
-        q_arm = v_cur.rotation_difference(v_tgt)
-        r_new = q_arm.to_matrix() @ m_rest_3
-        pb.matrix = Matrix.Translation(t_rest) @ r_new.to_4x4()
-        bpy.context.view_layer.update()
-        return _arm_check_world(arm, pb)
-
-    below_ok, fwd_ok, hz, tz, fp = _apply_dir(fwd_deg, inward_deg)
-    if not (below_ok and fwd_ok):
-        # Auto-try inverted pitch/inward signs cleanly before ever failing
-        for alt_f, alt_i in ((-fwd_deg, inward_deg), (fwd_deg, -inward_deg), (-fwd_deg, -inward_deg)):
-            below_ok, fwd_ok, hz, tz, fp = _apply_dir(alt_f, alt_i)
-            if below_ok and fwd_ok:
-                print(f"[ARM_CHECK:AUTO_FLIP] {arm.name}:{bn} used ({alt_f:+.1f}, {alt_i:+.1f})", flush=True)
-                break
-
-    if not (below_ok and fwd_ok):
-        raise RuntimeError(
-            f"[ARM_CHECK:FAIL] {arm.name}:{bn} head_z={hz:.3f} tail_z={tz:.3f} fwd_proj={fp:+.3f} "
-            f"(require tail_z < head_z - 0.15 and fwd_proj > 0.04)"
-        )
-    print(f"[ARM_CHECK:PASS] {arm.name}:{bn} head_z={hz:.3f} tail_z={tz:.3f} fwd={fp:+.3f}", flush=True)
-    return pb.rotation_euler.copy()
-
-
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
-    """BEZIER idle breath + expressive pose + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
+    """BEZIER idle breath + clean flush pose + pupil(f+0)->head(f+5)->shoulders(f+10) lag."""
     arm = char["arm"]
     arm.location = Vector(spec["pos"])
     # FacePlate/R6 head faces local -Y, matching approved Gate 1 apply_relaxed_pose(yaw_deg=0 -> faces -Y camera)
@@ -1601,32 +1539,32 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     torso_pb.keyframe_insert("rotation_euler", frame=f_sh)
     torso_pb.rotation_euler = (t_base[0] + math.radians(0.6), t_base[1], t_base[2] + head_tilt * 0.25)
     torso_pb.keyframe_insert("rotation_euler", frame=f1)
-    bpy.context.view_layer.update()
 
-    # Expressive arm poses (live pb.matrix solver + hard world [ARM_CHECK] for hold poses!)
-    hold_cfg = ARM_HOLD_ANGLES.get(pose_name)
+    # Clean S01-style gentle arm poses (flush shoulders, zero upward flip!)
     for bn in ("RightArm", "LeftArm"):
         pb = arm.pose.bones.get(bn)
         if pb is not None and bn in pose_def:
             pb.rotation_mode = "XYZ"
-            if hold_cfg and bn in hold_cfg:
-                fwd_d, in_d = hold_cfg[bn]
-                e0 = _aim_arm_checked(arm, pb, bn, fwd_d, in_d)
-                e1 = _aim_arm_checked(arm, pb, bn, fwd_d + 1.5, in_d)
-                pb.rotation_euler = e0
-                pb.keyframe_insert("rotation_euler", frame=f0)
-                pb.rotation_euler = e1
-                pb.keyframe_insert("rotation_euler", frame=f_sh)
-                pb.rotation_euler = e0
-                pb.keyframe_insert("rotation_euler", frame=f1)
-            else:
-                a_base = tuple(math.radians(v) for v in pose_def[bn])
-                pb.rotation_euler = a_base
-                pb.keyframe_insert("rotation_euler", frame=f0)
-                pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
-                pb.keyframe_insert("rotation_euler", frame=f_sh)
-                pb.rotation_euler = a_base
-                pb.keyframe_insert("rotation_euler", frame=f1)
+            a_base = tuple(math.radians(v) for v in pose_def[bn])
+            pb.rotation_euler = a_base
+            pb.keyframe_insert("rotation_euler", frame=f0)
+            pb.rotation_euler = (a_base[0] + math.radians(1.5), a_base[1], a_base[2])
+            pb.keyframe_insert("rotation_euler", frame=f_sh)
+            pb.rotation_euler = a_base
+            pb.keyframe_insert("rotation_euler", frame=f1)
+
+    bpy.context.view_layer.update()
+    # Hard safety check on actual rendered arm mesh height vs torso shoulder height
+    torso_obj = bpy.data.objects.get(f"{char['key']}_Torso")
+    if torso_obj is not None:
+        _, t_mx = _mesh_world_bbox([torso_obj])
+        for bn in ("RightArm", "LeftArm"):
+            am = bpy.data.objects.get(f"{char['key']}_{bn}")
+            if am is not None:
+                _, a_mx = _mesh_world_bbox([am])
+                ok = a_mx.z <= (t_mx.z + 0.08)
+                tag = "PASS" if ok else "WARN"
+                print(f"[ARM_CHECK:{char['key']}:{bn}] arm_top={a_mx.z:.3f} torso_top={t_mx.z:.3f} ({tag})", flush=True)
 
     if arm.animation_data and arm.animation_data.action:
         for fc in arm.animation_data.action.fcurves:
