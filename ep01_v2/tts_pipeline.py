@@ -935,10 +935,6 @@ def _transcribe_full_vo_whisper(wav_path: Path, model_size: str = "small") -> li
     if WhisperModel is not None:
         import numpy as np
 
-        try:
-            model = WhisperModel(model_size, device="cuda", compute_type="float16")
-        except Exception:
-            model = WhisperModel(model_size, device="cpu", compute_type="int8")
         # Decode via ffmpeg to 16kHz mono float32 PCM to bypass PyAV metadata_errors bug in faster-whisper
         proc = subprocess.run(
             [
@@ -950,14 +946,25 @@ def _transcribe_full_vo_whisper(wav_path: Path, model_size: str = "small") -> li
             check=True,
         )
         audio_np = np.frombuffer(proc.stdout, dtype=np.float32)
-        segments, _ = model.transcribe(audio_np, language="en", word_timestamps=True, vad_filter=False)
-        out: list[dict[str, Any]] = []
-        for seg in segments:
-            for w in (seg.words or []):
-                tok = (w.word or "").strip()
-                if tok:
-                    out.append({"word": tok, "start": float(w.start), "end": float(w.end)})
-        print(f"[CUSTOM_VO] faster-whisper ({model_size}) recognized {len(out)} words", flush=True)
+
+        def _run_fw(device: str, compute_type: str) -> list[dict[str, Any]]:
+            model = WhisperModel(model_size, device=device, compute_type=compute_type)
+            segments, _ = model.transcribe(audio_np, language="en", word_timestamps=True, vad_filter=False)
+            words: list[dict[str, Any]] = []
+            for seg in segments:
+                for w in (seg.words or []):
+                    tok = (w.word or "").strip()
+                    if tok:
+                        words.append({"word": tok, "start": float(w.start), "end": float(w.end)})
+            return words
+
+        try:
+            out = _run_fw("cuda", "float16")
+            print(f"[CUSTOM_VO] faster-whisper ({model_size}, cuda) recognized {len(out)} words", flush=True)
+        except Exception as exc:
+            print(f"[CUSTOM_VO] CUDA faster-whisper unavailable ({exc}); falling back to CPU int8...", flush=True)
+            out = _run_fw("cpu", "int8")
+            print(f"[CUSTOM_VO] faster-whisper ({model_size}, cpu int8) recognized {len(out)} words", flush=True)
         return out
 
     import whisper
