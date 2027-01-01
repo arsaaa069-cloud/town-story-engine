@@ -1362,7 +1362,8 @@ def create_camera(
         cd.dof.focus_object = focus_obj
     else:
         cd.dof.focus_distance = max(0.3, (Vector(target) - Vector(pos)).length)
-    cd.dof.aperture_fstop = float(fstop)
+    # Soft shallow bokeh on closeup_*/macro_insert shots (lens_mm >= 62 sets fstop=2.0 in storyboard)
+    cd.dof.aperture_fstop = 1.6 if float(fstop) <= 2.0 else float(fstop)
     cam = bpy.data.objects.new("Cam", cd)
     cam.location = Vector(pos)
     direction = Vector(target) - Vector(pos)

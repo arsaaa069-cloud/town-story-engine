@@ -1,0 +1,186 @@
+"""One-button Colab launcher for EP01 'Food on a Rope' (no long copy-paste cells needed).
+
+Usage in Google Colab:
+    !python3 /content/town-story-engine/ep01_v2/colab_run.py --stage storyboard
+    !python3 /content/town-story-engine/ep01_v2/colab_run.py --stage full
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+KEY_LOG_TAGS = (
+    "[PRECHECK]",
+    "[TTS]",
+    "[ROOM_TEX]",
+    "[FACE_CUSTOM:",
+    "[FACE_TEX:",
+    "[NIGHT_WIN]",
+    "[HOOK:S01]",
+    "[HAIR_PARENT:",
+    "[SB_CHECK:",
+    "[STORYBOARD_FRAME]",
+    "[STORYBOARD]",
+    "[SPLIT]",
+    "[SHEET]",
+    "[RESUME]",
+    "[ASS]",
+    "[FINAL]",
+    "Error",
+    "Traceback",
+    "Exception",
+)
+
+
+def _find_blender_bin() -> str:
+    for cand in (
+        os.environ.get("BLENDER_BIN", ""),
+        "/content/blender-4.2/blender",
+        "/usr/local/bin/blender",
+        "blender",
+    ):
+        if cand and (Path(cand).is_file() or cand == "blender"):
+            return cand
+    return "/content/blender-4.2/blender"
+
+
+def _build_env(engine: str = "f5", trim_start: str = "0.5") -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONUNBUFFERED"] = "1"
+    env.setdefault("TTS_ENGINE", engine)
+    env.setdefault("GIRL_SASSY_TRIM_START", trim_start)
+    # Include NVIDIA EGL libs on Colab headless T4 when present
+    egl_dir = Path("/content/nvidia_gl")
+    if egl_dir.is_dir():
+        cur = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = f"{egl_dir}:{cur}" if cur else str(egl_dir)
+    # Ensure repo root is importable
+    py_path = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{REPO_ROOT}:{py_path}" if py_path else str(REPO_ROOT)
+    return env
+
+
+def _run_py(module: str, args: list[str], env: dict[str, str], label: str) -> None:
+    cmd = [sys.executable, "-u", "-m", module, *args]
+    print(f">>> [{label}] {' '.join(cmd)}", flush=True)
+    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, text=True, capture_output=True)
+    for line in (res.stdout or "").splitlines():
+        if any(tag in line for tag in KEY_LOG_TAGS):
+            print(line, flush=True)
+    if res.returncode != 0:
+        if res.stdout:
+            print("\n".join(res.stdout.splitlines()[-30:]), flush=True)
+        if res.stderr:
+            print(res.stderr, flush=True)
+        raise RuntimeError(f"{label} failed with exit={res.returncode}")
+
+
+def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> None:
+    blender_bin = _find_blender_bin()
+    cmd = [
+        blender_bin, "-b", "--python-exit-code", "1", "--gpu-backend", "opengl",
+        "--python", str(REPO_ROOT / "ep01_v2" / "blender_scene.py"),
+        "--", "--gate", gate,
+    ]
+    if only_segs:
+        cmd += ["--only-segs", only_segs]
+    print(f">>> [blender:{gate}] {' '.join(cmd)}", flush=True)
+    res = subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, text=True, capture_output=True)
+    for line in (res.stdout or "").splitlines():
+        if any(tag in line for tag in KEY_LOG_TAGS):
+            print(line, flush=True)
+    if res.returncode != 0:
+        if res.stdout:
+            print("\n".join(res.stdout.splitlines()[-40:]), flush=True)
+        if res.stderr:
+            print(res.stderr, flush=True)
+        raise RuntimeError(f"blender --gate {gate} failed with exit={res.returncode}")
+
+
+def _maybe_display_colab(sheet_png: Path, vo_wav: Path) -> None:
+    """Auto-display storyboard sheet & playable voice audio inside Jupyter/Colab."""
+    try:
+        from IPython import get_ipython
+        from IPython.display import Audio, Image, display
+
+        if get_ipython() is None:
+            return
+        if sheet_png.is_file():
+            print(f"=== {sheet_png.name} ===", flush=True)
+            display(Image(str(sheet_png), width=1020))
+        if vo_wav.is_file():
+            print(f"=== {vo_wav.name} ===", flush=True)
+            display(Audio(str(vo_wav)))
+    except Exception as exc:
+        print(f"[DISPLAY_SKIP] {exc}", flush=True)
+
+
+def run_stage(
+    stage: str,
+    engine: str = "f5",
+    trim_start: str = "0.5",
+    skip_pull: bool = False,
+    only_segs: str = "",
+) -> int:
+    env = _build_env(engine=engine, trim_start=trim_start)
+    if not skip_pull:
+        print(">>> [git] git pull --ff-only", flush=True)
+        subprocess.run(["git", "-C", str(REPO_ROOT), "pull", "--ff-only"], check=True)
+
+    # Import config AFTER git pull paths are resolved
+    sys.path.insert(0, str(REPO_ROOT))
+    from ep01_v2 import config
+
+    # 1) Prepare textures, custom-PNG emotion states, audio & storyboard
+    _run_py("ep01_v2.room_textures", [], env, "room_textures")
+    _run_py("ep01_v2.faces_gen", [], env, "faces_gen")
+    _run_py("ep01_v2.tts_pipeline", ["--engine", env["TTS_ENGINE"]], env, "tts_pipeline")
+    _run_py("ep01_v2.storyboard", [], env, "storyboard")
+
+    if stage == "storyboard":
+        _run_blender_gate("storyboard", env, only_segs=only_segs)
+        sb_dir = config.GATES_DIR / "storyboard_frames"
+        sb_sheet = config.GATES_DIR / "ep01_storyboard_sheet.png"
+        _run_py(
+            "ep01_v2.post_assemble",
+            ["--sheet-dir", str(sb_dir), "--sheet-out", str(sb_sheet)],
+            env,
+            "sheet",
+        )
+        _maybe_display_colab(sb_sheet, config.AUDIO_DIR / "vo_ep01.wav")
+        print(f"[DONE:storyboard] sheet={sb_sheet} | vo={config.AUDIO_DIR / 'vo_ep01.wav'}", flush=True)
+        return 0
+
+    if stage == "full":
+        _run_blender_gate("4", env, only_segs=only_segs)
+        _run_py("ep01_v2.post_assemble", [], env, "post_assemble")
+        print(f"[DONE:full] final={config.FINAL_MP4}", flush=True)
+        return 0
+
+    raise ValueError(f"Unknown stage: {stage}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="One-button EP01 Colab runner")
+    ap.add_argument("--stage", choices=["storyboard", "full"], default="storyboard")
+    ap.add_argument("--engine", choices=["f5", "edge"], default="f5")
+    ap.add_argument("--sassy-trim", default="0.5")
+    ap.add_argument("--skip-pull", action="store_true")
+    ap.add_argument("--only-segs", default="")
+    args = ap.parse_args()
+    return run_stage(
+        stage=args.stage,
+        engine=args.engine,
+        trim_start=args.sassy_trim,
+        skip_pull=args.skip_pull,
+        only_segs=args.only_segs,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

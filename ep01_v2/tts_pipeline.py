@@ -334,13 +334,17 @@ def synthesize_sfx_bed(
 
     sil_start = actions.get("climax_silence_start")
     piano_t = actions.get("piano_enter_my_turn")
-    if sil_start is not None:
-        end_sil = piano_t if piano_t is not None else min(total_dur, sil_start + 12.0)
-        fade = int(0.10 * sr)  # crisp drop into silence
-        i0 = max(0, int(sil_start * sr))
-        i1 = min(n, int(end_sil * sr))
+    rain_exit = actions.get("climb_stairs_sfx") or sil_start
+    if rain_exit is not None:
+        fade = int(1.2 * sr) if "climb_stairs_sfx" in actions else int(0.10 * sr)
+        i0 = max(0, int(rain_exit * sr))
         if i0 > fade:
             rain[i0 - fade:i0] *= np.linspace(1.0, 0.0, fade, dtype=np.float32)
+        rain[i0:] = 0.0
+    if sil_start is not None:
+        end_sil = piano_t if piano_t is not None else min(total_dur, sil_start + 12.0)
+        i0 = max(0, int(sil_start * sr))
+        i1 = min(n, int(end_sil * sr))
         rain[i0:i1] = 0.0
 
     bed = rain.copy()

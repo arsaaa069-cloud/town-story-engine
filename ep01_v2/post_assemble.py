@@ -35,10 +35,19 @@ def _fmt_ass_time(sec: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def build_ass_subtitles(timings: dict[str, Any], out_ass: Path) -> Path:
-    """Generate ASS subtitle file: 1 word at a time (max 2 short), chest level, color-coded."""
+def build_ass_subtitles(
+    timings: dict[str, Any],
+    out_ass: Path,
+    split_window: tuple[float, float] | None = None,
+) -> Path:
+    """Generate ASS subtitle file: 1 word at a time (max 2 short), chest level, color-coded.
+
+    During the 50/50 split-screen climax (`split_window`), words sit on the center divider line
+    (Y = 0.50) so they never overlap hero's face in the lower half.
+    """
     w_res, h_res = config.RES_X, config.RES_Y
     sub_x, sub_y = w_res // 2, int(round(h_res * config.SUBTITLE_Y_PCT))
+    split_y = int(round(h_res * 0.50))
     wm_y = int(round(h_res * config.WATERMARK_Y_PCT))
     end_all = float(timings.get("duration", 10.0))
 
@@ -93,7 +102,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         clean_toks = {re.sub(r"[^\w']", "", t.lower()) for t in ev["text"].split()}
         is_accent = any(t in config.ACCENT_WORDS for t in clean_toks)
         col = config.SUBTITLE_COLORS_ASS["ACCENT"] if is_accent else config.SUBTITLE_COLORS_ASS.get(ev["role"], config.SUBTITLE_COLORS_ASS["NARRATOR"])
-        pop = "{\\pos(" + f"{sub_x},{sub_y}" + ")\\c" + col + "\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
+        in_split = split_window is not None and split_window[0] <= ev["start"] <= split_window[1]
+        wy = split_y if in_split else sub_y
+        pop = "{\\pos(" + f"{sub_x},{wy}" + ")\\c" + col + "\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)}"
         safe_txt = ev["text"].replace("{", "").replace("}", "")
         lines.append(
             f"Dialogue: 1,{_fmt_ass_time(ev['start'])},{_fmt_ass_time(ev['end'])},Word,,0,0,0,,{pop}{safe_txt}"
@@ -101,7 +112,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
     out_ass.parent.mkdir(parents=True, exist_ok=True)
     out_ass.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"[ASS] Wrote {out_ass} ({len(events)} word events)")
+    print(f"[ASS] Wrote {out_ass} ({len(events)} word events, default_y={config.SUBTITLE_Y_PCT:.2f}, split_y=0.50)")
     return out_ass
 
 
@@ -181,8 +192,14 @@ def assemble_final_mp4(
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
     timings = json.loads(timings_path.read_text(encoding="utf-8"))
 
+    fb_meta = sb.get("flashback_double_exposure", {})
+    split_win = (
+        (float(fb_meta.get("start", 0.0)), float(fb_meta.get("end", 0.0)))
+        if fb_meta.get("mode") == "split_screen_50_50"
+        else None
+    )
     ass_path = out_mp4.parent / "ep01_subtitles.ass"
-    build_ass_subtitles(timings, ass_path)
+    build_ass_subtitles(timings, ass_path, split_window=split_win)
 
     # 1) Encode each segment PNG sequence -> silent temp MP4
     tmp_dir = out_mp4.parent / "_tmp_segs"
@@ -345,8 +362,11 @@ def assemble_final_mp4(
         )
         cur_v = lbl_o
 
-    # Soft climax vignette starting on fridge reveal until "My turn."
-    v_filters.append(f"{cur_v}vignette=angle=PI/4:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig]")
+    # Soft climax vignette + subtle edge blur during fridge reveal until "My turn."
+    v_filters.append(f"{cur_v}vignette=angle=PI/3.6:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig0]")
+    v_filters.append(f"[v_vig0]split=2[vc_sharp][vc_blur]")
+    v_filters.append(f"[vc_blur]gblur=sigma=8:steps=1[v_bl]")
+    v_filters.append(f"[vc_sharp][v_bl]blend=all_expr='if(between(T,{sil_s:.2f},{piano_s:.2f}),A*(1-0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2)))+B*(0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2))),A)'[v_vig]")
     v_filters.append(f"[v_vig]ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
 
     # Audio chain (seamless 0.00s loop edge trim!)
