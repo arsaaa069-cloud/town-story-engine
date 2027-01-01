@@ -594,7 +594,13 @@ def run_tts_pipeline(
             _f5_synth_line(tts_model, prep_refs[ref_key], text, raw_p)
             dur = _trim_silence_wav(raw_p, wav_p)
             if whisper_model is not None:
-                line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
+                try:
+                    line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
+                except Exception as exc:
+                    print(f"[WHISPER] CUDA runtime error ({exc}); switching to CPU int8 once.")
+                    from faster_whisper import WhisperModel
+                    whisper_model = WhisperModel("small.en", device="cpu", compute_type="int8")
+                    line_words = _whisper_align_wav(whisper_model, wav_p, t0, role)
         else:
             edge_words = asyncio.run(_edge_synth_line(text, voice, mp3_p))
             dur = _trim_silence_wav(mp3_p, wav_p)
