@@ -719,6 +719,48 @@ def _lock_hair_to_head_bone(
         m.location += delta
     bpy.context.view_layer.update()
 
+    # Step 5b (girl ONLY):
+    #   (a) Softly tuck hidden upper dome & back of R6 Head inward (~11%) so compact wig never shows white skull,
+    #       leaving the front face UV area completely untouched.
+    #   (b) Gently lift lower front edge of viewer-left bang strand (+1.8cm Z / -1.8cm X) so both eyes read cleanly
+    #       without disturbing heart ahoge or long pink-hoodie curls.
+    if char_key == "girl":
+        hmw = head_mesh.matrix_world
+        hmw_i = hmw.inverted()
+        tucked_h = 0
+        brow_z = h_mn.z + 0.72 * h_size.z
+        for v in head_mesh.data.vertices:
+            wp = hmw @ v.co
+            w_top = max(0.0, min(1.0, (wp.z - brow_z) / max(1e-4, 0.28 * h_size.z)))
+            w_back = max(0.0, min(1.0, (wp.y - h_center.y) / max(1e-4, 0.42 * h_size.y)))
+            w_tuck = max(w_top, w_back)
+            if w_tuck > 0.01:
+                fac = 1.0 - 0.115 * w_tuck
+                wp = h_center + (wp - h_center) * fac
+                v.co = hmw_i @ wp
+                tucked_h += 1
+        head_mesh.data.update()
+
+        moved_b = 0
+        eye_z_lo = h_mn.z + 0.26 * h_size.z
+        eye_z_hi = h_mn.z + 0.76 * h_size.z
+        for m in meshes:
+            mw_f = m.matrix_world
+            mw_i = mw_f.inverted()
+            for v in m.data.vertices:
+                wp = mw_f @ v.co
+                if wp.y < (h_center.y - 0.12 * h_size.y) and (h_mn.x - 0.04) <= wp.x <= (h_center.x - 0.01) and eye_z_lo <= wp.z <= eye_z_hi:
+                    tx = max(0.0, 1.0 - abs(wp.x - (h_center.x - 0.068)) / 0.085)
+                    tz = max(0.0, 1.0 - abs(wp.z - (h_mn.z + 0.48 * h_size.z)) / 0.12)
+                    w = (tx * tz) ** 1.4
+                    if w > 0.01:
+                        wp.z += 0.018 * w
+                        wp.x -= 0.018 * w
+                        v.co = mw_i @ wp
+                        moved_b += 1
+            m.data.update()
+        print(f"[GIRL_FIT] tucked_head_verts={tucked_h} lifted_bang_verts={moved_b} (+0.018m Z / -0.018m X)")
+
     # Step 6: Bake final rotation & scale cleanly (keep world location for bone pivot math)
     bpy.ops.object.select_all(action="DESELECT")
     for m in meshes:

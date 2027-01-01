@@ -576,17 +576,57 @@ def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None 
     _add_soft_blush(im_blush, strength=0.82, hatches=True)
     _save("blush", im_blush)
 
-    # 3) smug: original eyes & brows subtly half-lidded + thin curved smirk (NO :3!)
+    def _eye_only_box(img_alpha: Image.Image, eb: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """Return eye bbox strictly BELOW the native eyebrow (preserves hero's double-slit brow!)."""
+        ex0, ey0, ex1, ey1 = eb
+        eh = max(1, ey1 - ey0)
+        ew = max(1, ex1 - ex0)
+        px = img_alpha.load()
+        # Look for a transparent horizontal gap separating brow (top) from eye (below)
+        scan_lo = ey0 + int(eh * 0.14)
+        scan_hi = ey0 + int(eh * 0.56)
+        gap_rows: list[int] = []
+        for y in range(scan_lo, max(scan_lo + 1, scan_hi)):
+            cnt = sum(1 for x in range(ex0, ex1, max(1, ew // 32)) if px[x, y] > 30)
+            if cnt == 0:
+                gap_rows.append(y)
+        if gap_rows:
+            # Start right after the gap so native brow is 100% untouched
+            return (ex0, gap_rows[-1] + 1, ex1, ey1)
+        # Fallback if brow/lash are close without a blank row
+        if eh > fw * 0.22:
+            return (ex0, ey0 + int(eh * 0.30), ex1, ey1)
+        return eb
+
+    def _erase_alpha_rect(img: Image.Image, r: tuple[int, int, int, int]) -> None:
+        rx0, ry0, rx1, ry1 = max(0, r[0]), max(0, r[1]), min(W, r[2]), min(H, r[3])
+        if rx1 <= rx0 or ry1 <= ry0:
+            return
+        clear_m = Image.new("L", (rx1 - rx0, ry1 - ry0), 0)
+        a_ch = img.split()[3]
+        a_ch.paste(clear_m, (rx0, ry0))
+        img.putalpha(a_ch)
+
+    base_alpha = base.split()[3]
+    le_eye = _eye_only_box(base_alpha, le)
+    re_eye = _eye_only_box(base_alpha, re_)
+
+    # 3) smug: erase upper eye slice (strictly below brow!) to PURE alpha=0 (NO beige patch!) + thin dark eyelid line
     im_smug = base.copy()
-    lid = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    ld = ImageDraw.Draw(lid)
-    for eb in (le, re_):
-        ew = eb[2] - eb[0]
-        eh = eb[3] - eb[1]
-        y_cut = int(eb[1] + eh * 0.44)
-        ld.rectangle((eb[0] - int(ew * 0.08), eb[1] + int(eh * 0.16), eb[2] + int(ew * 0.08), y_cut), fill=(skin[0], skin[1], skin[2], 235))
-        ld.line((eb[0] + int(ew * 0.04), y_cut, eb[2] - int(ew * 0.04), y_cut), fill=ink, width=max(2, int(lw * 1.1)))
-    im_smug.alpha_composite(lid)
+    smug_cuts: list[tuple[tuple[int, int, int, int], int]] = []
+    for eob in (le_eye, re_eye):
+        ew = max(1, eob[2] - eob[0])
+        eh = max(1, eob[3] - eob[1])
+        y_cut = int(eob[1] + eh * 0.42)
+        _erase_alpha_rect(im_smug, (eob[0] - int(ew * 0.06), eob[1] - 1, eob[2] + int(ew * 0.06), y_cut))
+        smug_cuts.append((eob, y_cut))
+    sd = ImageDraw.Draw(im_smug)
+    # Level both upper eyelid lines slightly for clean symmetry
+    common_cut = int(round(sum(c[1] for c in smug_cuts) * 0.5))
+    for (eob, _yc) in smug_cuts:
+        ew = max(1, eob[2] - eob[0])
+        sd.line((eob[0] + int(ew * 0.04), common_cut, eob[2] - int(ew * 0.04), common_cut),
+                fill=ink, width=max(2, int(round(lw * 1.15))))
     _erase_rect(im_smug, mb, pad_x=0.35, pad_y=0.55)
     md = ImageDraw.Draw(im_smug)
     md.arc((mcx - mw * 0.55, mcy - fh * 0.055, mcx + mw * 0.65, mcy + fh * 0.032), start=12, end=152, fill=ink, width=lw)
@@ -604,9 +644,9 @@ def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None 
     im_shock = base.copy()
     hl = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hd = ImageDraw.Draw(hl)
-    for eb in (le, re_):
+    for eb in (le_eye, re_eye):
         ecx = (eb[0] + eb[2]) * 0.5
-        ecy = (eb[1] + eb[3]) * 0.56
+        ecy = (eb[1] + eb[3]) * 0.54
         hr = max(2, int(round(fw * 0.011)))
         hd.ellipse((ecx - hr, ecy - hr, ecx + hr, ecy + hr), fill=(255, 255, 255, 240))
     im_shock.alpha_composite(hl)
@@ -618,34 +658,37 @@ def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None 
                fill=(186, 114, 118, 225), outline=(62, 42, 42, 235), width=max(1, int(round(lw * 0.85))))
     _save("shock", im_shock)
 
-    # 6) happy: clean thin smiling eye arcs in original lash tone + gentle smile + light blush
+    # 6) happy: erase ONLY eyes below native brows to PURE alpha=0 (brows 100% preserved!),
+    #    and draw BOTH smiling arcs strictly at ONE shared horizontal Y (girl placed lower so both show under bang!)
     im_happy = base.copy()
-    for eb in (le, re_):
-        _erase_rect(im_happy, eb, pad_x=0.14, pad_y=0.10)
+    for eob in (le_eye, re_eye):
+        _erase_rect(im_happy, eob, pad_x=0.10, pad_y=0.06)
     _erase_rect(im_happy, mb, pad_x=0.35, pad_y=0.55)
     _add_soft_blush(im_happy, strength=0.42, hatches=False)
     hd = ImageDraw.Draw(im_happy)
     alw = max(3, int(round(lw * 1.55)))
-    for eb in (le, re_):
-        ecx = (eb[0] + eb[2]) * 0.5
-        ecy = (eb[1] + eb[3]) * 0.58
-        erx = max(12, (eb[2] - eb[0]) * 0.42)
-        ery = max(8, (eb[3] - eb[1]) * 0.34)
-        hd.arc((ecx - erx, ecy - ery, ecx + erx, ecy + ery), start=200, end=340, fill=ink, width=alw)
+    arc_t = 0.64 if char == "girl" else 0.54
+    common_ecy = sum(eob[1] + (eob[3] - eob[1]) * arc_t for eob in (le_eye, re_eye)) * 0.5
+    common_erx = max(12.0, sum((eob[2] - eob[0]) * 0.42 for eob in (le_eye, re_eye)) * 0.5)
+    common_ery = max(7.0, sum((eob[3] - eob[1]) * 0.34 for eob in (le_eye, re_eye)) * 0.5)
+    for eob in (le_eye, re_eye):
+        ecx = (eob[0] + eob[2]) * 0.5
+        hd.arc((ecx - common_erx, common_ecy - common_ery, ecx + common_erx, common_ecy + common_ery),
+               start=200, end=340, fill=ink, width=alw)
     hd.arc((mcx - mw * 0.54, mcy - fh * 0.050, mcx + mw * 0.54, mcy + fh * 0.036), start=20, end=160, fill=ink, width=lw)
     _save("happy", im_happy)
 
-    # 7) blink: relaxed closed thin arcs (keeps original mouth)
+    # 7) blink: relaxed closed thin arcs (keeps native brows & mouth intact, pure alpha=0 erasure!)
     im_blink = base.copy()
-    for eb in (le, re_):
-        _erase_rect(im_blink, eb, pad_x=0.14, pad_y=0.10)
+    for eob in (le_eye, re_eye):
+        _erase_rect(im_blink, eob, pad_x=0.10, pad_y=0.06)
     bd = ImageDraw.Draw(im_blink)
-    for eb in (le, re_):
-        ecx = (eb[0] + eb[2]) * 0.5
-        ecy = (eb[1] + eb[3]) * 0.62
-        erx = max(12, (eb[2] - eb[0]) * 0.42)
-        ery = max(6, (eb[3] - eb[1]) * 0.22)
-        bd.arc((ecx - erx, ecy - ery, ecx + erx, ecy + ery), start=18, end=162, fill=ink, width=max(3, int(round(lw * 1.4))))
+    common_bcy = sum(eob[1] + (eob[3] - eob[1]) * 0.62 for eob in (le_eye, re_eye)) * 0.5
+    common_bery = max(6.0, sum((eob[3] - eob[1]) * 0.22 for eob in (le_eye, re_eye)) * 0.5)
+    for eob in (le_eye, re_eye):
+        ecx = (eob[0] + eob[2]) * 0.5
+        bd.arc((ecx - common_erx, common_bcy - common_bery, ecx + common_erx, common_bcy + common_bery),
+               start=18, end=162, fill=ink, width=max(3, int(round(lw * 1.4))))
     _save("blink", im_blink)
 
     # 8) talk: original eyes + subtle natural muted-rose open speaking mouth
