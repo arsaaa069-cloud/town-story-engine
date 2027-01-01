@@ -55,7 +55,7 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
             break
         except Exception:
             continue
-    scene.view_settings.exposure = 0.22
+    scene.view_settings.exposure = 0.34
     scene.view_settings.gamma = 1.0
 
     # EEVEE Next settings (NO use_bloom in 4.2! Keep skin silky-smooth without grainy GI/shadow noise)
@@ -71,19 +71,19 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
     if hasattr(ee, "shadow_step_count"):
         ee.shadow_step_count = 8
 
-    # Compositor: HueSat (sat=1.15) + warm soft FOG_GLOW (replaces removed eevee.use_bloom)
+    # Compositor: HueSat (sat=1.20, val=1.06) + warm soft FOG_GLOW (replaces removed eevee.use_bloom)
     scene.use_nodes = True
     nt = scene.node_tree
     nt.nodes.clear()
     rl = nt.nodes.new("CompositorNodeRLayers")
     hsv = nt.nodes.new("CompositorNodeHueSat")
-    hsv.inputs["Saturation"].default_value = 1.15
-    hsv.inputs["Value"].default_value = 1.04
+    hsv.inputs["Saturation"].default_value = 1.20
+    hsv.inputs["Value"].default_value = 1.06
     glare = nt.nodes.new("CompositorNodeGlare")
     glare.glare_type = config.GLARE_TYPE
     glare.quality = "HIGH"
-    glare.threshold = 0.90
-    glare.mix = -0.40
+    glare.threshold = 0.85
+    glare.mix = -0.35
     glare.size = config.GLARE_SIZE
     comp = nt.nodes.new("CompositorNodeComposite")
     nt.links.new(rl.outputs["Image"], hsv.inputs["Image"])
@@ -1020,6 +1020,70 @@ def build_r6_character(
         bpy.context.view_layer.update()
         print(f"[GIRL_BODY_SLIM] scale_x={body_sx:.2f} (torso/arms/legs only; head, Y-depth, Z-height & hair untouched)")
 
+    # Neat procedural cream café/kitchen apron on girl (rigidly locked to slimmed Torso, +5.5mm offset)
+    if char_key == "girl":
+        bpy.context.view_layer.update()
+        t_mn, t_mx = _mesh_world_bbox([torso])
+        t_ctr = (t_mn + t_mx) * 0.5
+        t_sz = t_mx - t_mn
+        apron_mat = make_bsdf_mat("girl_apron_fabric", (0.97, 0.94, 0.88, 1.0), roughness=0.85)
+        trim_mat = make_bsdf_mat("girl_apron_trim", (0.80, 0.66, 0.56, 1.0), roughness=0.82)
+        gap = 0.0055
+        front_y = t_mn.y - gap
+        back_y = t_mx.y + gap
+        thick = 0.008
+
+        def _ap_box(name: str, sz: tuple[float, float, float], loc: tuple[float, float, float], mat: bpy.types.Material, bevel: float = 0.003) -> bpy.types.Object:
+            o = _make_beveled_box(name, sz, mat, col, bevel=bevel)
+            o.location = loc
+            _attach_to_bone(o, "Torso")
+            return o
+
+        # Bib on chest + delicate top trim bar
+        bib_w = t_sz.x * 0.62
+        bib_h = t_sz.z * 0.48
+        bib_z = t_mn.z + t_sz.z * 0.60
+        _ap_box("girl_apron_bib", (bib_w, thick, bib_h), (t_ctr.x, front_y - thick * 0.5, bib_z), apron_mat, bevel=0.004)
+        _ap_box("girl_apron_bib_trim", (bib_w + 0.004, thick + 0.002, 0.012), (t_ctr.x, front_y - thick * 0.6, bib_z + bib_h * 0.5 - 0.006), trim_mat, bevel=0.002)
+
+        # Two thin shoulder straps over collar/shoulders
+        strap_w = 0.032
+        for side in (-1.0, 1.0):
+            sx = t_ctr.x + side * (bib_w * 0.5 - strap_w * 0.5)
+            # Front strap segment rising from bib top to shoulder
+            f_h = max(0.06, t_mx.z - (bib_z + bib_h * 0.5) + 0.014)
+            _ap_box(f"girl_apron_strap_f_{'L' if side < 0 else 'R'}", (strap_w, thick, f_h), (sx, front_y - thick * 0.5, bib_z + bib_h * 0.5 + f_h * 0.5 - 0.004), apron_mat, bevel=0.002)
+            # Top shoulder bridge
+            _ap_box(f"girl_apron_strap_t_{'L' if side < 0 else 'R'}", (strap_w, t_sz.y + gap * 2 + thick * 2, 0.012), (sx, t_ctr.y, t_mx.z + 0.007), apron_mat, bevel=0.002)
+            # Short back strap down toward waist
+            b_h = t_sz.z * 0.52
+            _ap_box(f"girl_apron_strap_b_{'L' if side < 0 else 'R'}", (strap_w, thick, b_h), (sx, back_y + thick * 0.5, t_mx.z - b_h * 0.5 + 0.006), apron_mat, bevel=0.002)
+
+        # Waist tie belt wrapping cleanly around torso + cute bow & ties at back
+        belt_z = t_mn.z + t_sz.z * 0.22
+        belt_h = 0.036
+        _ap_box("girl_apron_belt", (t_sz.x + gap * 2 + 0.010, t_sz.y + gap * 2 + 0.012, belt_h), (t_ctr.x, t_ctr.y, belt_z), apron_mat, bevel=0.004)
+        # Back bow knot + loops + hanging tails
+        _ap_box("girl_apron_bow_knot", (0.036, 0.022, 0.030), (t_ctr.x, back_y + 0.016, belt_z), trim_mat, bevel=0.006)
+        for side in (-1.0, 1.0):
+            _ap_box(f"girl_apron_bow_loop_{'L' if side < 0 else 'R'}", (0.068, 0.018, 0.038), (t_ctr.x + side * 0.048, back_y + 0.018, belt_z + 0.006), apron_mat, bevel=0.006)
+            _ap_box(f"girl_apron_bow_tail_{'L' if side < 0 else 'R'}", (0.026, 0.010, 0.095), (t_ctr.x + side * 0.030, back_y + 0.015, belt_z - 0.056), apron_mat, bevel=0.003)
+
+        # Skirt panel down to mid-thigh + bottom hem trim
+        sk_w = t_sz.x * 0.96
+        sk_h = 0.225
+        sk_z = belt_z - belt_h * 0.5 - sk_h * 0.5 + 0.012
+        _ap_box("girl_apron_skirt", (sk_w, thick + 0.002, sk_h), (t_ctr.x, front_y - thick * 0.65, sk_z), apron_mat, bevel=0.004)
+        _ap_box("girl_apron_skirt_trim", (sk_w + 0.004, thick + 0.003, 0.014), (t_ctr.x, front_y - thick * 0.72, sk_z - sk_h * 0.5 + 0.007), trim_mat, bevel=0.002)
+
+        # Cute centered rectangular front pocket with stitched trim top
+        pk_w = sk_w * 0.42
+        pk_h = 0.088
+        pk_z = sk_z + 0.018
+        _ap_box("girl_apron_pocket", (pk_w, 0.009, pk_h), (t_ctr.x, front_y - thick - 0.006, pk_z), apron_mat, bevel=0.003)
+        _ap_box("girl_apron_pocket_trim", (pk_w + 0.003, 0.010, 0.010), (t_ctr.x, front_y - thick - 0.007, pk_z + pk_h * 0.5 - 0.005), trim_mat, bevel=0.002)
+        print(f"[GIRL_APRON] Built & locked to Torso (bib={bib_w:.3f}x{bib_h:.3f}m, skirt_h={sk_h:.3f}m, gap={gap*1000:.1f}mm)")
+
     # Clean simple low-top sneakers seated flush on Z=0.00 over bottom of R6 legs
     leg_w = 1.0 * stud_to_m * body_sx
     leg_d = 1.0 * stud_to_m
@@ -1199,39 +1263,41 @@ def setup_lighting(
     world.use_nodes = True
     bg = world.node_tree.nodes.get("Background")
     if bg:
-        # Warm dusty-plum / peach base so shadows stay rich & cozy like @tsumazi (NEVER crushed black)
-        bg.inputs["Color"].default_value = (0.20, 0.13, 0.16, 1.0) if not warm_kitchen else (0.24, 0.16, 0.14, 1.0)
-        bg.inputs["Strength"].default_value = 0.62 if not warm_kitchen else 0.68
+        # Bright airy sky-cream daylight base so shadows stay pastel, soft & sunny like @tsumazi (NEVER muddy black!)
+        bg.inputs["Color"].default_value = (0.72, 0.78, 0.88, 1.0) if not warm_kitchen else (0.84, 0.80, 0.74, 1.0)
+        bg.inputs["Strength"].default_value = 0.92 if not warm_kitchen else 0.98
 
     sgn = -1.0 if key_side == "left" else 1.0
-    # Warm golden-amber Key Light from one side (sunset / warm storefront bounce)
+    # Warm sunny golden Key Light from one side (bright daylight / warm window bounce)
     kd = bpy.data.lights.new("KeyLight", type="AREA")
-    kd.energy = 145.0 if warm_kitchen else 125.0
-    kd.color = (1.0, 0.78, 0.52)
-    kd.size = 1.45
+    kd.energy = 205.0 if warm_kitchen else 185.0
+    kd.color = (1.0, 0.88, 0.70)
+    kd.size = 1.85
     key = bpy.data.objects.new("KeyLight", kd)
-    key.location = ctr + Vector((sgn * 2.0, -1.45, 2.35))
+    key.location = ctr + Vector((sgn * 2.0, -1.55, 2.35))
     key_dir = (ctr + Vector((0.0, 0.0, 1.08))) - key.location
     key.rotation_euler = key_dir.to_track_quat("-Z", "Y").to_euler()
     _link_only(key, col)
 
-    # Soft dusty lavender-pink fill (keeps shadow side warm & readable like @tsumazi)
+    # Soft airy sky-peach fill (keeps shadow side bright, clean & pastel)
     cd = bpy.data.lights.new("CoolFill", type="AREA")
-    cd.energy = 42.0
-    cd.color = (0.68, 0.52, 0.68)
-    cd.size = 2.8
+    cd.energy = 105.0
+    cd.color = (0.84, 0.86, 0.98)
+    cd.size = 3.2
+    if hasattr(cd, "use_shadow"):
+        cd.use_shadow = False
     fill = bpy.data.objects.new("CoolFill", cd)
-    fill.location = ctr + Vector((-sgn * 2.3, 1.4, 2.05))
-    fill_dir = (ctr + Vector((0.0, 0.0, 1.02))) - fill.location
+    fill.location = ctr + Vector((-sgn * 2.2, -0.9, 1.95))
+    fill_dir = (ctr + Vector((0.0, 0.25, 1.08))) - fill.location
     fill.rotation_euler = fill_dir.to_track_quat("-Z", "Y").to_euler()
     _link_only(fill, col)
 
-    # Strong golden Rim Light creating glowing warm edges on dark hair strands
+    # Soft warm Rim Light creating glowing edges on dark hair strands
     rd = bpy.data.lights.new("RimLight", type="SPOT")
-    rd.energy = 240.0
-    rd.color = (1.0, 0.72, 0.36)
-    rd.spot_size = math.radians(56)
-    rd.spot_blend = 0.45
+    rd.energy = 260.0
+    rd.color = (1.0, 0.82, 0.56)
+    rd.spot_size = math.radians(60)
+    rd.spot_blend = 0.50
     rim = bpy.data.objects.new("RimLight", rd)
     rim.location = ctr + Vector((-sgn * 0.95, 2.05, 2.38))
     direction = (ctr + Vector((0.0, 0.0, 1.24))) - rim.location
@@ -1664,100 +1730,333 @@ def _check_camera_clearance(
     return best_pos, Vector((0.0, 0.0, 0.0)), best_ang
 
 
+def _make_room_tex_mat(
+    name: str,
+    fname: str,
+    fallback_rgba: tuple[float, float, float, float],
+    roughness: float = 0.78,
+    emission_strength: float = 0.0,
+) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = float(roughness)
+    bsdf.inputs["Base Color"].default_value = fallback_rgba
+    p = config.TEXTURES_DIR / "rooms" / fname
+    if p.is_file():
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.image = bpy.data.images.load(str(p), check_existing=True)
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        if emission_strength > 0.0 and "Emission Color" in bsdf.inputs:
+            nt.links.new(tex.outputs["Color"], bsdf.inputs["Emission Color"])
+            bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+    elif emission_strength > 0.0 and "Emission Color" in bsdf.inputs:
+        bsdf.inputs["Emission Color"].default_value = fallback_rgba
+        bsdf.inputs["Emission Strength"].default_value = float(emission_strength)
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
+def _make_uv_quad(
+    name: str,
+    w: float,
+    h: float,
+    mat: bpy.types.Material,
+    col: bpy.types.Collection,
+    loc: tuple[float, float, float],
+    horizontal: bool = False,
+) -> bpy.types.Object:
+    """Create a razor-sharp UV-mapped quad facing -Y (vertical) or +Z (horizontal floor/rug)."""
+    hw, hh = w * 0.5, h * 0.5
+    if horizontal:
+        verts = [(-hw, -hh, 0.0), (hw, -hh, 0.0), (hw, hh, 0.0), (-hw, hh, 0.0)]
+    else:
+        verts = [(-hw, 0.0, -hh), (hw, 0.0, -hh), (hw, 0.0, hh), (-hw, 0.0, hh)]
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], [(0, 1, 2, 3)])
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+    for i, uv in enumerate(uvs):
+        uv_layer.data[i].uv = uv
+    mesh.update()
+    obj = bpy.data.objects.new(name, mesh)
+    obj.location = loc
+    obj.data.materials.append(mat)
+    _link_only(obj, col)
+    return obj
+
+
+def _add_potted_plant(
+    prefix: str,
+    x: float,
+    y: float,
+    z_base: float,
+    scale: float,
+    col: bpy.types.Collection,
+    pot_mat: bpy.types.Material,
+    leaf_mat: bpy.types.Material,
+    leaf2_mat: bpy.types.Material,
+) -> None:
+    pot_h = 0.22 * scale
+    pot = _make_beveled_box(f"{prefix}_pot", (0.18 * scale, 0.18 * scale, pot_h), pot_mat, col, bevel=0.025 * scale)
+    pot.location = (x, y, z_base + pot_h * 0.5)
+    for i, (ox, oy, oz, r, m) in enumerate((
+        (0.0, 0.0, 0.13, 0.12, leaf_mat),
+        (-0.08, -0.04, 0.16, 0.09, leaf2_mat),
+        (0.08, 0.03, 0.18, 0.095, leaf_mat),
+        (0.02, -0.06, 0.24, 0.085, leaf2_mat),
+    )):
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=r * scale, location=(x + ox * scale, y + oy * scale, z_base + pot_h + oz * scale))
+        lf = bpy.context.active_object
+        lf.name = f"{prefix}_leaf_{i}"
+        lf.scale = (1.15, 0.95, 0.85)
+        lf.data.materials.append(m)
+        _link_only(lf, col)
+
+
+def _add_framed_poster(
+    name: str,
+    fname: str,
+    w: float,
+    h: float,
+    loc: tuple[float, float, float],
+    frame_mat: bpy.types.Material,
+    col: bpy.types.Collection,
+    emission: float = 0.08,
+) -> None:
+    fr = _make_beveled_box(f"{name}_fr", (w + 0.045, 0.026, h + 0.045), frame_mat, col, bevel=0.006)
+    fr.location = loc
+    mat = _make_room_tex_mat(f"{name}_mat", fname, (0.92, 0.86, 0.82, 1.0), roughness=0.72, emission_strength=emission)
+    _make_uv_quad(f"{name}_art", w, h, mat, col, (loc[0], loc[1] - 0.015, loc[2]))
+
+
+def _add_soft_light(name: str, ltype: str, energy: float, color: tuple[float, float, float], loc: tuple[float, float, float], col: bpy.types.Collection, size: float = 0.5) -> None:
+    ld = bpy.data.lights.new(name, type=ltype)
+    ld.energy = float(energy)
+    ld.color = color
+    if ltype == "AREA":
+        ld.size = float(size)
+    elif ltype == "POINT":
+        ld.shadow_soft_size = float(size)
+    if hasattr(ld, "use_shadow"):
+        ld.use_shadow = False  # fast EEVEE Next rendering for cozy accent lights
+    lo = bpy.data.objects.new(name, ld)
+    lo.location = loc
+    _link_only(lo, col)
+
+
 def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: list[bpy.types.Object]) -> None:
-    """Place cozy stylized lived-in props strictly along the rear walls behind characters."""
-    wood_mat = make_bsdf_mat("cozy_wood", (0.42, 0.27, 0.17, 1.0), roughness=0.72)
-    cream_mat = make_bsdf_mat("cozy_cream", (0.94, 0.90, 0.84, 1.0), roughness=0.68)
-    frame_dark = make_bsdf_mat("cozy_frame_dark", (0.16, 0.14, 0.14, 1.0), roughness=0.58)
-    bulb_mat = make_bsdf_mat("cozy_warm_bulb", (1.0, 0.86, 0.62, 1.0), roughness=0.25, emission=(1.0, 0.82, 0.48, 1.0), emission_strength=4.2)
-    accent_colors = (
-        (0.86, 0.44, 0.42, 1.0),
-        (0.38, 0.56, 0.78, 1.0),
-        (0.46, 0.68, 0.52, 1.0),
-        (0.92, 0.76, 0.40, 1.0),
+    """Build bright, dense, textured @tsumazi-style backdrops squarely inside the 9:16 camera frustum."""
+    oak_light = make_bsdf_mat("cozy_oak_light", (0.82, 0.66, 0.48, 1.0), roughness=0.68)
+    cream_mat = make_bsdf_mat("cozy_cream", (0.97, 0.94, 0.89, 1.0), roughness=0.65)
+    white_mat = make_bsdf_mat("cozy_white", (0.99, 0.98, 0.96, 1.0), roughness=0.58)
+    mint_mat = make_bsdf_mat("cozy_mint", (0.76, 0.90, 0.84, 1.0), roughness=0.56)
+    frame_wood = make_bsdf_mat("cozy_frame_wood", (0.58, 0.41, 0.27, 1.0), roughness=0.62)
+    brass_mat = make_bsdf_mat("cozy_brass", (0.92, 0.76, 0.40, 1.0), roughness=0.28, metallic=0.85)
+    pot_mat = make_bsdf_mat("cozy_terracotta", (0.82, 0.50, 0.36, 1.0), roughness=0.78)
+    leaf_mat = make_bsdf_mat("cozy_leaf1", (0.34, 0.64, 0.38, 1.0), roughness=0.66)
+    leaf2_mat = make_bsdf_mat("cozy_leaf2", (0.48, 0.76, 0.44, 1.0), roughness=0.64)
+    bulb_mat = make_bsdf_mat("cozy_warm_bulb", (1.0, 0.92, 0.70, 1.0), roughness=0.22, emission=(1.0, 0.86, 0.54, 1.0), emission_strength=4.6)
+    floor_mat = _make_room_tex_mat("cozy_floor_oak", "wood_oak_light.png", (0.84, 0.68, 0.50, 1.0), roughness=0.62)
+    pastel_accents = (
+        (0.94, 0.54, 0.56, 1.0),
+        (0.48, 0.70, 0.92, 1.0),
+        (0.56, 0.80, 0.62, 1.0),
+        (0.98, 0.82, 0.46, 1.0),
+        (0.82, 0.64, 0.88, 1.0),
     )
 
     if location_key == "bedroom":
-        wy = 1.95
-        # Framed posters
-        for i, (px, col_rgba) in enumerate(((0.85, accent_colors[1]), (1.65, accent_colors[0]))):
-            fr = _make_beveled_box(f"cozy_bed_frame_{i}", (0.46, 0.03, 0.60), frame_dark, col, bevel=0.008)
-            fr.location = (px, wy, 1.56)
-            art = _make_beveled_box(f"cozy_bed_art_{i}", (0.38, 0.036, 0.52), make_bsdf_mat(f"cozy_art_{i}", col_rgba, roughness=0.80), col, bevel=0.004)
-            art.location = (px, wy - 0.004, 1.56)
-        # Floating shelf + colorful books + mug
-        shelf = _make_beveled_box("cozy_bed_shelf", (1.35, 0.22, 0.045), wood_mat, col, bevel=0.008)
-        shelf.location = (1.32, wy - 0.10, 1.18)
-        for bi in range(4):
-            bk = _make_beveled_box(f"cozy_book_{bi}", (0.055, 0.16, 0.22 + (bi % 2) * 0.04), make_bsdf_mat(f"cozy_bk_{bi}", accent_colors[bi], roughness=0.78), col, bevel=0.004)
-            bk.location = (0.86 + bi * 0.068, wy - 0.10, 1.31 + (bi % 2) * 0.02)
-        mug = _make_beveled_box("cozy_bed_mug", (0.09, 0.09, 0.10), cream_mat, col, bevel=0.02)
-        mug.location = (1.76, wy - 0.10, 1.25)
-        # Warm fairy-light string across rear wall
-        for li in range(9):
-            lx = 0.55 + li * 0.22
-            lz = 1.98 - math.sin((li / 8.0) * math.pi) * 0.14
-            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.026, location=(lx, wy - 0.05, lz))
+        cx, wy = 1.41, 1.72
+        # Bright light oak floor + pastel striped wallpaper wall (replaces dark black cabinets!)
+        _make_uv_quad("bed_bright_floor", 3.6, 4.4, floor_mat, col, (cx, 0.25, 0.004), horizontal=True)
+        wall_mat = _make_room_tex_mat("bed_wall_mat", "wall_bedroom_pastel.png", (0.97, 0.92, 0.86, 1.0), roughness=0.88, emission_strength=0.14)
+        _make_uv_quad("bed_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
+        # Cozy pastel rug under characters
+        rug = _make_beveled_box("bed_cozy_rug", (1.75, 1.25, 0.012), make_bsdf_mat("bed_rug_mat", (0.92, 0.84, 0.78, 1.0), roughness=0.94), col, bevel=0.006)
+        rug.location = (cx, 0.55, 0.008)
+
+        # Bright sunlit window with anime sky & curtains on viewer-right side
+        win_sky = _make_room_tex_mat("bed_win_sky", "window_sky.png", (0.76, 0.88, 1.0, 1.0), roughness=0.4, emission_strength=1.65)
+        _make_uv_quad("bed_window_pane", 0.78, 1.06, win_sky, col, (cx + 0.44, wy - 0.02, 1.66))
+        for bx, bw, bh, bz in (
+            (cx + 0.44, 0.86, 0.05, 2.20),
+            (cx + 0.44, 0.86, 0.05, 1.12),
+            (cx + 0.03, 0.05, 1.12, 1.66),
+            (cx + 0.85, 0.05, 1.12, 1.66),
+            (cx + 0.44, 0.026, 1.06, 1.66),
+            (cx + 0.44, 0.78, 0.026, 1.66),
+        ):
+            m = _make_beveled_box(f"bed_mullion_{bx:.2f}_{bz:.2f}", (bw, 0.04, bh), white_mat, col, bevel=0.004)
+            m.location = (bx, wy - 0.03, bz)
+        # Soft cream curtains flanking window
+        curt_mat = make_bsdf_mat("bed_curtain", (0.98, 0.94, 0.88, 1.0), roughness=0.88)
+        for side in (-1.0, 1.0):
+            cu = _make_beveled_box(f"bed_curtain_{'L' if side < 0 else 'R'}", (0.16, 0.06, 1.24), curt_mat, col, bevel=0.02)
+            cu.location = (cx + 0.44 + side * 0.48, wy - 0.06, 1.64)
+        _add_soft_light("CozyBedWindowGlow", "AREA", 75.0, (1.0, 0.92, 0.76), (cx + 0.44, wy - 0.18, 1.72), col, size=0.9)
+
+        # 3 vibrant framed posters + wall calendar directly inside 9:16 frustum
+        _add_framed_poster("bed_poster_city", "poster_city.png", 0.34, 0.45, (cx - 0.42, wy - 0.02, 1.98), frame_wood, col, emission=0.14)
+        _add_framed_poster("bed_poster_cat", "poster_cat.png", 0.28, 0.36, (cx - 0.06, wy - 0.02, 2.04), white_mat, col, emission=0.12)
+        _add_framed_poster("bed_poster_sun", "poster_sunset.png", 0.28, 0.36, (cx - 0.78, wy - 0.02, 1.56), white_mat, col, emission=0.14)
+        _add_framed_poster("bed_calendar", "calendar_wall.png", 0.22, 0.28, (cx - 0.12, wy - 0.02, 1.54), white_mat, col, emission=0.10)
+
+        # Floating wooden shelf packed with colorful books, mug, alarm clock & plant
+        shelf = _make_beveled_box("bed_shelf_1", (0.98, 0.20, 0.036), oak_light, col, bevel=0.006)
+        shelf.location = (cx - 0.34, wy - 0.10, 1.24)
+        for bi in range(6):
+            bk = _make_beveled_box(f"bed_book_{bi}", (0.048, 0.14, 0.18 + (bi % 3) * 0.028), make_bsdf_mat(f"bed_bk_{bi}", pastel_accents[bi % len(pastel_accents)], roughness=0.72), col, bevel=0.004)
+            bk.location = (cx - 0.74 + bi * 0.058, wy - 0.10, 1.35 + (bi % 3) * 0.014)
+        mug = _make_beveled_box("bed_mug", (0.075, 0.075, 0.088), cream_mat, col, bevel=0.018)
+        mug.location = (cx - 0.26, wy - 0.10, 1.30)
+        alarm = _make_beveled_box("bed_alarm", (0.09, 0.05, 0.09), make_bsdf_mat("bed_alarm_m", (0.96, 0.74, 0.68, 1.0), roughness=0.45), col, bevel=0.02)
+        alarm.location = (cx - 0.10, wy - 0.10, 1.30)
+        _add_potted_plant("bed_shelf_plant", cx + 0.05, wy - 0.10, 1.26, 0.62, col, pot_mat, leaf_mat, leaf2_mat)
+
+        # Warm glowing fairy-light string across upper wall
+        for li in range(11):
+            lx = cx - 0.90 + li * 0.18
+            lz = 2.34 - math.sin((li / 10.0) * math.pi) * 0.14
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.024, location=(lx, wy - 0.06, lz))
             b = bpy.context.active_object
-            b.name = f"cozy_fairy_{li}"
+            b.name = f"bed_fairy_{li}"
             b.visible_shadow = False
             b.data.materials.append(bulb_mat)
             _link_only(b, col)
-        # Warm desk lamp glow
-        ld = bpy.data.lights.new("CozyBedLamp", type="POINT")
-        ld.energy = 28.0
-        ld.color = (1.0, 0.78, 0.48)
-        ld.shadow_soft_size = 0.25
-        lo = bpy.data.objects.new("CozyBedLamp", ld)
-        lo.location = (1.88, wy - 0.25, 1.32)
-        _link_only(lo, col)
+
+        # Cozy side desk with laptop & potted floor plant
+        desk = _make_beveled_box("bed_desk", (0.86, 0.42, 0.04), oak_light, col, bevel=0.008)
+        desk.location = (cx + 0.56, wy - 0.24, 0.72)
+        laptop = _make_beveled_box("bed_laptop", (0.30, 0.22, 0.018), white_mat, col, bevel=0.004)
+        laptop.location = (cx + 0.48, wy - 0.22, 0.75)
+        lap_scr = _make_beveled_box("bed_lap_scr", (0.30, 0.014, 0.20), make_bsdf_mat("bed_scr", (0.76, 0.88, 1.0, 1.0), emission=(0.70, 0.86, 1.0, 1.0), emission_strength=1.5), col, bevel=0.003)
+        lap_scr.location = (cx + 0.48, wy - 0.12, 0.85)
+        _add_potted_plant("bed_floor_plant", cx - 0.84, wy - 0.28, 0.0, 1.25, col, pot_mat, leaf_mat, leaf2_mat)
+        _add_soft_light("CozyBedLamp", "POINT", 42.0, (1.0, 0.86, 0.62), (cx - 0.25, wy - 0.30, 1.48), col, size=0.35)
 
     elif location_key == "hallway":
-        wy = 1.75
-        # Apartment door panel + crisp 4B plaque
-        door = _make_beveled_box("cozy_hall_door", (0.96, 0.06, 2.02), wood_mat, col, bevel=0.015)
-        door.location = (0.0, wy, 1.01)
-        plaque = _make_beveled_box("cozy_hall_4b", (0.28, 0.03, 0.14), frame_dark, col, bevel=0.006)
-        plaque.location = (0.0, wy - 0.04, 1.54)
-        # Warm wall sconce beside door
-        sconce = _make_beveled_box("cozy_hall_sconce", (0.14, 0.12, 0.22), bulb_mat, col, bevel=0.02)
-        sconce.location = (0.76, wy - 0.05, 1.62)
-        sd = bpy.data.lights.new("CozyHallSconce", type="POINT")
-        sd.energy = 32.0
-        sd.color = (1.0, 0.80, 0.50)
-        sd.shadow_soft_size = 0.22
-        so = bpy.data.objects.new("CozyHallSconce", sd)
-        so.location = (0.76, wy - 0.22, 1.60)
-        _link_only(so, col)
-        # Cork bulletin board + pinned notes
-        cork = _make_beveled_box("cozy_hall_board", (0.58, 0.03, 0.44), make_bsdf_mat("cozy_cork", (0.64, 0.46, 0.28, 1.0), roughness=0.90), col, bevel=0.008)
-        cork.location = (-0.86, wy - 0.02, 1.44)
-        for ni, (ox, oz, cc) in enumerate(((-0.14, 0.08, cream_mat), (0.10, 0.06, make_bsdf_mat("cozy_pn1", (0.98, 0.90, 0.52, 1.0), roughness=0.8)), (-0.02, -0.09, make_bsdf_mat("cozy_pn2", (0.86, 0.94, 0.98, 1.0), roughness=0.8)))):
-            nt_obj = _make_beveled_box(f"cozy_note_{ni}", (0.14, 0.02, 0.14), cc, col, bevel=0.002)
-            nt_obj.location = (-0.86 + ox, wy - 0.04, 1.44 + oz)
-        # Woven doormat on floor
-        mat_obj = _make_beveled_box("cozy_hall_mat", (0.88, 0.48, 0.022), make_bsdf_mat("cozy_mat", (0.54, 0.38, 0.26, 1.0), roughness=0.96), col, bevel=0.008)
-        mat_obj.location = (0.0, wy - 0.35, 0.011)
+        cx, wy = 0.0, 1.68
+        # Bright honey-oak parquet floor (completely replaces dark black floor!) + cream/sage wainscot wall
+        _make_uv_quad("hall_bright_floor", 3.6, 4.4, floor_mat, col, (cx, 0.25, 0.004), horizontal=True)
+        wall_mat = _make_room_tex_mat("hall_wall_mat", "wall_cream_wainscot.png", (0.96, 0.92, 0.84, 1.0), roughness=0.84, emission_strength=0.14)
+        _make_uv_quad("hall_bright_wall", 3.4, 3.0, wall_mat, col, (cx, wy, 1.50))
+
+        # Handsome wooden apartment door right in frame behind characters + crisp 4B plaque
+        door = _make_beveled_box("hall_door", (0.92, 0.06, 2.04), oak_light, col, bevel=0.012)
+        door.location = (cx, wy - 0.02, 1.02)
+        # Door trim molding
+        for bx, bw, bh, bz in (
+            (cx, 1.04, 0.06, 2.06),
+            (cx - 0.49, 0.06, 2.08, 1.04),
+            (cx + 0.49, 0.06, 2.08, 1.04),
+        ):
+            tr = _make_beveled_box(f"hall_trim_{bx:.2f}_{bz:.2f}", (bw, 0.08, bh), white_mat, col, bevel=0.006)
+            tr.location = (bx, wy - 0.02, bz)
+        # Recessed decorative panels
+        for pz in (0.62, 1.38):
+            pn = _make_beveled_box(f"hall_panel_{pz:.2f}", (0.68, 0.072, 0.56), make_bsdf_mat(f"hall_pn_{pz}", (0.76, 0.60, 0.42, 1.0), roughness=0.66), col, bevel=0.01)
+            pn.location = (cx, wy - 0.024, pz)
+        # Brass door handle & peephole
+        handle = _make_beveled_box("hall_handle", (0.11, 0.05, 0.032), brass_mat, col, bevel=0.008)
+        handle.location = (cx + 0.31, wy - 0.065, 1.00)
+        peep = _make_beveled_box("hall_peep", (0.036, 0.025, 0.036), brass_mat, col, bevel=0.012)
+        peep.location = (cx, wy - 0.06, 1.62)
+        # Crisp 4B plaque
+        pl_mat = _make_room_tex_mat("hall_4b_mat", "plaque_4b.png", (0.24, 0.28, 0.34, 1.0), roughness=0.45, emission_strength=0.14)
+        _make_uv_quad("hall_4b_plaque", 0.28, 0.14, pl_mat, col, (cx, wy - 0.062, 1.82))
+
+        # Warm glowing sconce beside door
+        sconce = _make_beveled_box("hall_sconce", (0.13, 0.11, 0.20), bulb_mat, col, bevel=0.025)
+        sconce.location = (cx + 0.68, wy - 0.06, 1.68)
+        _add_soft_light("CozyHallSconce", "POINT", 58.0, (1.0, 0.88, 0.66), (cx + 0.68, wy - 0.26, 1.68), col, size=0.35)
+
+        # Cork board with colorful sticky notes + 2 framed botanical/cat prints
+        board_fr = _make_beveled_box("hall_board_fr", (0.50, 0.03, 0.42), frame_wood, col, bevel=0.008)
+        board_fr.location = (cx - 0.78, wy - 0.02, 1.66)
+        st_mat = _make_room_tex_mat("hall_sticky_mat", "sticky_notes.png", (0.86, 0.68, 0.50, 1.0), roughness=0.86, emission_strength=0.10)
+        _make_uv_quad("hall_sticky_board", 0.45, 0.37, st_mat, col, (cx - 0.78, wy - 0.038, 1.66))
+        _add_framed_poster("hall_poster_bot", "poster_botanical.png", 0.28, 0.37, (cx + 0.76, wy - 0.02, 2.08), white_mat, col, emission=0.10)
+        _add_framed_poster("hall_poster_cat", "poster_cat.png", 0.26, 0.34, (cx - 0.78, wy - 0.02, 2.12), white_mat, col, emission=0.10)
+
+        # Shoe bench + key tray + 2 lush potted plants + woven doormat
+        bench = _make_beveled_box("hall_bench", (0.64, 0.30, 0.38), oak_light, col, bevel=0.012)
+        bench.location = (cx - 0.82, wy - 0.18, 0.19)
+        tray = _make_beveled_box("hall_tray", (0.18, 0.14, 0.028), cream_mat, col, bevel=0.008)
+        tray.location = (cx - 0.78, wy - 0.16, 0.40)
+        _add_potted_plant("hall_plant_L", cx - 0.68, wy - 0.28, 0.0, 1.15, col, pot_mat, leaf_mat, leaf2_mat)
+        _add_potted_plant("hall_plant_R", cx + 0.72, wy - 0.26, 0.0, 1.25, col, pot_mat, leaf_mat, leaf2_mat)
+        mat_obj = _make_beveled_box("hall_doormat", (0.86, 0.46, 0.020), make_bsdf_mat("hall_mat_m", (0.76, 0.58, 0.42, 1.0), roughness=0.94), col, bevel=0.008)
+        mat_obj.location = (cx, wy - 0.34, 0.012)
 
     elif location_key == "kitchen":
-        wy = 1.65
-        # Light ceramic tile backsplash
-        tile = _make_beveled_box("cozy_kit_backsplash", (2.6, 0.04, 0.72), cream_mat, col, bevel=0.008)
-        tile.location = (0.0, wy, 1.24)
-        # Wooden shelf + mugs & jars
-        kshelf = _make_beveled_box("cozy_kit_shelf", (1.65, 0.22, 0.045), wood_mat, col, bevel=0.008)
-        kshelf.location = (-0.15, wy - 0.10, 1.54)
-        for ji, (jx, jc) in enumerate(((-0.70, accent_colors[3]), (-0.42, accent_colors[0]), (-0.14, cream_mat), (0.16, accent_colors[2]), (0.44, accent_colors[1]))):
-            jar = _make_beveled_box(f"cozy_kit_item_{ji}", (0.11, 0.11, 0.15 if ji % 2 == 0 else 0.11), make_bsdf_mat(f"cozy_ki_{ji}", jc if isinstance(jc, tuple) else (0.94, 0.90, 0.84, 1.0), roughness=0.45), col, bevel=0.02)
-            jar.location = (jx, wy - 0.10, 1.63)
-        # Warm under-shelf light strip
-        kd = bpy.data.lights.new("CozyKitStrip", type="AREA")
-        kd.energy = 38.0
-        kd.color = (1.0, 0.86, 0.62)
-        kd.size = 1.4
-        ko = bpy.data.objects.new("CozyKitStrip", kd)
-        ko.location = (-0.15, wy - 0.18, 1.48)
-        _link_only(ko, col)
+        cx, wy = 0.0, 1.62
+        # Bright honey-oak floor + crisp white/soft-mint subway tile backsplash wall
+        _make_uv_quad("kit_bright_floor", 3.6, 4.4, floor_mat, col, (cx, 0.25, 0.004), horizontal=True)
+        tile_mat = _make_room_tex_mat("kit_tile_mat", "kitchen_tile_mint.png", (0.92, 0.97, 0.95, 1.0), roughness=0.38, emission_strength=0.14)
+        _make_uv_quad("kit_tile_wall", 3.4, 3.0, tile_mat, col, (cx, wy, 1.50))
+
+        # Light countertop + lower cabinets + upper mint/cream cabinets
+        counter = _make_beveled_box("kit_counter", (2.6, 0.46, 0.05), white_mat, col, bevel=0.008)
+        counter.location = (cx - 0.10, wy - 0.23, 0.88)
+        low_cab = _make_beveled_box("kit_low_cab", (2.6, 0.42, 0.86), mint_mat, col, bevel=0.01)
+        low_cab.location = (cx - 0.10, wy - 0.21, 0.43)
+        # Upper cabinets on left & right framing open wooden shelves
+        for side in (-1.0, 1.0):
+            uc = _make_beveled_box(f"kit_ucab_{'L' if side < 0 else 'R'}", (0.58, 0.28, 0.56), cream_mat, col, bevel=0.01)
+            uc.location = (cx + side * 0.82, wy - 0.14, 2.08)
+
+        # Open wooden shelves packed with colorful mugs, stacked plates, spice jars & cookbooks
+        for sz in (1.58, 1.94):
+            sh = _make_beveled_box(f"kit_shelf_{sz:.2f}", (0.98, 0.22, 0.036), oak_light, col, bevel=0.006)
+            sh.location = (cx - 0.04, wy - 0.11, sz)
+        for ji in range(5):
+            jcol = pastel_accents[ji % len(pastel_accents)]
+            jar = _make_beveled_box(f"kit_jar_{ji}", (0.095, 0.095, 0.12 + (ji % 2) * 0.04), make_bsdf_mat(f"kit_jm_{ji}", jcol, roughness=0.38), col, bevel=0.018)
+            jar.location = (cx - 0.42 + ji * 0.15, wy - 0.11, 1.67)
+        for pi in range(3):
+            pl = _make_beveled_box(f"kit_plate_{pi}", (0.19, 0.19, 0.022), white_mat, col, bevel=0.01)
+            pl.location = (cx - 0.30, wy - 0.11, 1.97 + pi * 0.024)
+        for bi in range(3):
+            cb = _make_beveled_box(f"kit_book_{bi}", (0.048, 0.15, 0.20), make_bsdf_mat(f"kit_cb_{bi}", pastel_accents[(bi + 2) % len(pastel_accents)], roughness=0.72), col, bevel=0.004)
+            cb.location = (cx + 0.08 + bi * 0.056, wy - 0.11, 2.06)
+        _add_potted_plant("kit_herb_pot", cx + 0.34, wy - 0.11, 1.96, 0.56, col, pot_mat, leaf_mat, leaf2_mat)
+
+        # Minimalist wall clock right inside frame
+        clk_mat = _make_room_tex_mat("kit_clock_mat", "clock_face.png", (0.98, 0.96, 0.92, 1.0), roughness=0.55, emission_strength=0.14)
+        _make_uv_quad("kit_clock", 0.28, 0.28, clk_mat, col, (cx + 0.62, wy - 0.02, 1.66))
+
+        # Bright pastel fridge on right with colorful magnets & sticky notes
+        fridge = _make_beveled_box("kit_fridge", (0.68, 0.54, 1.78), make_bsdf_mat("kit_fridge_m", (0.92, 0.96, 0.95, 1.0), roughness=0.28), col, bevel=0.03)
+        fridge.location = (cx + 0.88, wy - 0.28, 0.89)
+        fnotes = _make_room_tex_mat("kit_fnotes", "sticky_notes.png", (0.95, 0.92, 0.85, 1.0), roughness=0.82, emission_strength=0.10)
+        _make_uv_quad("kit_fridge_notes", 0.42, 0.36, fnotes, col, (cx + 0.84, wy - 0.56, 1.38))
+
+        # Hanging rail + cute pan/ladle + countertop kettle, toaster, cutting board & fruit bowl
+        rail = _make_beveled_box("kit_rail", (0.76, 0.025, 0.025), brass_mat, col, bevel=0.006)
+        rail.location = (cx - 0.08, wy - 0.04, 1.28)
+        for hi in range(3):
+            ut = _make_beveled_box(f"kit_ut_{hi}", (0.04, 0.02, 0.18 + (hi == 1) * 0.04), brass_mat if hi < 2 else make_bsdf_mat("kit_pan", (0.28, 0.30, 0.34, 1.0), roughness=0.4), col, bevel=0.008)
+            ut.location = (cx - 0.30 + hi * 0.20, wy - 0.05, 1.18)
+        kettle = _make_beveled_box("kit_kettle", (0.16, 0.16, 0.19), make_bsdf_mat("kit_ket_m", (0.98, 0.78, 0.78, 1.0), roughness=0.26), col, bevel=0.04)
+        kettle.location = (cx - 0.54, wy - 0.24, 1.00)
+        toaster = _make_beveled_box("kit_toaster", (0.20, 0.14, 0.15), cream_mat, col, bevel=0.025)
+        toaster.location = (cx - 0.22, wy - 0.24, 0.98)
+        board = _make_beveled_box("kit_board", (0.28, 0.20, 0.024), oak_light, col, bevel=0.006)
+        board.location = (cx + 0.12, wy - 0.26, 0.92)
+        bowl = _make_beveled_box("kit_bowl", (0.20, 0.20, 0.08), white_mat, col, bevel=0.03)
+        bowl.location = (cx + 0.40, wy - 0.26, 0.95)
+        for fi, fc in enumerate(((0.98, 0.42, 0.36, 1.0), (0.98, 0.76, 0.22, 1.0), (0.58, 0.84, 0.36, 1.0))):
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.042, location=(cx + 0.36 + fi * 0.042, wy - 0.26, 1.00))
+            fr_o = bpy.context.active_object
+            fr_o.name = f"kit_fruit_{fi}"
+            fr_o.data.materials.append(make_bsdf_mat(f"kit_fr_{fi}", fc, roughness=0.45))
+            _link_only(fr_o, col)
+        # Warm under-shelf light strip (shadowless for fast EEVEE Next!)
+        _add_soft_light("CozyKitStrip", "AREA", 72.0, (1.0, 0.92, 0.72), (cx - 0.04, wy - 0.24, 1.50), col, size=1.2)
 
 
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
@@ -1898,6 +2197,29 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
         bpy.context.scene.render.filepath = str(out_p)
         bpy.ops.render.render(write_still=True)
         print(f"[GATE 1] Rendered {out_p}")
+
+        if loc == "kitchen":
+            # Fast waist-up close-up of girl to verify procedural apron fit & zero clipping with hair/hoodie
+            chars["hero"]["arm"].hide_render = True
+            for ch in chars["hero"]["arm"].children_recursive:
+                ch.hide_render = True
+            girl_tgt = Vector((gx, gy, gz + 0.84))
+            ap_empty = bpy.data.objects.new("CamTarget_girl_apron", None)
+            ap_empty.location = girl_tgt
+            _link_only(ap_empty, col_fx)
+            create_camera(
+                [gx - 0.14, gy - 1.38, gz + 0.96],
+                [girl_tgt.x, girl_tgt.y, girl_tgt.z],
+                46.0,
+                4.0,
+                col_fx,
+                focus_obj=chars["girl"]["eye_focus"],
+                track_obj=ap_empty,
+            )
+            ap_out = out_dir / "gate1_girl_apron.png"
+            bpy.context.scene.render.filepath = str(ap_out)
+            bpy.ops.render.render(write_still=True)
+            print(f"[GATE 1] Rendered {ap_out}")
 
 
 def run_gate_2(manifest: dict[str, Any]) -> None:
