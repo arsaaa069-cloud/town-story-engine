@@ -168,10 +168,11 @@ HAIR_TUNING: dict[str, dict[str, Any]] = {
         "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
         "offset_y": float(os.environ.get("GIRL_HAIR_OFFSET_Y", "0.02")),
         "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.16")),
-        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "0.0")),
+        "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "-90.0")),
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
         "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", "1.48")),
         "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", "auto"),
+        "auto_orient": os.environ.get("GIRL_HAIR_AUTO_ORIENT", "1").strip().lower() in ("1", "true", "yes", "on"),
     },
 }
 

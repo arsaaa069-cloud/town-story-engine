@@ -569,7 +569,69 @@ def _lock_hair_to_head_bone(
     tune = config.HAIR_TUNING.get(
         char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.04, "rot_z_deg": 0.0, "scale": 1.0, "width_mult": 1.45, "scale_mode": "auto"}
     )
-    rot_z = math.radians(float(tune.get("rot_z_deg", 0.0)))
+    chosen_rot_deg = float(tune.get("rot_z_deg", 0.0))
+
+    # Vertex orientation check ONLY for girl_hair: ensure long lower curls sit behind head (+Y)
+    # and the open face cutout faces the camera (-Y) with minimal eye/mouth occlusion.
+    if char_key == "girl" and bool(tune.get("auto_orient", False)):
+        h_mn0, h_mx0 = _mesh_world_bbox([head_mesh])
+        h_ctr0 = (h_mn0 + h_mx0) * 0.5
+        h_sz0 = h_mx0 - h_mn0
+        raw_pts = [m.matrix_world @ v.co for m in meshes for v in m.data.vertices]
+        mode_req0 = str(tune.get("scale_mode", "auto")).lower()
+        w_mult0 = float(tune.get("width_mult", 1.48))
+        u_sc0 = float(tune.get("scale", 1.0))
+        off_x0 = float(tune.get("offset_x", 0.0))
+        off_y0 = float(tune.get("offset_y", 0.0))
+        off_z0 = float(tune.get("offset_z", 0.16))
+
+        eval_rows = []
+        best_tuple = None
+        for cand_deg in (-90.0, 90.0, 0.0, 180.0):
+            rm3 = Matrix.Rotation(math.radians(cand_deg), 3, "Z")
+            rpts = [rm3 @ p for p in raw_pts]
+            rx_span = max(p.x for p in rpts) - min(p.x for p in rpts)
+            if mode_req0 == "native_stud" or (mode_req0 == "auto" and 1.25 <= rx_span <= 3.80):
+                sc_c = stud_to_m * u_sc0
+            else:
+                sc_c = ((h_sz0.x * w_mult0) / max(1e-4, rx_span)) * u_sc0
+            spts = [p * sc_c for p in rpts]
+            z_lo = min(p.z for p in spts)
+            z_hi = max(p.z for p in spts)
+            cz_cut = z_lo + 0.72 * max(1e-4, z_hi - z_lo)
+            cpts = [p for p in spts if p.z >= cz_cut] or spts
+            ccx = (min(p.x for p in cpts) + max(p.x for p in cpts)) * 0.5
+            ccy = (min(p.y for p in cpts) + max(p.y for p in cpts)) * 0.5
+            d_vec = Vector((h_ctr0.x - ccx + off_x0, h_ctr0.y - ccy + off_y0, (h_mx0.z + off_z0) - z_hi))
+            ppts = [p + d_vec for p in spts]
+
+            low_pts = [p for p in ppts if p.z < h_mn0.z + 0.05 * h_sz0.z]
+            if not low_pts:
+                mid_z = (z_lo + z_hi) * 0.5 + d_vec.z
+                low_pts = [p for p in ppts if p.z < mid_z] or ppts
+            lower_mean_y_rel = (sum(p.y for p in low_pts) / len(low_pts)) - h_ctr0.y
+            front_eye_blk = sum(
+                1 for p in ppts
+                if abs(p.x - h_ctr0.x) <= 0.34 * h_sz0.x
+                and (h_mn0.z + 0.05 * h_sz0.z) <= p.z <= (h_mx0.z - 0.25 * h_sz0.z)
+                and p.y < (h_ctr0.y - 0.15 * h_sz0.y)
+            )
+            back_ok = 1 if lower_mean_y_rel > 0.0 else 0
+            # Prefer hair strictly behind head (+Y), minimal front eye block, and furthest back tail
+            score = (back_ok, -front_eye_blk, lower_mean_y_rel)
+            eval_rows.append(f"{cand_deg:+.0f}deg(back_y={lower_mean_y_rel:+.3f},eye_blk={front_eye_blk})")
+            if best_tuple is None or score > best_tuple[0]:
+                best_tuple = (score, cand_deg, lower_mean_y_rel, front_eye_blk)
+
+        if best_tuple is not None:
+            _sc, chosen_rot_deg, win_by, win_blk = best_tuple
+            print(f"[GIRL_HAIR_ORIENT:scan] " + " | ".join(eval_rows))
+            print(
+                f"[GIRL_HAIR_ORIENT:chosen] rot_z={chosen_rot_deg:+.0f}deg "
+                f"lower_mean_y_rel={win_by:+.3f}m behind_head={win_by > 0.0} eye_block_verts={win_blk}"
+            )
+
+    rot_z = math.radians(chosen_rot_deg)
     if abs(rot_z) > 1e-4:
         rot_mat = Matrix.Rotation(rot_z, 4, "Z")
         for m in meshes:
@@ -691,7 +753,7 @@ def _lock_hair_to_head_bone(
     w_sz = w_mx - w_mn
     print(
         f"[HAIR_BBOX:{char_key}] mode={used_mode} raw=({f_size.x:.2f},{f_size.y:.2f},{f_size.z:.2f}) "
-        f"sc={sc:.3f} rot_z={tune.get('rot_z_deg', 0.0):.0f} tex={tex_cnt} "
+        f"sc={sc:.3f} rot_z={chosen_rot_deg:.0f} tex={tex_cnt} "
         f"center=({w_ctr.x:.3f},{w_ctr.y:.3f},{w_ctr.z:.3f}) "
         f"size=({w_sz.x:.3f},{w_sz.y:.3f},{w_sz.z:.3f}) z=[{w_mn.z:.3f}..{w_mx.z:.3f}]"
     )
