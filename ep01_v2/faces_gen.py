@@ -667,7 +667,7 @@ def build_custom_face_variants(char: str, src_png: Path, faces_dir: Path | None 
     _add_soft_blush(im_happy, strength=0.42, hatches=False)
     hd = ImageDraw.Draw(im_happy)
     alw = max(3, int(round(lw * 1.55)))
-    arc_t = 0.64 if char == "girl" else 0.54
+    arc_t = 0.67 if char == "girl" else 0.54
     common_ecy = sum(eob[1] + (eob[3] - eob[1]) * arc_t for eob in (le_eye, re_eye)) * 0.5
     common_erx = max(12.0, sum((eob[2] - eob[0]) * 0.42 for eob in (le_eye, re_eye)) * 0.5)
     common_ery = max(7.0, sum((eob[3] - eob[1]) * 0.34 for eob in (le_eye, re_eye)) * 0.5)

@@ -735,31 +735,31 @@ def _lock_hair_to_head_bone(
             w_back = max(0.0, min(1.0, (wp.y - h_center.y) / max(1e-4, 0.42 * h_size.y)))
             w_tuck = max(w_top, w_back)
             if w_tuck > 0.01:
-                fac = 1.0 - 0.115 * w_tuck
+                fac = 1.0 - 0.07 * w_tuck
                 wp = h_center + (wp - h_center) * fac
                 v.co = hmw_i @ wp
                 tucked_h += 1
         head_mesh.data.update()
 
         moved_b = 0
-        eye_z_lo = h_mn.z + 0.26 * h_size.z
-        eye_z_hi = h_mn.z + 0.76 * h_size.z
+        eye_z_lo = h_mn.z + 0.24 * h_size.z
+        eye_z_hi = h_mn.z + 0.78 * h_size.z
         for m in meshes:
             mw_f = m.matrix_world
             mw_i = mw_f.inverted()
             for v in m.data.vertices:
                 wp = mw_f @ v.co
-                if wp.y < (h_center.y - 0.12 * h_size.y) and (h_mn.x - 0.04) <= wp.x <= (h_center.x - 0.01) and eye_z_lo <= wp.z <= eye_z_hi:
-                    tx = max(0.0, 1.0 - abs(wp.x - (h_center.x - 0.068)) / 0.085)
-                    tz = max(0.0, 1.0 - abs(wp.z - (h_mn.z + 0.48 * h_size.z)) / 0.12)
-                    w = (tx * tz) ** 1.4
+                if wp.y < (h_center.y - 0.10 * h_size.y) and (h_mn.x - 0.05) <= wp.x <= (h_center.x - 0.005) and eye_z_lo <= wp.z <= eye_z_hi:
+                    tx = max(0.0, 1.0 - abs(wp.x - (h_center.x - 0.064)) / 0.095)
+                    tz = max(0.0, 1.0 - abs(wp.z - (h_mn.z + 0.46 * h_size.z)) / 0.13)
+                    w = (tx * tz) ** 1.35
                     if w > 0.01:
-                        wp.z += 0.018 * w
-                        wp.x -= 0.018 * w
+                        wp.z += 0.022 * w
+                        wp.x -= 0.020 * w
                         v.co = mw_i @ wp
                         moved_b += 1
             m.data.update()
-        print(f"[GIRL_FIT] tucked_head_verts={tucked_h} lifted_bang_verts={moved_b} (+0.018m Z / -0.018m X)")
+        print(f"[GIRL_FIT] tucked_head_verts={tucked_h} lifted_bang_verts={moved_b} (+0.022m Z / -0.020m X)")
 
     # Step 6: Bake final rotation & scale cleanly (keep world location for bone pivot math)
     bpy.ops.object.select_all(action="DESELECT")
@@ -968,6 +968,40 @@ def build_r6_character(
 
     _place_part("Torso", "Torso", shirt_mat, shirt_uv_part="Torso")
     head = _place_part("Head", "Head", head_mat, shirt_uv_part=None)
+    if char_key == "girl":
+        # Sculpt ONLY girl's Head into a compact, softly tapered Roblox Woman / Female R15-style head
+        # (preserves exact front face UV mapping, R6 skeleton, body, and pink hoodie!)
+        bpy.context.view_layer.update()
+        _hmn, _hmx = _mesh_world_bbox([head])
+        _hctr = (_hmn + _hmx) * 0.5
+        _hsz = _hmx - _hmn
+        _neck_z = _hmn.z  # anchor bottom to hoodie collar so head never floats
+        _hmw = head.matrix_world
+        _hmw_i = _hmw.inverted()
+        for v in head.data.vertices:
+            wp = _hmw @ v.co
+            dx = wp.x - _hctr.x
+            dy = wp.y - _hctr.y
+            dz = wp.z - _neck_z
+            # 1) Compact overall female proportions (slimmer sides & softer height)
+            dx *= 0.88
+            dy *= 0.90
+            dz *= 0.92
+            # 2) Smooth Woman-head jawline taper toward a delicate rounded chin
+            t_jaw = max(0.0, min(1.0, ((_hctr.z - _neck_z) * 0.92 - dz) / max(1e-4, 0.5 * _hsz.z * 0.92)))
+            jaw_x = 1.0 - 0.16 * (t_jaw ** 1.55)
+            jaw_y = 1.0 - 0.08 * (t_jaw ** 1.60)
+            dx *= jaw_x
+            dy *= jaw_y
+            # 3) Very gentle upper-temple rounding for natural anime silhouette
+            t_top = max(0.0, min(1.0, (dz - 0.62 * _hsz.z * 0.92) / max(1e-4, 0.38 * _hsz.z * 0.92)))
+            dx *= 1.0 - 0.06 * (t_top ** 1.7)
+            v.co = _hmw_i @ Vector((_hctr.x + dx, _hctr.y + dy, _neck_z + dz))
+        head.data.update()
+        bpy.context.view_layer.update()
+        _nmn, _nmx = _mesh_world_bbox([head])
+        _nsz = _nmx - _nmn
+        print(f"[GIRL_WOMAN_HEAD] size=({_nsz.x:.3f}, {_nsz.y:.3f}, {_nsz.z:.3f})m z=[{_nmn.z:.3f}..{_nmx.z:.3f}]")
     _place_part("Left Arm", "LeftArm", shirt_mat, shirt_uv_part="LeftArm")
     _place_part("Right Arm", "RightArm", shirt_mat, shirt_uv_part="RightArm")
     _place_part("Left Leg", "LeftLeg", pants_mat, shirt_uv_part=None)
