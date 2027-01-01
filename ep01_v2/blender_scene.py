@@ -264,9 +264,10 @@ def _make_faceplate(
 
 
 def _apply_roblox_shirt_uv(obj: bpy.types.Object, part: str) -> None:
-    """Apply exact Roblox R6 Classic Shirt 585x559 UV mapping onto a box mesh (-Y = front).
+    """Apply exact Roblox R6 Classic Shirt 585x559 UV mapping onto a box OR real beveled R6 mesh (-Y = front).
 
-    Eliminates diagonal stripes and UV triangles cleanly across Torso, LeftArm, RightArm.
+    Normalizes against the WHOLE part mesh bounds so beveled R6 edge strips wrap seamlessly
+    without repeating squares or diagonal stripes.
     """
     W, H = 585.0, 559.0
     if part == "Torso":
@@ -275,8 +276,8 @@ def _apply_roblox_shirt_uv(obj: bpy.types.Object, part: str) -> None:
             "back":   (427, 74,  555, 202),  # +Y
             "top":    (231, 8,   359, 72),   # +Z
             "bottom": (231, 204, 359, 268),  # -Z
-            "right":  (165, 74,  229, 202),  # +X (viewer left when facing -Y)
-            "left":   (361, 74,  425, 202),  # -X (viewer right when facing -Y)
+            "right":  (165, 74,  229, 202),  # +X (viewer right when facing -Y)
+            "left":   (361, 74,  425, 202),  # -X (viewer left when facing -Y)
         }
     elif part == "RightArm":
         rects = {
@@ -298,6 +299,18 @@ def _apply_roblox_shirt_uv(obj: bpy.types.Object, part: str) -> None:
         }
 
     mesh = obj.data
+    if not mesh.vertices:
+        return
+    all_x = [v.co.x for v in mesh.vertices]
+    all_y = [v.co.y for v in mesh.vertices]
+    all_z = [v.co.z for v in mesh.vertices]
+    bx0, bx1 = min(all_x), max(all_x)
+    by0, by1 = min(all_y), max(all_y)
+    bz0, bz1 = min(all_z), max(all_z)
+    sx = max(1e-5, bx1 - bx0)
+    sy = max(1e-5, by1 - by0)
+    sz = max(1e-5, bz1 - bz0)
+
     uv_layer = mesh.uv_layers.active or mesh.uv_layers.new(name="UVMap")
     for poly in mesh.polygons:
         n = poly.normal
@@ -312,26 +325,25 @@ def _apply_roblox_shirt_uv(obj: bpy.types.Object, part: str) -> None:
         u0, u1 = x0 / W, x1 / W
         v_top, v_bot = 1.0 - (y0 / H), 1.0 - (y1 / H)
 
-        verts = [mesh.vertices[mesh.loops[li].vertex_index].co for li in poly.loop_indices]
-        xs = [co.x for co in verts]
-        ys = [co.y for co in verts]
-        zs = [co.z for co in verts]
-        for li, co in zip(poly.loop_indices, verts):
+        for li in poly.loop_indices:
+            co = mesh.vertices[mesh.loops[li].vertex_index].co
             if face_key == "front":
-                su = (co.x - min(xs)) / max(1e-5, max(xs) - min(xs))
-                sv = (co.z - min(zs)) / max(1e-5, max(zs) - min(zs))
+                su = (co.x - bx0) / sx
+                sv = (co.z - bz0) / sz
             elif face_key == "back":
-                su = 1.0 - (co.x - min(xs)) / max(1e-5, max(xs) - min(xs))
-                sv = (co.z - min(zs)) / max(1e-5, max(zs) - min(zs))
+                su = 1.0 - (co.x - bx0) / sx
+                sv = (co.z - bz0) / sz
             elif face_key in ("top", "bottom"):
-                su = (co.x - min(xs)) / max(1e-5, max(xs) - min(xs))
-                sv = (co.y - min(ys)) / max(1e-5, max(ys) - min(ys))
+                su = (co.x - bx0) / sx
+                sv = (co.y - by0) / sy
             elif face_key == "right":
-                su = 1.0 - (co.y - min(ys)) / max(1e-5, max(ys) - min(ys))
-                sv = (co.z - min(zs)) / max(1e-5, max(zs) - min(zs))
+                su = 1.0 - (co.y - by0) / sy
+                sv = (co.z - bz0) / sz
             else:
-                su = (co.y - min(ys)) / max(1e-5, max(ys) - min(ys))
-                sv = (co.z - min(zs)) / max(1e-5, max(zs) - min(zs))
+                su = (co.y - by0) / sy
+                sv = (co.z - bz0) / sz
+            su = max(0.0, min(1.0, su))
+            sv = max(0.0, min(1.0, sv))
             uv_layer.data[li].uv = (u0 + su * (u1 - u0), v_bot + sv * (v_top - v_bot))
 
 
@@ -365,12 +377,100 @@ def make_shirt_mat(
     return mat
 
 
+def _conv_rbx_front(p: list[float] | tuple[float, float, float]) -> Vector:
+    """Roblox space (x right, y up, -z forward) -> Blender space (-Y forward, det=+1 right-handed)."""
+    return Vector((-float(p[0]), float(p[2]), float(p[1])))
+
+
+def _mesh_world_bbox(meshes: list[bpy.types.Object]) -> tuple[Vector, Vector]:
+    """Exact world-space bounding box computed from actual mesh vertices (immune to stale bound_box)."""
+    ms = [o for o in meshes if o.type == "MESH" and len(o.data.vertices) > 0]
+    if not ms:
+        return Vector((0, 0, 0)), Vector((0, 0, 0))
+    bpy.context.view_layer.update()
+    pts = [m.matrix_world @ v.co for m in ms for v in m.data.vertices]
+    mn = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
+    mx = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
+    return mn, mx
+
+
+def _make_r6_part_mesh(
+    name: str,
+    part_data: dict[str, Any],
+    scale_m: float,
+    material: bpy.types.Material,
+    col: bpy.types.Collection,
+) -> bpy.types.Object:
+    """Build authentic classic Roblox R6 part mesh from assets/avatars_classic/ben/avatar.json."""
+    verts = [(_conv_rbx_front(v) * scale_m) for v in part_data["verts"]]
+    faces = [list(f) for f in part_data["faces"]]
+    me = bpy.data.meshes.new(name + "_mesh")
+    me.from_pydata(verts, [], faces)
+    uv_layer = me.uv_layers.new(name="UVMap")
+    uvs = part_data["uvs"]
+    for loop in me.loops:
+        u, v = uvs[loop.vertex_index]
+        uv_layer.data[loop.index].uv = (float(u), 1.0 - float(v))
+    for poly in me.polygons:
+        poly.use_smooth = True
+    me.validate()
+    me.update()
+    if len(me.vertices) == len(part_data.get("normals", [])):
+        try:
+            me.normals_split_custom_set_from_vertices([_conv_rbx_front(n).normalized() for n in part_data["normals"]])
+        except Exception:
+            pass
+    me.materials.append(material)
+    obj = bpy.data.objects.new(name, me)
+    _link_only(obj, col)
+    return obj
+
+
+def make_r6_head_mat(
+    name: str,
+    skin_rgba: tuple[float, float, float, float],
+    face_png: Path | None,
+) -> bpy.types.Material:
+    """Authentic Roblox rounded R6 Head material: warm skin + face RGBA decal (extension=CLIP).
+
+    Leaves a named `sr_face_tex` node so Gate 2 can swap blink / blush / expressions directly.
+    """
+    mat = bpy.data.materials.new(name)
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Roughness"].default_value = 0.56
+    if "Specular IOR Level" in bsdf.inputs:
+        bsdf.inputs["Specular IOR Level"].default_value = 0.22
+    if face_png is not None and face_png.is_file():
+        tex = nt.nodes.new("ShaderNodeTexImage")
+        tex.name = "sr_face_tex"
+        img = bpy.data.images.load(str(face_png), check_existing=False)
+        img.reload()
+        tex.image = img
+        tex.interpolation = "Cubic"
+        tex.extension = "CLIP"
+        mix = nt.nodes.new("ShaderNodeMix")
+        mix.name = "sr_face_mix"
+        mix.data_type = "RGBA"
+        mix.inputs[6].default_value = skin_rgba
+        nt.links.new(tex.outputs["Alpha"], mix.inputs[0])
+        nt.links.new(tex.outputs["Color"], mix.inputs[7])
+        nt.links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+    else:
+        bsdf.inputs["Base Color"].default_value = skin_rgba
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    return mat
+
+
 def _center_group_origin(meshes: list[bpy.types.Object]) -> None:
     """Bake geometry center to world (0,0,0) across a group of imported GLB meshes."""
     if not meshes:
         return
     bpy.context.view_layer.update()
-    mn, mx = world_bbox(meshes)
+    mn, mx = _mesh_world_bbox(meshes)
     center = (mn + mx) * 0.5
     for m in meshes:
         m.location -= center
@@ -409,17 +509,24 @@ def _lock_hair_to_head_bone(
     arm_obj: bpy.types.Object,
     head_mesh: bpy.types.Object,
     char_key: str,
+    stud_to_m: float = 0.28,
+    hair_path: Path | None = None,
 ) -> list[bpy.types.Object]:
     """Rigid UGC hair lock preserving embedded glTF node quaternions & PNG textures.
 
     - Applies node transforms into mesh vertices first (NEVER overwrites obj.rotation_euler).
     - Rotates around world Z by per-wig rot_z_deg (hero & girl GLBs differ by 180 deg).
-    - Scales strictly by X-width relative to R6 head (~1.32x), NOT max dim.
-    - Aligns vertically by max_z (crown top slightly above head max_z) so long strands drape down.
+    - Scale mode 'auto': real Roblox UGC wigs exported in studs (raw width ~1.25..3.8 studs)
+      use true 1:1 stud_to_m so fluffy spikes / long curls NEVER shrink the skull cap into the head!
+      Non-stud exports fall back to width_fit (~1.45x head width).
+    - Aligns X/Y by the CROWN vertices (top 25% Z) so long sweeping back hair never shifts
+      bangs forward through the nose/face; aligns Z by max_z slightly above head top.
     """
     meshes = [o for o in hair_objs if o.type == "MESH"]
     if not meshes:
         return []
+    if hair_path is not None:
+        print(f"[HAIR_FILE:{char_key}] path={hair_path} exists={hair_path.is_file()} bytes={hair_path.stat().st_size if hair_path.is_file() else 0}")
 
     # Step 1: Strip rigging/animation & unparent keeping full world matrix (preserves glTF quaternion!)
     for o in hair_objs:
@@ -445,7 +552,7 @@ def _lock_hair_to_head_bone(
     # Step 3: Apply per-wig Z rotation around centered bbox (never overwrites glTF quaternion!)
     _center_group_origin(meshes)
     tune = config.HAIR_TUNING.get(
-        char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.04, "rot_z_deg": 0.0, "scale": 1.0}
+        char_key, {"offset_x": 0.0, "offset_y": 0.0, "offset_z": 0.04, "rot_z_deg": 0.0, "scale": 1.0, "width_mult": 1.45, "scale_mode": "auto"}
     )
     rot_z = math.radians(float(tune.get("rot_z_deg", 0.0)))
     if abs(rot_z) > 1e-4:
@@ -460,25 +567,46 @@ def _lock_hair_to_head_bone(
         bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
         _center_group_origin(meshes)
 
-    # Step 4: Scale strictly by X-width relative to R6 head width (~1.32x)
+    # Step 4: Scale cleanly using exact vertex bbox
     bpy.context.view_layer.update()
-    h_mn, h_mx = world_bbox([head_mesh])
+    h_mn, h_mx = _mesh_world_bbox([head_mesh])
     h_center = (h_mn + h_mx) * 0.5
     h_size = h_mx - h_mn
-    f_mn, f_mx = world_bbox(meshes)
+    f_mn, f_mx = _mesh_world_bbox(meshes)
     f_size = f_mx - f_mn
-    fit_ratio = (h_size.x * 1.32) / max(1e-4, f_size.x)
-    sc = fit_ratio * float(tune["scale"])
+
+    mode_req = str(tune.get("scale_mode", "auto")).lower()
+    width_mult = float(tune.get("width_mult", 1.45))
+    user_sc = float(tune.get("scale", 1.0))
+    if mode_req == "native_stud" or (mode_req == "auto" and 1.25 <= f_size.x <= 3.80):
+        sc = stud_to_m * user_sc
+        used_mode = "native_stud"
+    else:
+        sc = ((h_size.x * width_mult) / max(1e-4, f_size.x)) * user_sc
+        used_mode = "width_fit"
+
     for m in meshes:
         m.scale = (m.scale.x * sc, m.scale.y * sc, m.scale.z * sc)
     bpy.context.view_layer.update()
 
-    # Step 5: Align X/Y by bbox center, Z by UPPER BOUND (max_z of wig slightly above head max_z)
-    s_mn, s_mx = world_bbox(meshes)
-    s_center = (s_mn + s_mx) * 0.5
+    # Step 5: Compute CROWN center (top 25% Z vertices) so long sweeping hair hangs behind back
+    # instead of shifting bangs forward into the eyes/nose!
+    all_pts = [m.matrix_world @ v.co for m in meshes for v in m.data.vertices]
+    s_mn = Vector((min(p.x for p in all_pts), min(p.y for p in all_pts), min(p.z for p in all_pts)))
+    s_mx = Vector((max(p.x for p in all_pts), max(p.y for p in all_pts), max(p.z for p in all_pts)))
+    s_h = max(1e-4, s_mx.z - s_mn.z)
+    crown_z = s_mn.z + 0.72 * s_h
+    crown_pts = [p for p in all_pts if p.z >= crown_z] or all_pts
+    c_mn_x = min(p.x for p in crown_pts)
+    c_mx_x = max(p.x for p in crown_pts)
+    c_mn_y = min(p.y for p in crown_pts)
+    c_mx_y = max(p.y for p in crown_pts)
+    crown_cx = (c_mn_x + c_mx_x) * 0.5
+    crown_cy = (c_mn_y + c_mx_y) * 0.5
+
     delta = Vector((
-        h_center.x - s_center.x + float(tune["offset_x"]),
-        h_center.y - s_center.y + float(tune["offset_y"]),
+        h_center.x - crown_cx + float(tune["offset_x"]),
+        h_center.y - crown_cy + float(tune["offset_y"]),
         (h_mx.z + float(tune.get("offset_z", 0.04))) - s_mx.z,
     ))
     for m in meshes:
@@ -509,16 +637,30 @@ def _lock_hair_to_head_bone(
     bpy.context.view_layer.update()
 
     # Step 9: Log final HAIR_BBOX + HEAD_BBOX for Gate 1 inspection
-    w_mn, w_mx = world_bbox(meshes)
+    w_mn, w_mx = _mesh_world_bbox(meshes)
     w_ctr = (w_mn + w_mx) * 0.5
     w_sz = w_mx - w_mn
     print(
-        f"[HAIR_BBOX:{char_key}] rot_z={tune.get('rot_z_deg', 0.0):.0f} tex={tex_cnt} "
-        f"center=({w_ctr.x:.3f}, {w_ctr.y:.3f}, {w_ctr.z:.3f}) "
-        f"size=({w_sz.x:.3f}, {w_sz.y:.3f}, {w_sz.z:.3f}) z=[{w_mn.z:.3f}..{w_mx.z:.3f}] | "
-        f"HEAD_BBOX=({h_size.x:.3f}, {h_size.y:.3f}, {h_size.z:.3f}) z=[{h_mn.z:.3f}..{h_mx.z:.3f}]"
+        f"[HAIR_BBOX:{char_key}] mode={used_mode} raw=({f_size.x:.2f},{f_size.y:.2f},{f_size.z:.2f}) "
+        f"sc={sc:.3f} rot_z={tune.get('rot_z_deg', 0.0):.0f} tex={tex_cnt} "
+        f"center=({w_ctr.x:.3f},{w_ctr.y:.3f},{w_ctr.z:.3f}) "
+        f"size=({w_sz.x:.3f},{w_sz.y:.3f},{w_sz.z:.3f}) z=[{w_mn.z:.3f}..{w_mx.z:.3f}]"
+    )
+    print(
+        f"[HEAD_BBOX:{char_key}] center=({h_center.x:.3f},{h_center.y:.3f},{h_center.z:.3f}) "
+        f"size=({h_size.x:.3f},{h_size.y:.3f},{h_size.z:.3f}) z=[{h_mn.z:.3f}..{h_mx.z:.3f}]"
     )
     return meshes
+
+
+_R6_AVATAR_CACHE: dict[str, Any] | None = None
+
+
+def _load_r6_base_avatar() -> dict[str, Any]:
+    global _R6_AVATAR_CACHE
+    if _R6_AVATAR_CACHE is None:
+        _R6_AVATAR_CACHE = json.loads(config.R6_BASE_AVATAR_JSON.read_text(encoding="utf-8"))
+    return _R6_AVATAR_CACHE
 
 
 def build_r6_character(
@@ -528,21 +670,34 @@ def build_r6_character(
     apron_glb: Path | None,
     col: bpy.types.Collection,
     shirt_png: Path | None = None,
+    custom_face_png: Path | None = None,
 ) -> dict[str, Any]:
-    """Build beveled R6 rig normalized to ~1.45-1.55m with 585x559 shirt UV, sneakers, hair lock & FacePlate."""
-    s = target_height_m / 1.50  # base template = 1.50m
-    leg_h, torso_h, head_h = 0.58 * s, 0.58 * s, 0.34 * s
-    torso_w, torso_d = 0.52 * s, 0.26 * s
-    arm_w, leg_w = 0.24 * s, 0.25 * s
-    head_w, head_d = 0.36 * s, 0.34 * s
+    """Build authentic classic Roblox R6 rig from assets/avatars_classic/ben/avatar.json.
 
-    # Armature with exact bone names used by rigid parenting & props
+    - Rounded 517-vert Roblox Head with native face UV (faces -Y camera directly).
+    - Real beveled Torso / Left Arm / Right Arm with seamless 585x559 Classic Shirt UVs.
+    - Clean dark trousers + simple beveled low-top sneakers (sole bottom at Z=0.00).
+    - Priority custom transparent PNG faces from town_pack_v1/faces/ (fallback: faces_gen).
+    - Authentic UGC GLB hair locked rigidly to Head bone using native Roblox stud scale.
+    """
+    av = _load_r6_base_avatar()
+    parts_data = av["parts"]
+    # Total classic R6 height: Head top (+2.10) - Leg bottom (-3.00) = 5.10 studs
+    stud_to_m = float(target_height_m) / 5.10
+    y_shift_studs = 3.00  # shifts feet bottom (-3.00) cleanly to Z=0.00
+
+    # Armature with exact bone names used by rigid parenting & props (facing -Y)
     arm_data = bpy.data.armatures.new(f"{char_key}_arm_data")
     arm = bpy.data.objects.new(f"{char_key}_rig", arm_data)
     _link_only(arm, col)
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode="EDIT")
     eb = arm_data.edit_bones
+
+    def _pt(x_s: float, y_s: float, z_s: float) -> tuple[float, float, float]:
+        # Roblox (x, y, z) -> Blender (-x, z, y + 3.0) scaled to meters
+        v = _conv_rbx_front((x_s, y_s + y_shift_studs, z_s)) * stud_to_m
+        return (float(v.x), float(v.y), float(v.z))
 
     def _bone(nm: str, h_pt: tuple[float, float, float], t_pt: tuple[float, float, float], parent_nm: str | None = None):
         b = eb.new(nm)
@@ -552,22 +707,38 @@ def build_r6_character(
             b.parent = eb[parent_nm]
         return b
 
-    hips_z = leg_h
-    sh_z = leg_h + torso_h
-    _bone("Root", (0, 0, 0), (0, 0, 0.15 * s))
-    _bone("Torso", (0, 0, hips_z), (0, 0, sh_z), "Root")
-    _bone("Head", (0, 0, sh_z), (0, 0, sh_z + head_h), "Torso")
-    _bone("LeftArm", (-(torso_w * 0.5 + arm_w * 0.5), 0, sh_z), (-(torso_w * 0.5 + arm_w * 0.5), 0, hips_z), "Torso")
-    _bone("RightArm", ((torso_w * 0.5 + arm_w * 0.5), 0, sh_z), ((torso_w * 0.5 + arm_w * 0.5), 0, hips_z), "Torso")
-    _bone("LeftHand", (-(torso_w * 0.5 + arm_w * 0.5), 0, hips_z), (-(torso_w * 0.5 + arm_w * 0.5), -0.06 * s, hips_z - 0.08 * s), "LeftArm")
-    _bone("RightHand", ((torso_w * 0.5 + arm_w * 0.5), 0, hips_z), ((torso_w * 0.5 + arm_w * 0.5), -0.06 * s, hips_z - 0.08 * s), "RightArm")
-    _bone("LeftLeg", (-leg_w * 0.5, 0, hips_z), (-leg_w * 0.5, 0, 0.0), "Root")
-    _bone("RightLeg", (leg_w * 0.5, 0, hips_z), (leg_w * 0.5, 0, 0.0), "Root")
+    _bone("Root", _pt(0, -3.0, 0), _pt(0, -2.5, 0))
+    _bone("Torso", _pt(0, -1.0, 0), _pt(0, 1.0, 0), "Root")
+    _bone("Head", _pt(0, 1.0, 0), _pt(0, 2.1, 0), "Torso")
+    _bone("LeftArm", _pt(-1.5, 1.0, 0), _pt(-1.5, -1.0, 0), "Torso")
+    _bone("RightArm", _pt(1.5, 1.0, 0), _pt(1.5, -1.0, 0), "Torso")
+    _bone("LeftHand", _pt(-1.5, -1.0, 0), _pt(-1.5, -1.25, -0.2), "LeftArm")
+    _bone("RightHand", _pt(1.5, -1.0, 0), _pt(1.5, -1.25, -0.2), "RightArm")
+    _bone("LeftLeg", _pt(-0.5, -1.0, 0), _pt(-0.5, -3.0, 0), "Root")
+    _bone("RightLeg", _pt(0.5, -1.0, 0), _pt(0.5, -3.0, 0), "Root")
     bpy.ops.object.mode_set(mode="OBJECT")
 
-    # Materials: Roblox 585x559 Classic Shirt blended over warm creamy-peach skin + clean dark trousers + sneakers
+    # Warm creamy-peach skin tones
     skin_rgba = (0.965, 0.808, 0.706, 1.0) if char_key == "hero" else (0.988, 0.855, 0.776, 1.0)
-    skin_mat = make_bsdf_mat(f"{char_key}_skin", skin_rgba, roughness=0.60)
+
+    # Priority face: Drive custom transparent PNG -> fallback faces_gen neutral.png
+    gen_face = config.FACES_DIR / char_key / "states" / "neutral.png"
+    if custom_face_png is not None and custom_face_png.is_file():
+        face_path: Path | None = custom_face_png
+        face_src = "drive_custom"
+    elif gen_face.is_file():
+        face_path = gen_face
+        face_src = "faces_gen"
+    else:
+        face_path = None
+        face_src = "none"
+    print(
+        f"[FACE_TEX:{char_key}] source={face_src} path={face_path} "
+        f"exists={bool(face_path and face_path.is_file())} "
+        f"bytes={face_path.stat().st_size if (face_path and face_path.is_file()) else 0}"
+    )
+
+    head_mat = make_r6_head_mat(f"{char_key}_head_mat", skin_rgba, face_path)
     cloth_tex = shirt_png if (shirt_png is not None and shirt_png.is_file()) else (
         config.TEXTURES_DIR / ("hero_hoodie.png" if char_key == "hero" else "girl_outfit.png")
     )
@@ -597,56 +768,47 @@ def build_r6_character(
         obj.matrix_world = mw
         bpy.context.view_layer.update()
 
-    # Body parts with exact Roblox 585x559 UV mapping on Torso / LeftArm / RightArm
-    torso = _make_beveled_box(f"{char_key}_Torso", (torso_w, torso_d, torso_h), shirt_mat, col, bevel=0.018 * s)
-    _apply_roblox_shirt_uv(torso, "Torso")
-    torso.location = (0, 0, hips_z + torso_h * 0.5)
-    _attach_to_bone(torso, "Torso")
+    def _place_part(part_key: str, bone_name: str, mat: bpy.types.Material, shirt_uv_part: str | None = None) -> bpy.types.Object:
+        pd = parts_data[part_key]
+        obj = _make_r6_part_mesh(f"{char_key}_{bone_name}", pd, stud_to_m, mat, col)
+        if shirt_uv_part is not None:
+            _apply_roblox_shirt_uv(obj, shirt_uv_part)
+        cx, cy, cz = pd["center"]
+        obj.location = Vector(_pt(cx, cy, cz))
+        _attach_to_bone(obj, bone_name)
+        return obj
 
-    head = _make_beveled_box(f"{char_key}_Head", (head_w, head_d, head_h), skin_mat, col, bevel=0.045 * s)
-    head.location = (0, 0, sh_z + head_h * 0.5)
-    _attach_to_bone(head, "Head")
+    _place_part("Torso", "Torso", shirt_mat, shirt_uv_part="Torso")
+    head = _place_part("Head", "Head", head_mat, shirt_uv_part=None)
+    _place_part("Left Arm", "LeftArm", shirt_mat, shirt_uv_part="LeftArm")
+    _place_part("Right Arm", "RightArm", shirt_mat, shirt_uv_part="RightArm")
+    _place_part("Left Leg", "LeftLeg", pants_mat, shirt_uv_part=None)
+    _place_part("Right Leg", "RightLeg", pants_mat, shirt_uv_part=None)
 
-    for side, bn in ((-1, "RightArm"), (1, "LeftArm")):
-        arm_m = _make_beveled_box(f"{char_key}_{bn}", (arm_w, torso_d * 0.92, torso_h * 0.98), shirt_mat, col, bevel=0.016 * s)
-        _apply_roblox_shirt_uv(arm_m, bn)
-        arm_m.location = (side * (torso_w * 0.5 + arm_w * 0.5), 0, hips_z + torso_h * 0.5)
-        _attach_to_bone(arm_m, bn)
+    # Clean simple low-top sneakers seated flush on Z=0.00 over bottom of R6 legs
+    leg_w = 1.0 * stud_to_m
+    leg_d = 1.0 * stud_to_m
+    sole_h = 0.11 * stud_to_m
+    upper_h = 0.18 * stud_to_m
+    for rbx_name, bone_name in (("Left Leg", "LeftLeg"), ("Right Leg", "RightLeg")):
+        cx, _cy, cz = parts_data[rbx_name]["center"]
+        lx, ly, _ = _pt(cx, -3.0, cz)
+        sole = _make_beveled_box(f"{char_key}_{bone_name}_Sole", (leg_w * 1.02, leg_d * 1.14, sole_h), shoe_sole_mat, col, bevel=0.008 * stud_to_m * 3.0)
+        sole.location = (lx, ly - 0.07 * stud_to_m, sole_h * 0.5)
+        _attach_to_bone(sole, bone_name)
 
-    # Clean dark trousers + simple low-top sneakers (no stripes / no UV artifacts)
-    sole_h = 0.032 * s
-    shoe_h = 0.075 * s
-    for side, bn in ((-1, "LeftLeg"), (1, "RightLeg")):
-        lx = side * leg_w * 0.5
-        leg_m = _make_beveled_box(f"{char_key}_{bn}", (leg_w * 0.96, torso_d * 0.94, leg_h - shoe_h), pants_mat, col, bevel=0.016 * s)
-        leg_m.location = (lx, 0, shoe_h + (leg_h - shoe_h) * 0.5)
-        _attach_to_bone(leg_m, bn)
-
-        shoe = _make_beveled_box(f"{char_key}_{bn}_Shoe", (leg_w * 0.98, torso_d * 1.12, shoe_h - sole_h), shoe_upper_mat, col, bevel=0.014 * s)
-        shoe.location = (lx, -0.025 * s, sole_h + (shoe_h - sole_h) * 0.5)
-        _attach_to_bone(shoe, bn)
-
-        sole = _make_beveled_box(f"{char_key}_{bn}_Sole", (leg_w * 1.00, torso_d * 1.15, sole_h), shoe_sole_mat, col, bevel=0.008 * s)
-        sole.location = (lx, -0.025 * s, sole_h * 0.5)
-        _attach_to_bone(sole, bn)
-
-    # Curved FacePlate (clean square UV, offset=0.002, visible_shadow=False)
-    default_face = config.FACES_DIR / char_key / "states" / "neutral.png"
-    print(f"[FACE_TEX:{char_key}] path={default_face} exists={default_face.is_file()} bytes={default_face.stat().st_size if default_face.is_file() else 0}")
-    faceplate = _make_faceplate(
-        f"{char_key}_FacePlate",
-        head_w, head_h, head_d,
-        default_face if default_face.is_file() else None,
-        col,
-    )
-    faceplate.location = (0, 0, sh_z + head_h * 0.5)
-    _attach_to_bone(faceplate, "Head")
+        shoe = _make_beveled_box(f"{char_key}_{bone_name}_Shoe", (leg_w * 1.01, leg_d * 1.11, upper_h), shoe_upper_mat, col, bevel=0.014 * stud_to_m * 3.0)
+        shoe.location = (lx, ly - 0.06 * stud_to_m, sole_h + upper_h * 0.5)
+        _attach_to_bone(shoe, bone_name)
 
     # 3D tear droplets parented to Head bone (hidden until tears=True)
+    h_mn, h_mx = _mesh_world_bbox([head])
+    h_ctr = (h_mn + h_mx) * 0.5
+    h_sz = h_mx - h_mn
     tear_mat = make_bsdf_mat(f"{char_key}_tear", (0.72, 0.88, 1.0, 0.82), roughness=0.08, alpha=0.82)
     tears_objs = []
     for side in (-1, 1):
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.014 * s, location=(side * 0.085 * s, -(head_d * 0.5 + 0.016 * s), sh_z + head_h * 0.36))
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.045 * stud_to_m, location=(side * 0.25 * stud_to_m, h_mn.y - 0.015 * stud_to_m, h_ctr.z - 0.12 * stud_to_m))
         td = bpy.context.active_object
         td.name = f"{char_key}_Tear_{'L' if side < 0 else 'R'}"
         td.scale = (0.85, 0.75, 1.35)
@@ -657,63 +819,38 @@ def build_r6_character(
         _attach_to_bone(td, "Head")
         tears_objs.append(td)
 
-    # Rigidly locked GLB hair (centered + rotated + bbox logged)
+    # Rigidly locked UGC GLB hair on native rounded R6 head
     hair_locked: list[bpy.types.Object] = []
     if hair_glb is not None and hair_glb.is_file():
         h_raw = import_glb(hair_glb, col, tag=f"{char_key}_hair")
-        hair_locked = _lock_hair_to_head_bone(h_raw, arm, head, char_key)
+        hair_locked = _lock_hair_to_head_bone(
+            h_raw, arm, head, char_key,
+            stud_to_m=stud_to_m,
+            hair_path=hair_glb,
+        )
 
     # Eye-level DoF focus target parented rigidly to Head bone
     eye_focus = bpy.data.objects.new(f"{char_key}_EyeFocus", None)
     eye_focus.empty_display_type = "PLAIN_AXES"
-    eye_focus.empty_display_size = 0.08 * s
-    eye_focus.location = (0.0, -(head_d * 0.5), sh_z + head_h * 0.56)
+    eye_focus.empty_display_size = 0.25 * stud_to_m
+    eye_focus.location = (h_ctr.x, h_mn.y, h_ctr.z + 0.06 * h_sz.z)
     _link_only(eye_focus, col)
     _attach_to_bone(eye_focus, "Head")
 
-    # Cafe apron GLB for girl (centered, depth-flattened, rotated, snug against Torso front)
+    # Apron stays disabled when apron_glb is None
     if apron_glb is not None and apron_glb.is_file():
-        ap_raw = import_glb(apron_glb, col, tag=f"{char_key}_apron")
-        ap_meshes = [o for o in ap_raw if o.type == "MESH"]
-        if ap_meshes:
-            _center_group_origin(ap_meshes)
-            ap_tune = config.PROP_TUNING["apron"]
-            ap_rot = math.radians(float(ap_tune.get("rot_z_deg", 0.0)))
-            if abs(ap_rot) > 1e-4:
-                rm = Matrix.Rotation(ap_rot, 4, "Z")
-                for m in ap_meshes:
-                    m.matrix_world = rm @ m.matrix_world
-                bpy.context.view_layer.update()
-                _center_group_origin(ap_meshes)
-            mn, mx = world_bbox(ap_meshes)
-            sz = mx - mn
-            ap_sc = ((torso_w * 0.92) / max(1e-4, sz.x)) * float(ap_tune["scale"])
-            depth_sc = ap_sc * float(ap_tune.get("depth_scale", 0.38))
-            for m in ap_meshes:
-                m.scale = (m.scale.x * ap_sc, m.scale.y * depth_sc, m.scale.z * ap_sc)
-            bpy.context.view_layer.update()
-            mn2, mx2 = world_bbox(ap_meshes)
-            c2 = (mn2 + mx2) * 0.5
-            for m in ap_meshes:
-                m.location += Vector((
-                    -c2.x + float(ap_tune["offset_x"]),
-                    -(torso_d * 0.5 + 0.012 * s) - c2.y + float(ap_tune["offset_y"]),
-                    (hips_z + torso_h * 0.38) - c2.z + float(ap_tune["offset_z"]),
-                ))
-                _attach_to_bone(m, "Torso")
-            amn, amx = world_bbox(ap_meshes)
-            asz = amx - amn
-            print(f"[APRON_BBOX:{char_key}] size=({asz.x:.3f}, {asz.y:.3f}, {asz.z:.3f}) y=[{amn.y:.3f}..{amx.y:.3f}] z=[{amn.z:.3f}..{amx.z:.3f}]")
+        print(f"[APRON] Skipped/optional apron: {apron_glb}")
 
     return {
         "key": char_key,
         "arm": arm,
         "head": head,
-        "faceplate": faceplate,
+        "faceplate": head,  # backward-compat alias: face decal lives directly on R6 Head material
         "eye_focus": eye_focus,
         "hair": hair_locked,
         "tears": tears_objs,
         "height_m": target_height_m,
+        "custom_face_png": custom_face_png if (custom_face_png and custom_face_png.is_file()) else None,
         "attach_to_bone": _attach_to_bone,
     }
 
@@ -897,6 +1034,7 @@ def create_camera(
     fstop: float,
     col: bpy.types.Collection,
     focus_obj: bpy.types.Object | None = None,
+    track_obj: bpy.types.Object | None = None,
 ) -> bpy.types.Object:
     cd = bpy.data.cameras.new("Cam")
     cd.lens = float(lens_mm)
@@ -911,23 +1049,33 @@ def create_camera(
     cam.location = Vector(pos)
     direction = Vector(target) - Vector(pos)
     cam.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
+    if track_obj is not None:
+        con = cam.constraints.new("TRACK_TO")
+        con.target = track_obj
+        con.track_axis = "TRACK_NEGATIVE_Z"
+        con.up_axis = "UP_Y"
     _link_only(cam, col)
     bpy.context.scene.camera = cam
     return cam
 
 
 def set_face_image(char: dict[str, Any], state_name: str) -> None:
-    p = config.FACES_DIR / char["key"] / "states" / f"{state_name}.png"
+    custom_p: Path | None = char.get("custom_face_png")
+    if state_name == "neutral" and custom_p is not None and custom_p.is_file():
+        p = custom_p
+    else:
+        p = config.FACES_DIR / char["key"] / "states" / f"{state_name}.png"
     if not p.is_file():
         return
-    fp = char["faceplate"]
+    fp = char["head"]
     if not fp.data.materials:
         return
     nt = fp.data.materials[0].node_tree
-    for n in nt.nodes:
-        if n.type == "TEX_IMAGE":
-            n.image = bpy.data.images.load(str(p), check_existing=True)
-            break
+    target_node = nt.nodes.get("sr_face_tex")
+    if target_node is None:
+        target_node = next((n for n in nt.nodes if n.type == "TEX_IMAGE"), None)
+    if target_node is not None:
+        target_node.image = bpy.data.images.load(str(p), check_existing=True)
 
 
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]) -> None:
@@ -1223,37 +1371,51 @@ def _check_camera_clearance(
     target: Vector,
     loc_name: str,
     min_dist: float = 2.45,
-) -> tuple[Vector, Vector]:
-    """Ensure clear Gate 1 sightline WITHOUT ever pushing camera into the characters' chests.
+) -> tuple[Vector, Vector, float]:
+    """Find an unblocked camera sightline >= min_dist around target (NO shoving actors into walls!).
 
-    If a wall blocks the ray at < min_dist, shifts actors+target deeper into the room (+Y away from camera)
-    so the camera keeps at least min_dist distance.
+    Tests nominal angle first, then rotates around Z (±25°, ±50°, ±75°, ±110°, 180°).
+    Returns (cam_pos, actor_shift, cam_azimuth_deg_from_minus_y).
     """
     deps = bpy.context.evaluated_depsgraph_get()
-    vec = cam_pos - target
-    dist = vec.length
-    if dist < 1e-3:
-        return cam_pos, Vector((0.0, 0.0, 0.0))
-    dir_v = vec.normalized()
-    hit, loc, _norm, _idx, obj, _mat = bpy.context.scene.ray_cast(deps, target, dir_v, distance=dist - 0.1)
-    if hit and obj is not None:
-        hit_dist = (loc - target).length
-        safe_dist = max(0.8, hit_dist - 0.25)
-        if safe_dist < min_dist:
-            push_back = min_dist - safe_dist
-            shift = -dir_v * push_back
-            shift.z = 0.0  # keep characters on floor Z
-            new_cam = target + dir_v * safe_dist
-            print(
-                f"[CAM_CHECK:{loc_name}] Blocked by {obj.name} at d={hit_dist:.2f}m (<{min_dist:.2f}m) -> "
-                f"shifted actors deeper by ({shift.x:.2f}, {shift.y:.2f}, 0.00), keeping d={min_dist:.2f}m"
-            )
-            return new_cam, shift
-        new_cam = target + dir_v * safe_dist
-        print(f"[CAM_CHECK:{loc_name}] Blocked by {obj.name} at d={hit_dist:.2f}m -> pulled cam to d={safe_dist:.2f}m")
-        return new_cam, Vector((0.0, 0.0, 0.0))
-    print(f"[CAM_CHECK:{loc_name}] Clear sightline d={dist:.2f}m")
-    return cam_pos, Vector((0.0, 0.0, 0.0))
+    base_vec = cam_pos - target
+    base_xy = Vector((base_vec.x, base_vec.y, 0.0))
+    dist = max(min_dist, base_xy.length)
+    z_off = base_vec.z
+    if base_xy.length < 1e-3:
+        base_dir_xy = Vector((0.0, -1.0, 0.0))
+    else:
+        base_dir_xy = base_xy.normalized()
+
+    best_pos = cam_pos
+    best_dist = -1.0
+    best_ang = 0.0
+    for ang_deg in (0.0, 25.0, -25.0, 50.0, -50.0, 75.0, -75.0, 110.0, -110.0, 180.0):
+        rot = Matrix.Rotation(math.radians(ang_deg), 3, "Z")
+        dir_xy = (rot @ base_dir_xy).normalized()
+        cand_pos = Vector((target.x + dir_xy.x * dist, target.y + dir_xy.y * dist, target.z + z_off))
+        ray_vec = cand_pos - target
+        ray_len = ray_vec.length
+        hit, loc, _norm, _idx, obj, _mat = bpy.context.scene.ray_cast(deps, target, ray_vec.normalized(), distance=ray_len)
+        clear_d = (loc - target).length if (hit and obj is not None) else ray_len
+        if clear_d >= min_dist:
+            # Compute azimuth from -Y so actors face this camera cleanly
+            az_deg = math.degrees(math.atan2(dir_xy.x, -dir_xy.y))
+            if ang_deg == 0.0:
+                print(f"[CAM_CHECK:{loc_name}] Clear sightline ang=0 cam=({cand_pos.x:.2f},{cand_pos.y:.2f},{cand_pos.z:.2f}) target=({target.x:.2f},{target.y:.2f},{target.z:.2f}) dist={ray_len:.2f}m")
+            else:
+                print(f"[CAM_CHECK:{loc_name}] Rotated clear sightline ang={ang_deg:+.0f}deg cam=({cand_pos.x:.2f},{cand_pos.y:.2f},{cand_pos.z:.2f}) target=({target.x:.2f},{target.y:.2f},{target.z:.2f}) dist={ray_len:.2f}m")
+            return cand_pos, Vector((0.0, 0.0, 0.0)), az_deg
+        if clear_d > best_dist:
+            best_dist = clear_d
+            best_pos = target + ray_vec.normalized() * max(1.15, clear_d - 0.30)
+            best_ang = math.degrees(math.atan2(dir_xy.x, -dir_xy.y))
+
+    print(
+        f"[CAM_CHECK:{loc_name}] Best fallback sightline clear={best_dist:.2f}m "
+        f"cam=({best_pos.x:.2f},{best_pos.y:.2f},{best_pos.z:.2f}) target=({target.x:.2f},{target.y:.2f},{target.z:.2f})"
+    )
+    return best_pos, Vector((0.0, 0.0, 0.0)), best_ang
 
 
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
@@ -1282,21 +1444,23 @@ def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: b
 
     hero_hair = Path(assets["hero_hair"]["path"]) if assets.get("hero_hair", {}).get("found") else None
     girl_hair = Path(assets["girl_hair"]["path"]) if assets.get("girl_hair", {}).get("found") else None
+    hero_face = Path(assets["hero_face"]["path"]) if assets.get("hero_face", {}).get("found") else None
+    girl_face = Path(assets["girl_face"]["path"]) if assets.get("girl_face", {}).get("found") else None
     # apron.glb disabled: girl_shirt.png fits cleanly without it
     apron_glb = None
     hero_shirt = Path(assets["hero_shirt"]["path"]) if assets.get("hero_shirt", {}).get("found") else None
     girl_shirt = Path(assets["girl_shirt"]["path"]) if assets.get("girl_shirt", {}).get("found") else None
 
     chars = {
-        "hero": build_r6_character("hero", config.HERO_TARGET_HEIGHT_M, hero_hair, None, col_chr, shirt_png=hero_shirt),
-        "girl": build_r6_character("girl", config.GIRL_TARGET_HEIGHT_M, girl_hair, apron_glb, col_chr, shirt_png=girl_shirt),
+        "hero": build_r6_character("hero", config.HERO_TARGET_HEIGHT_M, hero_hair, None, col_chr, shirt_png=hero_shirt, custom_face_png=hero_face),
+        "girl": build_r6_character("girl", config.GIRL_TARGET_HEIGHT_M, girl_hair, apron_glb, col_chr, shirt_png=girl_shirt, custom_face_png=girl_face),
     }
     return chars, props, col_fx
 
 
 # Open interior floor candidates per room (shifted so real interior floor ≈ Z=0.00)
 _GATE1_PRESETS: dict[str, dict[str, Any]] = {
-    # bedroom_Part.013 (bed/desk) occupies x=[-1.22..+0.55], y=[-3.82..-0.02] -> pulled back ~15% so outer arm clears frame
+    # bedroom_Part.013 (bed/desk) occupies x=[-1.22..+0.55], y=[-3.82..-0.02] -> open floor on right side
     "bedroom": {
         "hero_pos": (1.06, 0.50, 0.0),
         "girl_pos": (1.76, 0.44, 0.0),
@@ -1304,19 +1468,19 @@ _GATE1_PRESETS: dict[str, dict[str, Any]] = {
         "cam_target": (1.41, 0.47, 0.94),
         "lens_mm": 36.0,
     },
-    # Hallway & kitchen: wider 34mm lens and >= 2.65m camera distance (no clipped heads!)
+    # Hallway & kitchen: wider 34mm lens and >= 2.55m clear sightline distance
     "hallway": {
         "hero_pos": (-0.38, 0.55, 0.0),
-        "girl_pos": (0.38, 0.60, 0.0),
-        "cam_pos": (0.10, -2.25, 1.24),
-        "cam_target": (0.0, 0.58, 0.94),
+        "girl_pos": (0.38, 0.55, 0.0),
+        "cam_pos": (0.05, -2.35, 1.24),
+        "cam_target": (0.0, 0.55, 0.94),
         "lens_mm": 34.0,
     },
     "kitchen": {
         "hero_pos": (-0.38, 0.40, 0.0),
-        "girl_pos": (0.38, 0.45, 0.0),
-        "cam_pos": (0.08, -2.35, 1.24),
-        "cam_target": (0.0, 0.42, 0.94),
+        "girl_pos": (0.38, 0.40, 0.0),
+        "cam_pos": (0.05, -2.35, 1.24),
+        "cam_target": (0.0, 0.40, 0.94),
         "lens_mm": 34.0,
     },
 }
@@ -1330,17 +1494,16 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
         chars, _, col_fx = _build_base_scene(loc, manifest, log_bboxes=True)
         pr = _GATE1_PRESETS[loc]
 
-        # Hide characters briefly to raycast pure env floor Z underneath them
+        # Hide characters briefly to raycast pure env floor Z & clear camera sightline
         for ck in ("hero", "girl"):
             chars[ck]["arm"].hide_viewport = True
             for ch in chars[ck]["arm"].children_recursive:
                 ch.hide_viewport = True
         bpy.context.view_layer.update()
 
-        cam_p, shift = _check_camera_clearance(Vector(pr["cam_pos"]), Vector(pr["cam_target"]), loc, min_dist=2.45)
+        cam_p, shift, cam_az_deg = _check_camera_clearance(Vector(pr["cam_pos"]), Vector(pr["cam_target"]), loc, min_dist=2.45)
         hx, hy, hz = pr["hero_pos"][0] + shift.x, pr["hero_pos"][1] + shift.y, pr["hero_pos"][2]
         gx, gy, gz = pr["girl_pos"][0] + shift.x, pr["girl_pos"][1] + shift.y, pr["girl_pos"][2]
-        cam_tgt = Vector(pr["cam_target"]) + shift
 
         fh = _raycast_floor_z(hx, hy)
         fg = _raycast_floor_z(gx, gy)
@@ -1356,14 +1519,28 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
             for ch in chars[ck]["arm"].children_recursive:
                 ch.hide_viewport = False
 
+        # Arrange actors perpendicular to camera azimuth so neither blocks the other if camera rotated
+        mid_xy = Vector(((hx + gx) * 0.5, (hy + gy) * 0.5, 0.0))
+        half_sep = 0.36
+        if abs(cam_az_deg) > 10.0:
+            right_v = Matrix.Rotation(math.radians(cam_az_deg), 3, "Z") @ Vector((1.0, 0.0, 0.0))
+            hx, hy = mid_xy.x - right_v.x * half_sep, mid_xy.y - right_v.y * half_sep
+            gx, gy = mid_xy.x + right_v.x * half_sep, mid_xy.y + right_v.y * half_sep
+
         chars["hero"]["arm"].location = (hx, hy, hz)
         chars["girl"]["arm"].location = (gx, gy, gz)
-        # Natural relaxed Tsumazi stance facing camera (-Y) with slight turn toward each other
-        apply_relaxed_pose(chars["hero"], yaw_deg=12.0, torso_twist_deg=-5.0, head_tilt_deg=3.0, head_nod_deg=2.0, arm_spread_deg=7.5, arm_fwd_deg=4.5)
-        apply_relaxed_pose(chars["girl"], yaw_deg=-14.0, torso_twist_deg=6.0, head_tilt_deg=-4.5, head_nod_deg=-1.5, arm_spread_deg=9.0, arm_fwd_deg=6.0)
+        # Natural relaxed Tsumazi stance facing the resolved camera azimuth
+        apply_relaxed_pose(chars["hero"], yaw_deg=cam_az_deg + 10.0, torso_twist_deg=-5.0, head_tilt_deg=3.0, head_nod_deg=2.0, arm_spread_deg=7.5, arm_fwd_deg=4.5)
+        apply_relaxed_pose(chars["girl"], yaw_deg=cam_az_deg - 12.0, torso_twist_deg=6.0, head_tilt_deg=-4.5, head_nod_deg=-1.5, arm_spread_deg=9.0, arm_fwd_deg=6.0)
 
-        mid = Vector(((hx + gx) * 0.5, (hy + gy) * 0.5, (hz + gz) * 0.5))
-        _reposition_lights_around(mid, key_side="left" if loc == "bedroom" else "right")
+        # Compute exact final midpoint target AFTER placement & lock camera via TRACK_TO
+        mid_floor = Vector(((hx + gx) * 0.5, (hy + gy) * 0.5, (hz + gz) * 0.5))
+        cam_tgt = Vector((mid_floor.x, mid_floor.y, mid_floor.z + 0.92))
+        mid_empty = bpy.data.objects.new(f"CamTarget_{loc}", None)
+        mid_empty.location = cam_tgt
+        _link_only(mid_empty, col_fx)
+
+        _reposition_lights_around(mid_floor, key_side="left" if loc == "bedroom" else "right")
 
         create_camera(
             [cam_p.x, cam_p.y, cam_p.z],
@@ -1372,6 +1549,7 @@ def run_gate_1(manifest: dict[str, Any]) -> None:
             2.8,
             col_fx,
             focus_obj=chars["hero"]["eye_focus"],
+            track_obj=mid_empty,
         )
         out_p = out_dir / f"gate1_{loc}.png"
         bpy.context.scene.render.filepath = str(out_p)

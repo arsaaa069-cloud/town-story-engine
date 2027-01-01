@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Paths (Google Drive defaults; overridable via env vars)
@@ -86,6 +87,16 @@ REQUIRED_ASSETS: dict[str, dict[str, str]] = {
 }
 
 OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
+    "hero_face": {
+        "filename": "hero_face.png",
+        "category": "face",
+        "fallback": "faces_gen_hero",
+    },
+    "girl_face": {
+        "filename": "girl_face.png",
+        "category": "face",
+        "fallback": "faces_gen_girl",
+    },
     "hero_shirt": {
         "filename": "hero_shirt.png",
         "category": "clothing",
@@ -128,6 +139,9 @@ OPTIONAL_ASSETS: dict[str, dict[str, str]] = {
     },
 }
 
+# Authentic classic Roblox R6 geometry & rig (rounded 517-vert head + real beveled limbs)
+R6_BASE_AVATAR_JSON = REPO_ROOT / "assets" / "avatars_classic" / "ben" / "avatar.json"
+
 # ---------------------------------------------------------------------------
 # Character scale normalization (in meters, matching 0.28-normalized .glb rooms)
 # ~14.7% height gap matching @tsumazi ref (girl's head reaches hero's chin/shoulder)
@@ -138,13 +152,17 @@ FACEPLATE_OFFSET_M = 0.002  # flush in front of R6 head, visible_shadow = False
 
 # Quick manual offsets & rotation for Gate 1/2 hair lock tuning (editable in Colab)
 # hero_hair.glb & girl_hair.glb embedded glTF quaternions differ by 180 deg around Z!
-HAIR_TUNING: dict[str, dict[str, float]] = {
+# scale_mode: "auto" uses true 1:1 Roblox stud scale when raw width is 1.25..3.8 studs,
+# otherwise width_fit (~1.42x head width). Set HERO_HAIR_SCALE_MODE="width_fit" to override.
+HAIR_TUNING: dict[str, dict[str, Any]] = {
     "hero": {
         "offset_x": float(os.environ.get("HERO_HAIR_OFFSET_X", "0.0")),
         "offset_y": float(os.environ.get("HERO_HAIR_OFFSET_Y", "0.0")),
         "offset_z": float(os.environ.get("HERO_HAIR_OFFSET_Z", "0.04")),
         "rot_z_deg": float(os.environ.get("HERO_HAIR_ROT_Z", "0.0")),
         "scale": float(os.environ.get("HERO_HAIR_SCALE", "1.0")),
+        "width_mult": float(os.environ.get("HERO_HAIR_WIDTH_MULT", "1.45")),
+        "scale_mode": os.environ.get("HERO_HAIR_SCALE_MODE", "auto"),
     },
     "girl": {
         "offset_x": float(os.environ.get("GIRL_HAIR_OFFSET_X", "0.0")),
@@ -152,6 +170,8 @@ HAIR_TUNING: dict[str, dict[str, float]] = {
         "offset_z": float(os.environ.get("GIRL_HAIR_OFFSET_Z", "0.04")),
         "rot_z_deg": float(os.environ.get("GIRL_HAIR_ROT_Z", "180.0")),
         "scale": float(os.environ.get("GIRL_HAIR_SCALE", "1.0")),
+        "width_mult": float(os.environ.get("GIRL_HAIR_WIDTH_MULT", "1.48")),
+        "scale_mode": os.environ.get("GIRL_HAIR_SCALE_MODE", "auto"),
     },
 }
 
