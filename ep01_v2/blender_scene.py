@@ -1563,6 +1563,10 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
             pb.rotation_mode = "XYZ"
             if is_hold_pose:
                 pb.rotation_euler = (0.0, 0.0, 0.0)
+                if char["key"] == "girl":
+                    for c in list(pb.constraints):
+                        pb.constraints.remove(c)
+                    pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
             else:
                 a_base = tuple(math.radians(v) for v in pose_def[bn])
                 pb.rotation_euler = a_base
@@ -1754,6 +1758,18 @@ def attach_hand_props(
 
     def _attach_arm_damped_track(ckey: str, prop_obj: bpy.types.Object, half_w_x: float, y_off: float = 0.0, z_off: float = -0.01) -> None:
         arm_o = chars[ckey]["arm"]
+        if ckey == "girl":
+            # Girl's rig pulls arms behind torso under DAMPED_TRACK; keep clean rest pose visible in front.
+            for bn in ("RightArm", "LeftArm"):
+                pb = arm_o.pose.bones.get(bn)
+                if pb is not None:
+                    for c in list(pb.constraints):
+                        pb.constraints.remove(c)
+                    pb.rotation_euler = (0.0, 0.0, 0.0)
+                    pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+            bpy.context.view_layer.update()
+            print("[ARM_TRACK] girl: SKIPPED (clean rest pose, constraints removed)", flush=True)
+            return
         yaw = arm_o.rotation_euler.z
         rot = Matrix.Rotation(yaw, 3, "Z")
         targets: dict[str, bpy.types.Object] = {}
