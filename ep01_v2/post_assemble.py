@@ -446,16 +446,21 @@ def assemble_final_mp4(
     elif no_bgm:
         print("[AUDIO] --no-bgm enabled: skipping BGM bed, using vo_ep01.wav + SFX accents only", flush=True)
 
-    # Gather key shot timestamps for act-pivot transitions & procedural SFX accents
-    shot_map_f = {s["id"]: s for s in sb["shots"]}
-    whoosh_t = [float(shot_map_f[k]["start"]) for k in ("S11", "S18", "S22", "S23") if k in shot_map_f]
+    # Gather key shot timestamps for act-pivot transitions & procedural SFX accents (works for both legacy & fast-cut IDs)
+    main_shots = [s for s in sb["shots"] if not s.get("is_flashback")]
+    whoosh_t: list[float] = []
+    for k_i in range(1, len(main_shots)):
+        prev_m = main_shots[k_i - 1].get("lighting_mood", "")
+        cur_m = main_shots[k_i].get("lighting_mood", "")
+        if prev_m != cur_m:
+            whoosh_t.append(float(main_shots[k_i]["start"]))
     boom_t = [t for t in (sil_s, piano_s - 0.15) if t > 0.0]
-    knock_t = []
-    if "S01" in shot_map_f:
-        knock_t.append(float(shot_map_f["S01"]["start"]) + 0.18)
-    for dk in ("S11", "S12"):
-        if dk in shot_map_f:
-            knock_t.append(float(shot_map_f[dk]["start"]) + 0.12)
+    knock_t: list[float] = []
+    if main_shots:
+        knock_t.append(float(main_shots[0]["start"]) + 0.18)
+    for sh in main_shots:
+        if sh.get("shot_type") == "medium_door" or sh["id"].startswith(("S10_", "S11", "S12")):
+            knock_t.append(float(sh["start"]) + 0.12)
             break
     accents_wav = tmp_dir / "sfx_accents.wav"
     _generate_sfx_accents_wav(accents_wav, float(timings.get("duration", 95.0)) + 0.5, whoosh_t, boom_t, knock_t)
@@ -543,20 +548,30 @@ def assemble_preview_mp4(
     out_mp4: Path,
     no_bgm: bool = False,
     watermark: str | None = None,
+    max_preview_sec: float = 10.0,
 ) -> Path:
-    """Assemble fast 3-shot HD test video (S01, S13, S22_FB) using audio_preview_mix.wav + Montserrat Black ASS."""
+    """Assemble fast ~10s HD preview of consecutive opening shots with synced audio, SFX, and ASS subtitles."""
     sb = json.loads(shots_path.read_text(encoding="utf-8"))
     timings = json.loads(timings_path.read_text(encoding="utf-8"))
-    shot_map = {s["id"]: s for s in sb["shots"]}
 
-    # Log exact subtitle font resolved for libass
     font_ok = config.FONT_PATH.is_file()
     print(f"[SUBTITLE_FONT] path={config.FONT_PATH} exists={font_ok} fontsdir={config.FONT_DIR}", flush=True)
 
-    tmp_dir = out_mp4.parent / "_tmp_preview3"
+    prev_shots = [
+        s for s in sb.get("shots", [])
+        if not s.get("is_flashback") and float(s.get("start", 0.0)) < max_preview_sec
+    ]
+    if not prev_shots:
+        raise ValueError("No non-flashback shots found in shots.json for preview_mp4")
+
+    tmp_dir = out_mp4.parent / "_tmp_preview10s"
     tmp_dir.mkdir(parents=True, exist_ok=True)
 
-    def _encode_seg(sid: str) -> tuple[Path, float]:
+    seg_mp4s: list[Path] = []
+    total_prev = 0.0
+    whoosh_times: list[float] = []
+    for i, sh in enumerate(prev_shots):
+        sid = sh["id"]
         sdir = segs_dir / sid
         if not (sdir / "f_0001.png").is_file():
             raise FileNotFoundError(f"Missing rendered frames for {sid} in {sdir}")
@@ -572,68 +587,37 @@ def assemble_preview_mp4(
             check=True,
         )
         n_f = len(list(sdir.glob("f_*.png")))
-        return mp4_p, max(0.5, n_f / float(config.FPS))
-
-    s01_mp4, d01 = _encode_seg("S01")
-    s13_mp4, d13 = _encode_seg("S13")
-    top_mp4, d_top = _encode_seg("S22_FB_TOP")
-    bot_mp4, _ = _encode_seg("S22_FB_BOT")
-    split_mp4 = tmp_dir / "S22_FB.mp4"
-    hh = config.RES_Y // 2
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error",
-            "-i", str(top_mp4), "-i", str(bot_mp4),
-            "-filter_complex",
-            f"[0:v]crop=iw:{hh}:0:(ih-{hh})/2[top];"
-            f"[1:v]crop=iw:{hh}:0:(ih-{hh})/2[bot];"
-            f"[top][bot]vstack=inputs=2,"
-            f"drawbox=x=0:y={hh - 3}:w=iw:h=6:color=#FFF4E0:t=fill[out]",
-            "-map", "[out]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
-            str(split_mp4),
-        ],
-        check=True,
-    )
+        dur_k = max(0.25, n_f / float(config.FPS))
+        if i > 0 and prev_shots[i - 1].get("lighting_mood") != sh.get("lighting_mood"):
+            whoosh_times.append(total_prev)
+        total_prev += dur_k
+        seg_mp4s.append(mp4_p)
 
     concat_list = tmp_dir / "concat.txt"
-    concat_list.write_text(
-        "\n".join(f"file '{p.as_posix()}'" for p in (s01_mp4, s13_mp4, split_mp4)),
-        encoding="utf-8",
-    )
+    concat_list.write_text("\n".join(f"file '{p.as_posix()}'" for p in seg_mp4s), encoding="utf-8")
     base_v = tmp_dir / "base_preview.mp4"
     subprocess.run(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(base_v)],
         check=True,
     )
 
-    # Remap spoken words AND slice exact matching audio segments for S01, S13, and S22 (S22_FB split)
     all_words = list(timings.get("words", []))
-    prev_words: list[dict[str, Any]] = []
-    audio_slices: list[tuple[float, float]] = []
-    for sid, t_dest, dur in (("S01", 0.0, d01), ("S13", d01, d13), ("S22", d01 + d13, d_top)):
-        sh = shot_map.get(sid)
-        if not sh:
-            audio_slices.append((0.0, dur))
-            continue
-        st, en = float(sh["start"]), float(sh["end"])
-        slice_end = st + dur
-        audio_slices.append((st, slice_end))
-        for w in all_words:
-            ws = float(w["start"])
-            if st - 0.05 <= ws < min(en, slice_end):
-                prev_words.append({
-                    "word": w["word"],
-                    "role": w.get("role", "NARRATOR"),
-                    "start": round(t_dest + max(0.0, ws - st), 3),
-                    "end": round(t_dest + min(dur, float(w["end"]) - st), 3),
-                })
+    prev_words = [
+        {
+            "word": w["word"],
+            "role": w.get("role", "NARRATOR"),
+            "start": round(float(w["start"]), 3),
+            "end": round(min(total_prev, float(w["end"])), 3),
+        }
+        for w in all_words
+        if 0.0 <= float(w["start"]) < total_prev
+    ]
 
-    total_prev = d01 + d13 + d_top
-    ass_path = tmp_dir / "preview_3shots.ass"
+    ass_path = tmp_dir / "preview_10s.ass"
     build_ass_subtitles(
         {"duration": total_prev, "words": prev_words},
         ass_path,
-        split_window=(d01 + d13, total_prev),
+        split_window=None,
         watermark=watermark,
     )
 
@@ -644,38 +628,28 @@ def assemble_preview_mp4(
     if not audio_src.is_file():
         raise FileNotFoundError(f"Missing audio preview source: {audio_src}")
 
-    # Build exact trimmed audio bed matching S01 + S13 + S22_FB (100% synced with subtitles!)
     prev_audio_wav = tmp_dir / "preview_synced_audio.wav"
-    trim_chains = []
-    concat_ins = []
-    for k, (ast, aen) in enumerate(audio_slices):
-        dur_k = max(0.05, aen - ast)
-        fd = min(0.015, dur_k * 0.1)
-        trim_chains.append(
-            f"[0:a]atrim=start={ast:.3f}:end={aen:.3f},asetpts=PTS-STARTPTS,"
-            f"afade=t=in:st=0:d={fd:.3f},afade=t=out:st={max(0.0, dur_k - fd):.3f}:d={fd:.3f}[pa{k}]"
-        )
-        concat_ins.append(f"[pa{k}]")
-    trim_fg = ";".join(trim_chains) + f";{''.join(concat_ins)}concat=n={len(audio_slices)}:v=0:a=1[paout]"
+    fd = min(0.02, total_prev * 0.05)
     subprocess.run(
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(audio_src),
-            "-filter_complex", trim_fg,
+            "-filter_complex",
+            f"[0:a]atrim=start=0.000:end={total_prev:.3f},asetpts=PTS-STARTPTS,"
+            f"afade=t=in:st=0:d={fd:.3f},afade=t=out:st={max(0.0, total_prev - fd):.3f}:d={fd:.3f}[paout]",
             "-map", "[paout]", "-ar", "48000", "-ac", "1",
             str(prev_audio_wav),
         ],
         check=True,
     )
 
-    # Layer subtle cinema SFX accents over the synced preview audio
     prev_accents_wav = tmp_dir / "preview_sfx_accents.wav"
     _generate_sfx_accents_wav(
         prev_accents_wav,
         total_prev + 0.2,
-        whoosh_times=[d01, d01 + d13],
-        boom_times=[d01 + d13],
-        knock_times=[0.18, d01 + 0.12],
+        whoosh_times=whoosh_times,
+        boom_times=[],
+        knock_times=[0.18],
     )
 
     ass_esc = ass_path.as_posix().replace(":", r"\:")
@@ -686,7 +660,7 @@ def assemble_preview_mp4(
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(base_v), "-i", str(prev_audio_wav), "-i", str(prev_accents_wav),
             "-filter_complex",
-            f"[0:v]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fdir_esc}'[vout];"
+            f"[0:v]eq=contrast=1.05:saturation=1.18:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fdir_esc}'[vout];"
             "[1:a][2:a]amix=inputs=2:duration=first:normalize=0:dropout_transition=0[aout]",
             "-map", "[vout]", "-map", "[aout]",
             "-t", f"{total_prev:.3f}",
@@ -696,7 +670,7 @@ def assemble_preview_mp4(
         ],
         check=True,
     )
-    print(f"[PREVIEW_MP4] Wrote {out_mp4} ({total_prev:.2f}s) | audio=synced({audio_src.name}) | font={config.FONT_PATH.name}(exists={font_ok})", flush=True)
+    print(f"[PREVIEW_MP4] Wrote {out_mp4} ({len(prev_shots)} cuts, {total_prev:.2f}s) | audio=synced({audio_src.name}) | font={config.FONT_PATH.name}(exists={font_ok})", flush=True)
     return out_mp4
 
 
@@ -709,7 +683,7 @@ def main() -> int:
     ap.add_argument("--cards-dir", default=str(config.CARDS_DIR))
     ap.add_argument("--out", default=str(config.FINAL_MP4))
     ap.add_argument("--ass-only", action="store_true")
-    ap.add_argument("--preview-mp4", action="store_true", help="Assemble 3-shot HD test MP4 (S01, S13, S22_FB)")
+    ap.add_argument("--preview-mp4", action="store_true", help="Assemble ~10s consecutive opening HD preview MP4")
     ap.add_argument("--sheet-dir", default="", help="Build contact sheet PNG from directory of stills")
     ap.add_argument("--sheet-out", default="")
     ap.add_argument("--sheet-cols", type=int, default=4)
@@ -731,7 +705,7 @@ def main() -> int:
         )
         return 0
     if args.preview_mp4:
-        out_p = Path(args.out) if args.out != str(config.FINAL_MP4) else (config.GATES_DIR / "ep01_preview_3shots.mp4")
+        out_p = Path(args.out) if args.out != str(config.FINAL_MP4) else (config.GATES_DIR / "ep01_preview_10s.mp4")
         assemble_preview_mp4(
             Path(args.shots),
             Path(args.timings),

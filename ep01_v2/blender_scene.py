@@ -1452,60 +1452,97 @@ def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_
 
 
 POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
-    # Clean gentle Euler angles matching approved S01_bedroom & Gate 1 apply_relaxed_pose() (flush shoulders!)
+    # Clean base + hold poses (prop grips stay untouched!)
     "relaxed": {
-        "Torso": (2.0, 0.0, 0.0),
+        "Torso": (3.0, 0.0, 0.0),
         "Head": (0.0, 0.0, 0.0),
-        "RightArm": (6.0, 5.0, 0.0),
-        "LeftArm": (6.0, -5.0, 0.0),
+        "RightArm": (8.0, 6.0, 0.0),
+        "LeftArm": (8.0, -6.0, 0.0),
     },
     "sit_eat_table": {
-        "Torso": (4.0, 0.0, 0.0),
-        "Head": (4.0, 1.5, 0.0),
+        "Torso": (14.0, 0.0, 0.0),
+        "Head": (10.0, 3.0, 0.0),
         "RightArm": (14.0, 4.0, 0.0),
         "LeftArm": (14.0, -4.0, 0.0),
     },
     "hold_cake_and_bag": {
-        "Torso": (2.5, 0.0, 0.0),
-        "Head": (2.0, 1.5, 0.0),
+        "Torso": (6.0, 0.0, 0.0),
+        "Head": (4.0, 3.0, 0.0),
         "RightArm": (16.0, 4.0, 0.0),
         "LeftArm": (16.0, -4.0, 0.0),
     },
     "hold_ramen_cup": {
-        "Torso": (2.0, 0.0, -1.5),
-        "Head": (2.5, -2.5, 1.0),
+        "Torso": (5.0, 0.0, -4.0),
+        "Head": (5.0, -4.0, 3.0),
         "RightArm": (16.0, 3.5, 0.0),
         "LeftArm": (16.0, -3.5, 0.0),
     },
+    # Bold cartoon R6 acting poses (free arms swing 60-150 deg, torso leans 15-25 deg!)
+    "shock_arms_up": {
+        "Torso": (-16.0, 0.0, 0.0),
+        "Head": (-18.0, 6.0, 0.0),
+        "RightArm": (132.0, 26.0, 0.0),
+        "LeftArm": (138.0, -28.0, 0.0),
+    },
+    "point_window": {
+        "Torso": (16.0, 6.0, -14.0),
+        "Head": (-16.0, -8.0, 12.0),
+        "RightArm": (96.0, 16.0, 0.0),
+        "LeftArm": (-22.0, -24.0, 0.0),
+    },
+    "spread_arms": {
+        "Torso": (-12.0, 0.0, 6.0),
+        "Head": (4.0, 10.0, -8.0),
+        "RightArm": (72.0, 58.0, 0.0),
+        "LeftArm": (76.0, -60.0, 0.0),
+    },
+    "talk_wave": {
+        "Torso": (12.0, -5.0, 10.0),
+        "Head": (-6.0, 12.0, -10.0),
+        "RightArm": (108.0, 32.0, 0.0),
+        "LeftArm": (28.0, -18.0, 0.0),
+    },
+    "cheer_win": {
+        "Torso": (-18.0, 0.0, 0.0),
+        "Head": (-14.0, 8.0, 0.0),
+        "RightArm": (146.0, 28.0, 0.0),
+        "LeftArm": (142.0, -26.0, 0.0),
+    },
+    "facepalm_tired": {
+        "Torso": (22.0, 4.0, -6.0),
+        "Head": (24.0, -10.0, 6.0),
+        "RightArm": (118.0, -12.0, 0.0),
+        "LeftArm": (14.0, -10.0, 0.0),
+    },
     "knock_door_4b": {
-        "Torso": (3.0, 0.0, -4.0),
-        "Head": (-2.0, 2.0, 3.0),
-        "RightArm": (22.0, 5.0, 0.0),
-        "LeftArm": (10.0, -4.0, 0.0),
+        "Torso": (16.0, 0.0, -12.0),
+        "Head": (-10.0, 8.0, 10.0),
+        "RightArm": (92.0, 14.0, 0.0),
+        "LeftArm": (20.0, -12.0, 0.0),
     },
     "look_up_window": {
-        "Torso": (-2.5, 0.0, 4.0),
-        "Head": (-14.0, 3.0, -3.0),
-        "RightArm": (10.0, 8.0, 0.0),
-        "LeftArm": (8.0, -7.0, 0.0),
+        "Torso": (-15.0, 0.0, 10.0),
+        "Head": (-24.0, 8.0, -12.0),
+        "RightArm": (62.0, 24.0, 0.0),
+        "LeftArm": (24.0, -18.0, 0.0),
     },
     "shock_shoulders_drop": {
-        "Torso": (6.0, 0.0, 0.0),
-        "Head": (4.0, -3.0, 0.0),
-        "RightArm": (10.0, 5.0, 0.0),
-        "LeftArm": (10.0, -5.0, 0.0),
+        "Torso": (20.0, 0.0, 0.0),
+        "Head": (18.0, -12.0, 0.0),
+        "RightArm": (-18.0, 14.0, 0.0),
+        "LeftArm": (-16.0, -14.0, 0.0),
     },
 }
 
 
 _AURA_FEEL: dict[str, tuple[float, float, float, float]] = {
-    # (speed, damping, anticipation, windup_len) ported from aura_engine/aura/motion.py
-    "snap": (15.0, 0.56, 0.10, 0.17),
-    "soft": (6.5, 0.85, 0.04, 0.25),
-    "heavy": (9.0, 0.60, 0.10, 0.28),
-    "hit": (21.0, 0.55, 0.00, 0.10),
-    "slow": (3.0, 1.00, 0.00, 0.10),
-    "whip": (13.0, 1.00, 0.00, 0.10),
+    # Crisp 3-4 frame snap with ~12-18% overshoot ported from aura_engine/aura/motion.py
+    "snap": (22.0, 0.48, 0.08, 0.09),
+    "soft": (12.0, 0.72, 0.05, 0.14),
+    "heavy": (14.0, 0.54, 0.10, 0.18),
+    "hit": (28.0, 0.46, 0.00, 0.06),
+    "slow": (6.0, 0.92, 0.00, 0.10),
+    "whip": (20.0, 0.85, 0.00, 0.08),
 }
 _AURA_LAG: dict[str, float] = {
     # Head leads (-0.05s), torso follows (0.00s), arms arrive last (+0.04..+0.06s)
@@ -1526,18 +1563,18 @@ def _aura_spring(x: float, w: float, z: float) -> float:
 
 
 def _aura_go(x: float, feel: str = "snap", firm: bool = False) -> float:
-    """0 before move -> anticipation -> fast snap -> slight overshoot -> settle at 1."""
+    """0 before move -> anticipation -> fast 3-4 frame snap -> 12-18% overshoot -> settle at 1."""
     w, z, back, ln = _AURA_FEEL.get(feel, _AURA_FEEL["snap"])
     if x <= 0.0:
         if firm or x < -ln or not back:
             return 0.0
         return -back * math.sin(math.pi * 0.5 * (1.0 + x / ln)) ** 2
-    q = _aura_spring(x, w * (0.8 if firm else 1.0), 1.0 if firm else z)
-    return q if (firm or not back) else (q - back * math.exp(-x * 26.0))
+    q = _aura_spring(x, w * (0.85 if firm else 1.0), 1.0 if firm else z)
+    return q if (firm or not back) else (q - back * math.exp(-x * 28.0))
 
 
 def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any], seg_id: str = "") -> None:
-    """aura_engine spring physics + joint LAG (head -0.05s -> torso 0 -> arms +0.04..+0.06s) + living reactions."""
+    """aura_engine spring physics + joint LAG + bold R6 cartoon poses + emotion pop every 1.0-1.5s."""
     arm = char["arm"]
     ckey = str(char.get("key", ""))
     arm.location = Vector(spec["pos"])
@@ -1567,33 +1604,32 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
     head_pb.rotation_mode = "XYZ"
     torso_pb.rotation_mode = "XYZ"
 
-    # Story-driven readable head/torso targets (10-18 deg turns visible on a phone screen!)
+    # Bold story-driven head/torso targets (+-15..28 deg turns readable on phone screens!)
     emo_changed = prev_emo != emo
-    head_yaw_tgt = math.radians(float(spec.get("look_dx", 0.0)) * 14.0)
-    head_pitch_tgt = math.radians(float(spec.get("look_dy", 0.0)) * 12.0)
+    head_yaw_tgt = math.radians(float(spec.get("look_dx", 0.0)) * 24.0)
+    head_pitch_tgt = math.radians(float(spec.get("look_dy", 0.0)) * 20.0)
     feel = "soft" if emo in ("sad", "blush") else "snap"
-    if seg_id == "S01" and ckey == "hero":
-        # Glance sharply up toward the rainy window / descending basket
-        head_yaw_tgt += math.radians(15.0)
-        head_pitch_tgt += math.radians(-11.0)
-        feel = "snap"
-    elif seg_id == "S13":
-        # Turn toward each other at door 4B
-        head_yaw_tgt += math.radians(12.0 if ckey == "hero" else -12.0)
+    if seg_id.startswith("S01") and ckey == "hero":
+        head_yaw_tgt += math.radians(20.0)
+        head_pitch_tgt += math.radians(-16.0)
+        feel = "hit"
+    elif seg_id.startswith("S11") or seg_id.startswith("S13"):
+        head_yaw_tgt += math.radians(16.0 if ckey == "hero" else -16.0)
         feel = "snap"
     elif emo_changed:
-        # Synchronized nod/tilt on emotion change
-        head_pitch_tgt += math.radians(6.5 if emo in ("happy", "smug") else (-5.5 if emo in ("shock", "surprised") else 4.0))
+        # Crisp synchronized head/torso pop on emotion change
+        head_pitch_tgt += math.radians(10.0 if emo in ("happy", "smug") else (-11.0 if emo in ("shock", "surprised") else 7.0))
+        feel = "hit" if emo == "shock" else feel
 
     h_base = tuple(math.radians(v) for v in pose_def["Head"])
     t_base = tuple(math.radians(v) for v in pose_def["Torso"])
     base_loc = Vector(spec["pos"])
     phase = 0.0 if ckey == "hero" else 1.7
-    t_move = 0.14  # start spring transition slightly after cut so anticipation reads cleanly
+    t_move = 0.04  # crisp 3-4 frame snap right after the cut!
 
     total_f = max(1, f1 - f0)
-    breath_step = max(2, min(5, total_f // 16))
-    breath_frames = sorted(set(list(range(f0, f1 + 1, breath_step)) + [f0, min(f1, f0 + 4), min(f1, f0 + 8), min(f1, f0 + 14), f1]))
+    breath_step = max(2, min(4, total_f // 12))
+    breath_frames = sorted(set(list(range(f0, f1 + 1, breath_step)) + [f0, min(f1, f0 + 2), min(f1, f0 + 4), min(f1, f0 + 7), min(f1, f0 + 11), f1]))
 
     # Remove stale DAMPED_TRACK hold constraints before setting pose
     for bn in ("RightArm", "LeftArm"):
@@ -1607,37 +1643,40 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
 
     for fr in breath_frames:
         t_sec = (fr - f0) / float(config.FPS)
-        breath = math.sin(t_sec * 2.05 + phase)
-        sway = math.sin(t_sec * 1.18 + phase * 0.7)
+        breath = math.sin(t_sec * 2.35 + phase)
+        sway = math.sin(t_sec * 1.45 + phase * 0.7)
 
         # Joint LAG: head leads (-0.05s) -> torso (0.00s) -> arms (+0.04..+0.06s)
         g_head = _aura_go(t_sec - t_move - _AURA_LAG["Head"], feel)
         g_torso = _aura_go(t_sec - t_move - _AURA_LAG["Torso"], feel)
 
-        # Living head turn + subtle organic drift
-        h_yaw_d = math.radians(3.4) * sway
-        h_pitch_d = math.radians(2.1) * breath
-        h_roll_d = math.radians(1.8) * math.sin(t_sec * 0.92 + phase + 0.6)
+        # Short pop bounce on emotion change
+        pop_z = 0.022 * math.exp(-max(0.0, t_sec - t_move) * 14.0) * math.sin(max(0.0, t_sec - t_move) * 28.0) if emo_changed else 0.0
+
+        # Bold head turn + organic drift
+        h_yaw_d = math.radians(4.2) * sway
+        h_pitch_d = math.radians(2.8) * breath
+        h_roll_d = math.radians(2.6) * math.sin(t_sec * 1.15 + phase + 0.6)
         head_pb.rotation_euler = (
-            h_base[0] + head_pitch_tgt * g_head + h_pitch_d,
-            h_base[1] + h_roll_d + head_yaw_tgt * 0.12 * g_head,
-            h_base[2] + head_yaw_tgt * g_head + h_yaw_d,
+            h_base[0] * g_head + head_pitch_tgt * g_head + h_pitch_d,
+            h_base[1] * g_head + h_roll_d + head_yaw_tgt * 0.14 * g_head,
+            h_base[2] * g_head + head_yaw_tgt * g_head + h_yaw_d,
         )
         head_pb.keyframe_insert("rotation_euler", frame=fr)
 
-        # Readable torso breath + weight shift
+        # Readable 15-25 deg cartoon torso lean + weight shift
         torso_pb.rotation_euler = (
-            t_base[0] + math.radians(2.2) * (0.5 + 0.5 * breath) + math.radians(1.6) * g_torso,
-            t_base[1] + math.radians(1.6) * sway,
-            t_base[2] + head_yaw_tgt * 0.34 * g_torso + math.radians(2.0) * sway,
+            t_base[0] * g_torso + math.radians(2.6) * (0.5 + 0.5 * breath),
+            t_base[1] * g_torso + math.radians(2.2) * sway,
+            t_base[2] * g_torso + head_yaw_tgt * 0.36 * g_torso + math.radians(2.8) * sway,
         )
         torso_pb.keyframe_insert("rotation_euler", frame=fr)
 
-        # Subtle vertical breathing + gentle side-to-side weight shift
-        arm.location = base_loc + Vector((0.012 * sway, 0.0, 0.014 * (0.5 + 0.5 * breath)))
+        # Energetic breathing + subtle pop bounce
+        arm.location = base_loc + Vector((0.016 * sway, 0.0, 0.018 * (0.5 + 0.5 * breath) + pop_z))
         arm.keyframe_insert("location", frame=fr)
 
-        # Delayed arm follow-through on non-hold poses (hold poses stay clean for prop grips!)
+        # Bold delayed arm swings (60-150 deg) on non-hold poses; prop grips stay untouched!
         if not is_hold_pose:
             for bn in ("RightArm", "LeftArm"):
                 pb = arm.pose.bones.get(bn)
@@ -1647,9 +1686,9 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
                     g_arm = _aura_go(t_sec - t_move - _AURA_LAG[bn], feel)
                     sgn = 1.0 if bn == "RightArm" else -1.0
                     pb.rotation_euler = (
-                        a_base[0] + math.radians(4.5) * g_arm + math.radians(2.2) * math.sin(t_sec * 1.65 + phase + sgn * 0.4),
-                        a_base[1] + math.radians(1.8 * sgn) * (0.5 + 0.5 * breath),
-                        a_base[2],
+                        a_base[0] * g_arm + math.radians(3.5) * math.sin(t_sec * 2.1 + phase + sgn * 0.4),
+                        a_base[1] * g_arm + math.radians(2.5 * sgn) * (0.5 + 0.5 * breath),
+                        a_base[2] * g_arm,
                     )
                     pb.keyframe_insert("rotation_euler", frame=fr)
 
@@ -2557,6 +2596,40 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         _add_potted_plant("bed_floor_plant", cx - 0.84, wy - 0.28, 0.0, 1.25, col, pot_mat, leaf_mat, leaf2_mat)
         _add_soft_light("CozyBedLamp", "POINT", 42.0, (1.0, 0.86, 0.62), (cx - 0.25, wy - 0.30, 1.48), col, size=0.35)
 
+        # Vibrant extra book spines (blue, red, yellow, teal) + bright wall sticky notes + nightlight + neighbor lights
+        bold_cols = (
+            (0.18, 0.50, 0.96, 1.0),
+            (0.95, 0.30, 0.32, 1.0),
+            (0.99, 0.82, 0.20, 1.0),
+            (0.16, 0.78, 0.74, 1.0),
+            (0.96, 0.52, 0.22, 1.0),
+        )
+        for bi in range(5):
+            bc = make_bsdf_mat(f"bed_bold_bk_{bi}", bold_cols[bi], roughness=0.58)
+            bk2 = _make_beveled_box(f"bed_bold_book_{bi}", (0.046, 0.13, 0.16 + (bi % 2) * 0.035), bc, col, bevel=0.004)
+            bk2.location = (cx + 0.16 + bi * 0.055, wy - 0.10, 1.34 + (bi % 2) * 0.017)
+        # Bright sticky notes cluster on bedroom wall
+        for si, (sx, sz, scol) in enumerate((
+            (cx - 0.58, 1.68, (1.0, 0.92, 0.32, 1.0)),
+            (cx - 0.44, 1.62, (1.0, 0.72, 0.80, 1.0)),
+            (cx - 0.52, 1.50, (0.62, 0.94, 0.82, 1.0)),
+            (cx - 0.34, 1.72, (0.72, 0.86, 1.0, 1.0)),
+        )):
+            sn = _make_beveled_box(f"bed_wall_sticker_{si}", (0.095, 0.008, 0.095), make_bsdf_mat(f"bed_ws_{si}", scol, roughness=0.68, emission=scol, emission_strength=0.18), col, bevel=0.002)
+            sn.location = (sx, wy - 0.022, sz)
+            sn.rotation_euler = (0.0, math.radians((-8, 6, -5, 10)[si]), 0.0)
+        # Soft glowing nightlight lamp on desk
+        nl_mat = make_bsdf_mat("bed_nightlight_m", (1.0, 0.88, 0.58, 1.0), roughness=0.25, emission=(1.0, 0.82, 0.46, 1.0), emission_strength=5.2)
+        nl_orb = _make_beveled_box("bed_nightlight", (0.11, 0.11, 0.14), nl_mat, col, bevel=0.045)
+        nl_orb.location = (cx + 0.80, wy - 0.24, 0.81)
+        nl_orb.visible_shadow = False
+        # Warm glowing windows of neighbor building seen outside bedroom glass
+        nb_mat = make_bsdf_mat("bed_neighbor_lit", (1.0, 0.86, 0.52, 1.0), roughness=0.20, emission=(1.0, 0.80, 0.42, 1.0), emission_strength=3.6)
+        for ni, (nx, nz) in enumerate(((cx + 0.24, 1.88), (cx + 0.62, 1.94), (cx + 0.32, 1.44), (cx + 0.58, 1.38))):
+            nw = _make_beveled_box(f"bed_neighbor_win_{ni}", (0.11, 0.01, 0.14), nb_mat, col, bevel=0.003)
+            nw.location = (nx, wy - 0.015, nz)
+            nw.visible_shadow = False
+
     elif location_key == "hallway":
         cx, wy = 0.0, 1.22
         # Hide any blank imported yellow GLB wall sitting between the actors and our cozy 4B door backdrop
@@ -2693,6 +2766,25 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
             _link_only(fr_o, col)
         # Warm under-shelf light strip (shadowless for fast EEVEE Next!)
         _add_soft_light("CozyKitStrip", "AREA", 72.0, (1.0, 0.92, 0.72), (cx - 0.04, wy - 0.24, 1.50), col, size=1.2)
+        # Warm glowing fairy-light string across upper kitchen wall for golden evening finale
+        for li in range(9):
+            lx = cx - 0.80 + li * 0.20
+            lz = 2.32 - math.sin((li / 8.0) * math.pi) * 0.12
+            bpy.ops.mesh.primitive_uv_sphere_add(radius=0.022, location=(lx, wy - 0.06, lz))
+            kb = bpy.context.active_object
+            kb.name = f"kit_fairy_{li}"
+            kb.visible_shadow = False
+            kb.data.materials.append(bulb_mat)
+            _link_only(kb, col)
+        # Colorful pastel sticky notes on kitchen backsplash wall
+        for si, (sx, sz, scol) in enumerate((
+            (cx - 0.68, 1.48, (1.0, 0.92, 0.34, 1.0)),
+            (cx - 0.56, 1.40, (1.0, 0.72, 0.80, 1.0)),
+            (cx + 0.56, 1.38, (0.62, 0.94, 0.82, 1.0)),
+        )):
+            ks = _make_beveled_box(f"kit_wall_sticker_{si}", (0.09, 0.008, 0.09), make_bsdf_mat(f"kit_ws_{si}", scol, roughness=0.68, emission=scol, emission_strength=0.18), col, bevel=0.002)
+            ks.location = (sx, wy - 0.024, sz)
+            ks.rotation_euler = (0.0, math.radians((-6, 7, -4)[si]), 0.0)
 
 
 def _build_base_scene(location_key: str, manifest: dict[str, Any], log_bboxes: bool = False) -> tuple[dict[str, dict[str, Any]], dict[str, bpy.types.Object], bpy.types.Collection]:
@@ -3005,19 +3097,21 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         apply_act_easter_eggs(int(shot.get("act", 3)), sid, props, f0=1, f1=n_frames)
         bpy.context.scene.frame_start = 1
         bpy.context.scene.frame_end = n_frames
+        is_pov_hide_hero = stype in ("pov_sticky_note", "pov_cake_hands", "pov_rope_basket")
         for ckey, ch_obj in chars.items():
-            vis = ckey in shot["actors"]
+            vis = (ckey in shot["actors"]) and not (is_pov_hide_hero and ckey == "hero")
             ch_obj["arm"].hide_render = not vis
             for c in ch_obj["arm"].children_recursive:
                 c.hide_render = not vis
             if vis:
                 keyframe_acting(ch_obj, 1, n_frames, shot["actors"][ckey], seg_id=sid)
 
-        attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
+        if not is_pov_hide_hero:
+            attach_hand_props(chars, props, manifest, col_fx, shot.get("actors"))
         register_lipsync_handler(chars, shot)
         cam = create_camera(
             shot["cam_pos"], shot["cam_target"], shot["lens_mm"], shot["fstop"], col_fx,
-            focus_obj=_pick_focus_obj(chars, shot),
+            focus_obj=None if (stype == "macro_insert" or stype.startswith("pov_")) else _pick_focus_obj(chars, shot),
             shot_type=stype,
         )
         p0 = Vector(shot["cam_pos"])
@@ -3026,6 +3120,8 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
             cam, p0, tgt, 1, n_frames,
             shot_type=stype, seg_id=sid, shot_idx=shot_idx,
             base_push_in=float(shot.get("push_in_m", 0.0)),
+            dutch_deg=float(shot.get("dutch_deg", 0.0)),
+            is_punch=bool(shot.get("punch", False)),
         )
         spawn_atmospheric_particles(cam, tgt, mood, 1, n_frames, col_fx)
 
@@ -3161,8 +3257,9 @@ def run_tune_girl_hair(manifest: dict[str, Any]) -> Path:
 
 
 def _apply_act_lighting_mood(mood: str) -> None:
-    """Apply 3-act one-sided lighting mood WITHOUT touching room geometry or locked cast/hair."""
-    world = bpy.context.scene.world
+    """Apply distinct vibrant per-scene color palettes WITHOUT touching locked cast/hair geometry."""
+    scene = bpy.context.scene
+    world = scene.world
     bg = world.node_tree.nodes.get("Background") if (world and world.use_nodes) else None
     key = bpy.data.objects.get("KeyLight")
     fill = bpy.data.objects.get("CoolFill")
@@ -3170,7 +3267,7 @@ def _apply_act_lighting_mood(mood: str) -> None:
     bed_lamp = bpy.data.objects.get("CozyBedLamp")
     kit_strip = bpy.data.objects.get("CozyKitStrip")
 
-    def _dim_room_mat(mat_name: str, val_mult: float, emission_val: float = 0.0) -> None:
+    def _dim_room_mat(mat_name: str, val_mult: float, emission_val: float = 0.0, sat_mult: float = 1.12) -> None:
         m = bpy.data.materials.get(mat_name)
         if not m or not m.use_nodes:
             return
@@ -3190,17 +3287,26 @@ def _apply_act_lighting_mood(mood: str) -> None:
                 nt.links.new(src_sock, hsv.inputs["Color"])
                 nt.links.new(hsv.outputs["Color"], bc_in)
             hsv.inputs["Value"].default_value = float(val_mult)
+            hsv.inputs["Saturation"].default_value = float(sat_mult)
         elif hsv is not None:
             hsv.inputs["Value"].default_value = float(val_mult)
+            hsv.inputs["Saturation"].default_value = float(sat_mult)
 
-    # Restore default brightness before applying active mood (safe across reused rooms)
-    _dim_room_mat("bed_wall_mat", 1.0, 0.14)
-    _dim_room_mat("cozy_floor_oak", 1.0, 0.0)
-    _dim_room_mat("kit_tile_mat", 1.0, 0.14)
+    # Restore vibrant baseline before applying active palette
+    _dim_room_mat("bed_wall_mat", 1.0, 0.16, 1.12)
+    _dim_room_mat("cozy_floor_oak", 1.0, 0.0, 1.10)
+    _dim_room_mat("kit_tile_mat", 1.0, 0.16, 1.12)
+    _dim_room_mat("hall_wall_mat", 1.0, 0.12, 1.10)
+
+    # Subtle clean saturation boost in view_settings / compositor (zero muddy grey look!)
+    try:
+        scene.view_settings.exposure = 0.10
+    except Exception:
+        pass
 
     # Toggle delicate night back rim light (does NOT modify any existing lights!)
     back_rim = bpy.data.objects.get("ep01_night_rim_back")
-    is_dark_night = mood in ("cool_night_one_side", "split_warm_bedroom")
+    is_dark_night = mood in ("cool_night_one_side", "split_warm_bedroom", "golden_evening_finale")
     if is_dark_night:
         if back_rim is None:
             ldata = bpy.data.lights.new("ep01_night_rim_back", type="AREA")
@@ -3208,87 +3314,143 @@ def _apply_act_lighting_mood(mood: str) -> None:
             ldata.size = 1.6
             ldata.size_y = 0.8
             back_rim = bpy.data.objects.new("ep01_night_rim_back", ldata)
-            bpy.context.scene.collection.objects.link(back_rim)
+            scene.collection.objects.link(back_rim)
         back_rim.hide_render = False
         back_rim.location = Vector((-0.65, 1.35, 2.35))
         back_rim.rotation_euler = (Vector((0.0, -0.05, 1.15)) - back_rim.location).to_track_quat("-Z", "Y").to_euler()
-        back_rim.data.energy = 85.0 if mood == "cool_night_one_side" else 70.0
-        back_rim.data.color = (0.68, 0.82, 1.0)
+        if mood == "golden_evening_finale":
+            back_rim.data.energy = 95.0
+            back_rim.data.color = (1.0, 0.82, 0.48)
+        else:
+            back_rim.data.energy = 90.0 if mood == "cool_night_one_side" else 76.0
+            back_rim.data.color = (0.62, 0.84, 1.0)
         print(f"[NIGHT_RIM] Enabled ep01_night_rim_back energy={back_rim.data.energy:.0f} mood={mood}")
     elif back_rim is not None:
         back_rim.hide_render = True
 
     if mood in ("cool_night_one_side", "split_warm_bedroom"):
         is_split_warm = mood == "split_warm_bedroom"
-        # Act 1: deep cool rainy night walls + ONE crisp warm desk-lamp key on hero + cool blue window rim
+        # Palette 1: Cool blue-cyan rainy room + ONE crisp warm window/note accent (clean lifted shadows!)
         if bg:
-            bg.inputs["Color"].default_value = (0.05, 0.08, 0.20, 1.0) if not is_split_warm else (0.10, 0.10, 0.18, 1.0)
-            bg.inputs["Strength"].default_value = 0.09 if not is_split_warm else 0.14
+            bg.inputs["Color"].default_value = (0.09, 0.16, 0.34, 1.0) if not is_split_warm else (0.14, 0.14, 0.24, 1.0)
+            bg.inputs["Strength"].default_value = 0.18 if not is_split_warm else 0.22
         if key and key.data:
-            key.data.energy = 235.0 if not is_split_warm else 285.0
-            key.data.color = (1.0, 0.72, 0.38) if not is_split_warm else (1.0, 0.78, 0.44)
+            key.data.energy = 250.0 if not is_split_warm else 290.0
+            key.data.color = (1.0, 0.78, 0.44) if not is_split_warm else (1.0, 0.82, 0.48)
         if fill and fill.data:
-            fill.data.energy = 6.0 if not is_split_warm else 12.0
-            fill.data.color = (0.32, 0.50, 0.96)
+            fill.data.energy = 28.0 if not is_split_warm else 32.0
+            fill.data.color = (0.42, 0.66, 1.0)
         if rim and rim.data:
-            rim.data.energy = 210.0
-            rim.data.color = (0.48, 0.70, 1.0)
+            rim.data.energy = 230.0
+            rim.data.color = (0.50, 0.76, 1.0)
         if bed_lamp and bed_lamp.data:
-            bed_lamp.data.energy = 38.0 if not is_split_warm else 74.0
-            bed_lamp.data.color = (1.0, 0.76, 0.42)
-        _dim_room_mat("bed_wall_mat", 0.26 if not is_split_warm else 0.42, 0.0)
-        _dim_room_mat("cozy_floor_oak", 0.34 if not is_split_warm else 0.52, 0.0)
-        # Swap bedroom window to rainy indigo night sky with controlled emission so rope_basket never blows out
+            bed_lamp.data.energy = 52.0 if not is_split_warm else 82.0
+            bed_lamp.data.color = (1.0, 0.78, 0.42)
+        _dim_room_mat("bed_wall_mat", 0.46 if not is_split_warm else 0.58, 0.04, 1.18)
+        _dim_room_mat("cozy_floor_oak", 0.52 if not is_split_warm else 0.64, 0.0, 1.14)
         win_obj = bpy.data.objects.get("bed_window_pane")
         night_png = config.TEXTURES_DIR / "rooms" / "window_night_rain.png"
         if win_obj is not None and win_obj.data and win_obj.data.materials:
-            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.06, 0.10, 0.22, 1.0), roughness=0.45, emission_strength=0.82)
+            wm = _make_room_tex_mat("bed_win_night", "window_night_rain.png", (0.08, 0.14, 0.30, 1.0), roughness=0.45, emission_strength=0.95)
             win_obj.data.materials[0] = wm
             print(f"[NIGHT_WIN] Swapped bed_window_pane -> {night_png.name} (exists={night_png.is_file()})")
         wg = bpy.data.objects.get("CozyBedWindowGlow")
         if wg and wg.data:
-            wg.data.energy = 12.0
-            wg.data.color = (0.34, 0.54, 1.0)
+            wg.data.energy = 28.0
+            wg.data.color = (0.42, 0.68, 1.0)
+    elif mood == "peach_warm_care":
+        # Palette 2: Sunny warm peach-yellow (60 days of care & sticky notes!)
+        if bg:
+            bg.inputs["Color"].default_value = (1.0, 0.84, 0.68, 1.0)
+            bg.inputs["Strength"].default_value = 0.48
+        if key and key.data:
+            key.data.energy = 265.0
+            key.data.color = (1.0, 0.86, 0.62)
+        if fill and fill.data:
+            fill.data.energy = 58.0
+            fill.data.color = (1.0, 0.80, 0.66)
+        if rim and rim.data:
+            rim.data.energy = 240.0
+            rim.data.color = (1.0, 0.92, 0.72)
+        if bed_lamp and bed_lamp.data:
+            bed_lamp.data.energy = 78.0
+            bed_lamp.data.color = (1.0, 0.84, 0.52)
+        _dim_room_mat("bed_wall_mat", 1.12, 0.22, 1.24)
+        _dim_room_mat("cozy_floor_oak", 1.08, 0.04, 1.16)
+        wg = bpy.data.objects.get("CozyBedWindowGlow")
+        if wg and wg.data:
+            wg.data.energy = 95.0
+            wg.data.color = (1.0, 0.90, 0.66)
     elif mood == "split_cool_kitchen":
-        # Split-screen top half: cold dim evening kitchen (girl alone with instant noodles)
+        # Split-screen top half: crisp cool evening kitchen (girl alone with instant noodles)
         if bg:
-            bg.inputs["Color"].default_value = (0.10, 0.16, 0.30, 1.0)
-            bg.inputs["Strength"].default_value = 0.16
+            bg.inputs["Color"].default_value = (0.14, 0.22, 0.38, 1.0)
+            bg.inputs["Strength"].default_value = 0.22
         if key and key.data:
-            key.data.energy = 180.0
-            key.data.color = (0.76, 0.86, 1.0)
+            key.data.energy = 195.0
+            key.data.color = (0.76, 0.88, 1.0)
         if fill and fill.data:
-            fill.data.energy = 16.0
-            fill.data.color = (0.42, 0.58, 0.92)
+            fill.data.energy = 30.0
+            fill.data.color = (0.48, 0.68, 1.0)
         if rim and rim.data:
-            rim.data.energy = 210.0
-            rim.data.color = (0.56, 0.74, 1.0)
+            rim.data.energy = 225.0
+            rim.data.color = (0.58, 0.78, 1.0)
         if kit_strip and kit_strip.data:
-            kit_strip.data.energy = 18.0
-        _dim_room_mat("kit_tile_mat", 0.44, 0.0)
+            kit_strip.data.energy = 28.0
+        _dim_room_mat("kit_tile_mat", 0.58, 0.04, 1.16)
     elif mood == "hallway_sconce":
-        # Act 2a: warm side sconce in hallway 4B
+        # Palette 3: Clean warm cream-wood hallway 4B + soft cyan/blue rim contrast
         if bg:
-            bg.inputs["Color"].default_value = (0.48, 0.44, 0.42, 1.0)
-            bg.inputs["Strength"].default_value = 0.34
+            bg.inputs["Color"].default_value = (0.56, 0.54, 0.56, 1.0)
+            bg.inputs["Strength"].default_value = 0.42
         if key and key.data:
-            key.data.energy = 235.0
-            key.data.color = (1.0, 0.84, 0.58)
+            key.data.energy = 250.0
+            key.data.color = (1.0, 0.86, 0.62)
         if fill and fill.data:
-            fill.data.energy = 36.0
+            fill.data.energy = 48.0
+            fill.data.color = (0.58, 0.84, 1.0)
         if rim and rim.data:
-            rim.data.energy = 250.0
+            rim.data.energy = 265.0
+            rim.data.color = (0.48, 0.84, 1.0)
+        _dim_room_mat("hall_wall_mat", 1.06, 0.16, 1.16)
     elif mood == "fridge_dramatic":
-        # Act 2b: slightly darker edges + focused light on drawings & noodle stack
+        # Palette 4a: Clean contrast focusing on fridge drawings & noodles (lifted readable shadows!)
         if bg:
-            bg.inputs["Color"].default_value = (0.24, 0.28, 0.40, 1.0)
-            bg.inputs["Strength"].default_value = 0.24
+            bg.inputs["Color"].default_value = (0.28, 0.34, 0.50, 1.0)
+            bg.inputs["Strength"].default_value = 0.32
         if key and key.data:
-            key.data.energy = 245.0
-            key.data.color = (1.0, 0.88, 0.70)
+            key.data.energy = 260.0
+            key.data.color = (1.0, 0.88, 0.68)
         if fill and fill.data:
-            fill.data.energy = 26.0
-    # Act 3 ('gate1_warm_bright'): keep exact v1.0-cast-locked bright warm lighting unchanged!
+            fill.data.energy = 42.0
+            fill.data.color = (0.56, 0.72, 1.0)
+        if rim and rim.data:
+            rim.data.energy = 230.0
+            rim.data.color = (0.62, 0.80, 1.0)
+        _dim_room_mat("kit_tile_mat", 0.82, 0.08, 1.18)
+    elif mood == "golden_evening_finale":
+        # Palette 4b: Deep cozy evening + golden warm fairy lights + bright soft hero lighting!
+        if bg:
+            bg.inputs["Color"].default_value = (0.24, 0.20, 0.36, 1.0)
+            bg.inputs["Strength"].default_value = 0.30
+        if key and key.data:
+            key.data.energy = 285.0
+            key.data.color = (1.0, 0.84, 0.54)
+        if fill and fill.data:
+            fill.data.energy = 52.0
+            fill.data.color = (1.0, 0.78, 0.62)
+        if rim and rim.data:
+            rim.data.energy = 260.0
+            rim.data.color = (1.0, 0.86, 0.50)
+        if kit_strip and kit_strip.data:
+            kit_strip.data.energy = 98.0
+            kit_strip.data.color = (1.0, 0.86, 0.54)
+        if bed_lamp and bed_lamp.data:
+            bed_lamp.data.energy = 86.0
+            bed_lamp.data.color = (1.0, 0.82, 0.48)
+        _dim_room_mat("kit_tile_mat", 0.96, 0.14, 1.22)
+        _dim_room_mat("bed_wall_mat", 0.86, 0.12, 1.22)
+    # 'gate1_warm_bright' stays as clean baseline!
 
 
 def apply_act_easter_eggs(act: int, seg_id: str, props: dict[str, bpy.types.Object], f0: int = 1, f1: int = 12) -> None:
@@ -3381,13 +3543,15 @@ def animate_cinematic_camera(
     seg_id: str = "",
     shot_idx: int = 0,
     base_push_in: float = 0.0,
+    dutch_deg: float = 0.0,
+    is_punch: bool = False,
 ) -> None:
-    """aura_engine-powered cinema camera for ep01_v2:
+    """aura_engine-powered cinema camera for ep01_v2 fast cuts:
     - Real recorded camera shake tracks from aura_engine/aura/shakes.json
-    - Fast whip / cubic ease-out fly-in during the first 6-8 frames
+    - Crisp whip / cubic ease-out fly-in during the first 4-6 frames
     - Alternating confident push/pull (18-25% dist) and arc/slide parallax (15-22 deg orbit)
-    - Subtle 3/4 / light over-shoulder angle (removes flat passport framing, keeps FACING_CHECK PASS)
-    - Short FOV punch zoom-hit + decaying tremor on key beats (S01, S11/S12, S18/S19, S22/S22_FB)
+    - Optional Dutch tilt (+-5..9 deg) on shock/comedy beats
+    - Short FOV punch zoom-hit + decaying tremor on hooks & accents
     - Calm gentle push-in on macro_insert / pov_* so text stays razor sharp
     """
     if cam_obj is None or f1 <= f0:
@@ -3397,36 +3561,37 @@ def animate_cinematic_camera(
     vec_from_tgt = p0 - tgt
     dist = max(0.45, vec_from_tgt.length)
     base_lens = float(cam_obj.data.lens) if cam_obj.data else 38.0
+    base_dutch_rad = math.radians(float(dutch_deg))
 
     # Pick real shake profile & strength from aura_engine/aura/shakes.json
     shakes = _load_aura_shakes()
     if is_macro:
-        shake_key, shake_gain = "close", 0.10
-    elif seg_id in ("S18", "S19"):
+        shake_key, shake_gain = "close", 0.14
+    elif seg_id.startswith(("S16", "S17", "S18", "S19")):
         shake_key, shake_gain = "stand", 0.65
-    elif seg_id in ("S11", "S12"):
+    elif seg_id.startswith(("S09", "S10", "S11", "S12")):
         shake_key, shake_gain = "walk", 0.55
     else:
-        shake_key, shake_gain = ("close", 0.48) if (shot_idx % 2 == 0) else ("stand", 0.45)
+        shake_key, shake_gain = ("close", 0.50) if (shot_idx % 2 == 0) else ("stand", 0.46)
     R = shakes.get(shake_key)
 
     # Subtle 3/4 horizontal offset so shots avoid flat "passport" head-on angles
-    # (kept gentle at +-11..14 deg so FACING_CHECK stays PASS and shoulders never block!)
+    # (kept gentle at +-10..12 deg so FACING_CHECK stays PASS and shoulders never block!)
     if is_macro:
         yaw_bias = 0.0
         arc_deg = 0.0
-        push_frac = 0.07
+        push_frac = 0.09
         move_mode = "macro_push"
     elif shot_idx % 3 == 0:
         move_mode = "push_in"
         yaw_bias = math.radians(11.0 if (shot_idx % 2 == 0) else -11.0)
-        arc_deg = 7.0 if (shot_idx % 2 == 0) else -7.0
+        arc_deg = 8.0 if (shot_idx % 2 == 0) else -8.0
         push_frac = 0.22
     elif shot_idx % 3 == 1:
         move_mode = "circle_parallax"
         yaw_bias = math.radians(-12.0 if (shot_idx // 3) % 2 == 0 else 12.0)
         arc_deg = 18.0 if (shot_idx // 3) % 2 == 0 else -18.0
-        push_frac = 0.10
+        push_frac = 0.12
     else:
         move_mode = "pull_reveal"
         yaw_bias = math.radians(10.0 if (shot_idx // 3) % 2 == 0 else -10.0)
@@ -3441,19 +3606,17 @@ def animate_cinematic_camera(
 
     # Key-beat punch (short FOV zoom-hit + decaying tremor from aura/film.py)
     punch_frames: list[tuple[int, float]] = []
-    if seg_id == "S01":
-        punch_frames = [(f0 + 4, 0.85)]
-    elif seg_id in ("S11", "S12"):
-        punch_frames = [(f0 + 2, 0.70)]
-    elif seg_id in ("S18", "S19"):
-        punch_frames = [(f0 + 2, 1.00)]
-    elif seg_id in ("S22", "S22_FB_BOT"):
-        punch_frames = [(f0 + 3, 0.65)]
+    if is_punch or seg_id.startswith("S01_01"):
+        punch_frames = [(f0 + 2, 0.85)]
+    elif seg_id == "S22_FB_BOT":
+        punch_frames = [(f0 + 3, 0.70)]
+    elif seg_id in ("S01", "S11", "S12", "S18", "S19", "S22"):
+        punch_frames = [(f0 + 2, 0.80)]
 
     total = max(1, f1 - f0)
-    step = max(2, total // 22)
+    step = max(2, total // 18)
     frames_set = set(range(f0, f1 + 1, step))
-    frames_set.update(range(f0, min(f1, f0 + 9) + 1))  # dense crisp whip/ease-out entry (6-8 frames)
+    frames_set.update(range(f0, min(f1, f0 + 7) + 1))  # crisp 4-6 frame whip/ease-out entry
     for pf, _ in punch_frames:
         frames_set.update(range(pf, min(f1, pf + 7) + 1))
     frames_set.update((f0, f1))
@@ -3465,20 +3628,23 @@ def animate_cinematic_camera(
     base_r = max(0.30, base_rel_xy.length)
     base_ang = math.atan2(base_rel_xy.y, base_rel_xy.x)
 
+    is_first_loop = seg_id in ("S01", "S01_01")
+    is_last_loop = seg_id.startswith("S27") or seg_id.startswith("S23_02")
+
     for fr in frames:
         u = (fr - f0) / float(total)
         q = (fr - f0) / float(config.FPS)
-        # Fast whip / cubic ease-out fly-in over the first 6-8 frames blended with smooth ride
-        entry_u = min(1.0, (fr - f0) / 7.0)
+        # Fast whip / cubic ease-out fly-in over the first 5 frames blended with smooth ride
+        entry_u = min(1.0, (fr - f0) / 5.0)
         entry_ease = 1.0 - (1.0 - entry_u) ** 3.0
-        ride_ease = 0.28 * entry_ease + 0.72 * (1.0 - (1.0 - u) ** 2.35)
+        ride_ease = 0.34 * entry_ease + 0.66 * (1.0 - (1.0 - u) ** 2.35)
 
-        # Seamless loop damping on S01 start and S27 end
+        # Seamless loop damping on first/last shot
         loop_env = 1.0
-        if seg_id == "S01":
+        if is_first_loop:
             lu = min(1.0, u / 0.16)
             loop_env = lu * lu * (3.0 - 2.0 * lu)
-        elif seg_id == "S27":
+        elif is_last_loop:
             lu = min(1.0, (1.0 - u) / 0.22)
             loop_env = lu * lu * (3.0 - 2.0 * lu)
 
@@ -3493,7 +3659,7 @@ def animate_cinematic_camera(
         fwd = (look_tgt - cam_pos).normalized()
         right = fwd.cross(Vector((0.0, 0.0, 1.0)))
         right = right.normalized() if right.length > 1e-5 else Vector((1.0, 0.0, 0.0))
-        roll_rad = 0.0
+        roll_rad = base_dutch_rad * loop_env
         if R and len(R) >= 6:
             idx_s = (fr + 37 * shot_idx) % len(R[0])
             v = [float(R[k][idx_s]) * shake_gain * loop_env for k in range(6)]
@@ -3504,8 +3670,8 @@ def animate_cinematic_camera(
         # Punch zoom-hit + decaying tremor (aura/film.py)
         hit = sum(g * math.exp(-((fr - pf) / float(config.FPS)) * 7.5) for pf, g in punch_frames if fr >= pf)
         if hit > 1e-4:
-            roll_rad += math.radians(1.1 * hit * math.sin(q * 47.0))
-            look_tgt = look_tgt + right * (cur_r * 0.014 * hit * math.sin(q * 51.0)) + Vector((0.0, 0.0, cur_r * 0.012 * hit * math.sin(q * 60.0 + 1.0)))
+            roll_rad += math.radians(1.2 * hit * math.sin(q * 47.0))
+            look_tgt = look_tgt + right * (cur_r * 0.015 * hit * math.sin(q * 51.0)) + Vector((0.0, 0.0, cur_r * 0.013 * hit * math.sin(q * 60.0 + 1.0)))
 
         base_rot = (look_tgt - cam_pos).to_track_quat("-Z", "Y").to_euler("XYZ")
         cam_obj.location = cam_pos
@@ -3513,7 +3679,7 @@ def animate_cinematic_camera(
         cam_obj.keyframe_insert(data_path="location", frame=fr)
         cam_obj.keyframe_insert(data_path="rotation_euler", frame=fr)
         if cam_obj.data:
-            cam_obj.data.lens = base_lens * (1.0 + 0.10 * hit)
+            cam_obj.data.lens = base_lens * (1.0 + 0.11 * hit)
             cam_obj.data.keyframe_insert(data_path="lens", frame=fr)
 
     if cam_obj.animation_data and cam_obj.animation_data.action:
@@ -3522,7 +3688,7 @@ def animate_cinematic_camera(
                 kp.interpolation = "BEZIER"
     print(
         f"[CAM_DYN] {seg_id} mode={move_mode} shake={shake_key}({len(R[0]) if R else 0}) "
-        f"yaw_bias={math.degrees(yaw_bias):+.1f} arc={arc_deg:+.1f} push={push_frac:+.2f} punches={len(punch_frames)}",
+        f"yaw_bias={math.degrees(yaw_bias):+.1f} arc={arc_deg:+.1f} dutch={dutch_deg:+.1f} push={push_frac:+.2f} punches={len(punch_frames)}",
         flush=True,
     )
 
@@ -3672,8 +3838,8 @@ def run_gate_storyboard(
             sid = shot["id"]
             stype = str(shot.get("shot_type", ""))
             mood = str(shot.get("lighting_mood", "gate1_warm_bright"))
-            is_pov_hands = stype in ("pov_sticky_note", "pov_cake_hands")
-            allow_back = bool(shot.get("allow_back_shot", False)) or stype in ("macro_insert", "pov_fridge", "pov_sticky_note", "pov_cake_hands")
+            is_pov_hands = stype in ("pov_sticky_note", "pov_cake_hands", "pov_rope_basket")
+            allow_back = bool(shot.get("allow_back_shot", False)) or stype.startswith("pov_") or stype == "macro_insert"
 
             if win_obj is not None and day_win_mat is not None:
                 win_obj.data.materials[0] = day_win_mat

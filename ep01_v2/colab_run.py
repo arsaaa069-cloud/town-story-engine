@@ -278,11 +278,20 @@ def run_stage(
         return 0
 
     if stage == "preview_mp4":
-        prev_segs = "S01,S13,S22_FB_TOP,S22_FB_BOT"
+        import json as _json
+
+        sb_data = _json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
+        prev_ids = [
+            s["id"]
+            for s in sb_data.get("shots", [])
+            if not s.get("is_flashback") and float(s.get("start", 0.0)) < 10.0
+        ]
+        prev_segs = ",".join(prev_ids)
+        print(f"[PREVIEW_MP4] Rendering first ~10s ({len(prev_ids)} consecutive cuts): {prev_segs}", flush=True)
         _run_blender_gate("4", env, only_segs=prev_segs)
         pa_args = ["--preview-mp4", "--watermark", watermark] + (["--no-bgm"] if no_bgm else [])
         _run_py("ep01_v2.post_assemble", pa_args, env, "preview_mp4")
-        out_prev = config.GATES_DIR / "ep01_preview_3shots.mp4"
+        out_prev = config.GATES_DIR / "ep01_preview_10s.mp4"
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
         print(f"[DONE:preview_mp4] mp4={out_prev} (segments cached in {config.SEGS_DIR} for Gate 4 resume)", flush=True)
         return 0
