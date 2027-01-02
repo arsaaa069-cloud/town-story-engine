@@ -320,6 +320,7 @@ def assemble_final_mp4(
                 "ffmpeg", "-y", "-loglevel", "error",
                 "-framerate", str(config.FPS),
                 "-i", str(sdir / "f_%04d.png"),
+                "-vf", f"scale={config.RES_X}:{config.RES_Y}:flags=lanczos",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
                 str(seg_mp4),
             ],
@@ -503,7 +504,11 @@ def assemble_final_mp4(
     else:
         v_filters.append("[v_vig]null[v_tr]")
 
-    v_filters.append(f"[v_tr]eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]")
+    v_filters.append(
+        f"[v_tr]scale={config.RES_X}:{config.RES_Y}:flags=lanczos,"
+        f"eq=contrast=1.05:saturation=1.16:gamma=0.98,vignette=angle=PI/5:eval=init,"
+        f"ass='{ass_esc}':fontsdir='{fonts_dir}'[v_out]"
+    )
 
     # Audio chain (seamless 0.00s loop edge trim + subtle SFX accent layer)
     a_map = []
@@ -581,6 +586,7 @@ def assemble_preview_mp4(
                 "ffmpeg", "-y", "-loglevel", "error",
                 "-framerate", str(config.FPS),
                 "-i", str(sdir / "f_%04d.png"),
+                "-vf", f"scale={config.RES_X}:{config.RES_Y}:flags=lanczos",
                 "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18",
                 str(mp4_p),
             ],

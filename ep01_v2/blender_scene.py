@@ -35,11 +35,35 @@ from ep01_v2 import config
 # ---------------------------------------------------------------------------
 # Blender 4.2 EEVEE Next setup + Compositor FOG_GLOW
 # ---------------------------------------------------------------------------
-def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (config.RES_X, config.RES_Y)) -> None:
+_ACTIVE_SAMPLES: int = int(config.SAMPLES)
+_ACTIVE_RES: tuple[int, int] = (int(config.RES_X), int(config.RES_Y))
+_GPU_LOGGED: bool = False
+
+
+def _log_gpu_backend_once() -> None:
+    global _GPU_LOGGED
+    if _GPU_LOGGED:
+        return
+    _GPU_LOGGED = True
+    try:
+        import gpu
+
+        vend = str(gpu.platform.vendor_get() or "unknown")
+        rend = str(gpu.platform.renderer_get() or "unknown")
+        is_cpu = "llvmpipe" in rend.lower() or "software" in rend.lower()
+        tag = "WARNING_CPU_FALLBACK" if is_cpu else "GPU_OK"
+        print(f"[GPU_BACKEND] {tag} vendor={vend} renderer={rend}", flush=True)
+    except Exception as exc:
+        print(f"[GPU_BACKEND] unavailable ({exc})", flush=True)
+
+
+def setup_render_42(samples: int | None = None, res: tuple[int, int] | None = None) -> None:
     scene = bpy.context.scene
+    eff_samples = int(_ACTIVE_SAMPLES if samples is None else samples)
+    eff_res = _ACTIVE_RES if res is None else (int(res[0]), int(res[1]))
     scene.render.engine = "BLENDER_EEVEE_NEXT"
-    scene.render.resolution_x = int(res[0])
-    scene.render.resolution_y = int(res[1])
+    scene.render.resolution_x = int(eff_res[0])
+    scene.render.resolution_y = int(eff_res[1])
     scene.render.resolution_percentage = 100
     scene.render.fps = int(config.FPS)
     scene.render.fps_base = 1.0
@@ -60,8 +84,8 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
 
     # EEVEE Next settings (NO use_bloom in 4.2! Keep skin silky-smooth without grainy GI/shadow noise)
     ee = scene.eevee
-    ee.taa_render_samples = int(samples)
-    ee.taa_samples = min(16, int(samples))
+    ee.taa_render_samples = int(eff_samples)
+    ee.taa_samples = min(16, int(eff_samples))
     if hasattr(ee, "use_raytracing"):
         ee.use_raytracing = False
     if hasattr(ee, "use_shadows"):
@@ -89,6 +113,7 @@ def setup_render_42(samples: int = config.SAMPLES, res: tuple[int, int] = (confi
     nt.links.new(rl.outputs["Image"], hsv.inputs["Image"])
     nt.links.new(hsv.outputs["Image"], glare.inputs["Image"])
     nt.links.new(glare.outputs["Image"], comp.inputs["Image"])
+    _log_gpu_backend_once()
 
 
 def clear_scene() -> None:
@@ -3085,12 +3110,19 @@ def run_gate_4(manifest: dict[str, Any], only_segs: list[str] | None = None) -> 
         seg_dir = config.SEGS_DIR / sid
         seg_dir.mkdir(parents=True, exist_ok=True)
         done_marker = seg_dir / "_DONE"
-        if done_marker.is_file() and not only_segs:
-            print(f"[SKIP] {sid} already rendered on Drive.", flush=True)
-            continue
+        n_frames_expected = max(6, int(round(shot["duration"] * config.FPS)))
+        if not only_segs:
+            if done_marker.is_file():
+                print(f"[SKIP] {sid} already rendered on Drive (_DONE).", flush=True)
+                continue
+            existing_pngs = len(list(seg_dir.glob("f_*.png")))
+            if existing_pngs >= n_frames_expected and (seg_dir / "f_0001.png").is_file():
+                done_marker.write_text(f"{existing_pngs}\n", encoding="utf-8")
+                print(f"[SKIP] {sid} complete on Drive ({existing_pngs}/{n_frames_expected} frames); restored _DONE.", flush=True)
+                continue
 
         chars, props, col_fx = _build_base_scene(shot["location"], manifest)
-        n_frames = max(6, int(round(shot["duration"] * config.FPS)))
+        n_frames = n_frames_expected
         mood = str(shot.get("lighting_mood", "gate1_warm_bright"))
         stype = str(shot.get("shot_type", ""))
         _apply_act_lighting_mood(mood)
@@ -3313,6 +3345,8 @@ def _apply_act_lighting_mood(mood: str) -> None:
             ldata.shape = "RECTANGLE"
             ldata.size = 1.6
             ldata.size_y = 0.8
+            if hasattr(ldata, "use_shadow"):
+                ldata.use_shadow = False
             back_rim = bpy.data.objects.new("ep01_night_rim_back", ldata)
             scene.collection.objects.link(back_rim)
         back_rim.hide_render = False
@@ -3965,11 +3999,21 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--gate", choices=["1", "2", "3", "4", "storyboard", "hero3"], default=None)
     ap.add_argument("--tune-girl-hair", action="store_true", help="Render fast 3x3 close-up girl_hair tuning grid")
     ap.add_argument("--only-segs", default="", help="Comma-separated segment IDs, e.g. S03,S07")
+    ap.add_argument("--samples", type=int, default=0, help="Override EEVEE Next render samples (e.g. 12, 16, 24)")
+    ap.add_argument("--res", default="", help="Override render resolution WxH (e.g. 720x1280)")
     return ap.parse_args(argv)
 
 
 def main() -> int:
+    global _ACTIVE_SAMPLES, _ACTIVE_RES
     args = _parse_args()
+    if int(args.samples or 0) > 0:
+        _ACTIVE_SAMPLES = int(args.samples)
+    if args.res and "x" in args.res.lower():
+        rw, rh = args.res.lower().split("x", 1)
+        _ACTIVE_RES = (int(rw.strip()), int(rh.strip()))
+    if int(args.samples or 0) > 0 or args.res:
+        print(f"[RENDER_OVERRIDE] res={_ACTIVE_RES[0]}x{_ACTIVE_RES[1]} samples={_ACTIVE_SAMPLES}", flush=True)
     only = [s.strip() for s in args.only_segs.split(",") if s.strip()] or config.RENDER_ONLY_SEGS
     manifest = _load_manifest()
     if args.tune_girl_hair:

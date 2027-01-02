@@ -44,6 +44,10 @@ KEY_LOG_TAGS = (
     "[SFX_ACCENTS]",
     "[GIRL_RARM_",
     "[NIGHT_RIM]",
+    "[GPU_BACKEND]",
+    "[RENDER_OVERRIDE]",
+    "[SKIP]",
+    "[UPSCALE]",
     "Error",
     "Traceback",
     "Exception",
@@ -120,7 +124,13 @@ def _run_py(module: str, args: list[str], env: dict[str, str], label: str) -> No
         raise RuntimeError(f"{label} failed with exit={rc}")
 
 
-def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> str:
+def _run_blender_gate(
+    gate: str,
+    env: dict[str, str],
+    only_segs: str = "",
+    samples: int = 0,
+    res: str = "",
+) -> str:
     blender_bin = _find_blender_bin()
     cmd = [
         blender_bin, "-b", "--python-exit-code", "1", "--gpu-backend", "opengl",
@@ -129,6 +139,10 @@ def _run_blender_gate(gate: str, env: dict[str, str], only_segs: str = "") -> st
     ]
     if only_segs:
         cmd += ["--only-segs", only_segs]
+    if int(samples or 0) > 0:
+        cmd += ["--samples", str(int(samples))]
+    if res:
+        cmd += ["--res", res]
     print(f">>> [blender:{gate}] {' '.join(cmd)}", flush=True)
     tail: list[str] = []
     facing_summary = ""
@@ -182,6 +196,8 @@ def run_stage(
     custom_vo: str = "",
     no_bgm: bool = False,
     watermark: str = "@SakuTtaa",
+    samples: int = 0,
+    res: str = "",
 ) -> int:
     env = _build_env(engine=engine, trim_start=trim_start)
     env["EP01_WATERMARK"] = watermark
@@ -193,6 +209,10 @@ def run_stage(
     sys.path.insert(0, str(REPO_ROOT))
     from ep01_v2 import config
 
+    # Stage-appropriate fast defaults (never modifies locked presets/cast_style_v1_locked.json!)
+    eff_samples = int(samples) if int(samples or 0) > 0 else (12 if stage == "preview_mp4" else (16 if stage == "full" else 0))
+    eff_res = res.strip() if res.strip() else ("720x1280" if stage in ("preview_mp4", "full") else "")
+
     # 1) Prepare textures, custom-PNG emotion states, audio & storyboard
     _run_py("ep01_v2.room_textures", [], env, "room_textures")
     _run_py("ep01_v2.faces_gen", [], env, "faces_gen")
@@ -200,17 +220,30 @@ def run_stage(
     vo_wav = config.AUDIO_DIR / "vo_ep01.wav"
     preview_mix_wav = config.AUDIO_DIR / "audio_preview_mix.wav"
     if custom_vo:
-        tts_args = ["--custom-vo", str(custom_vo)]
-        if no_bgm:
-            tts_args.append("--no-bgm")
-        _run_py("ep01_v2.tts_pipeline", tts_args, env, "tts_pipeline")
-        # Clear stale _DONE segment caches since shot durations changed with custom VO
-        cleared = 0
-        if config.SEGS_DIR.is_dir():
-            for dm in config.SEGS_DIR.glob("*/_DONE"):
-                dm.unlink(missing_ok=True)
-                cleared += 1
-        print(f"[CUSTOM_VO] Cleared {cleared} stale _DONE segment markers in {config.SEGS_DIR}", flush=True)
+        cv_path = Path(custom_vo)
+        try:
+            st = cv_path.stat()
+            cv_fp = f"{cv_path.resolve()}|{st.st_size}|{int(st.st_mtime)}"
+        except Exception:
+            cv_fp = str(cv_path)
+        fp_file = config.SEGS_DIR / "_custom_vo_id.txt"
+        prev_fp = fp_file.read_text(encoding="utf-8").strip() if fp_file.is_file() else ""
+        if not force_tts and prev_fp == cv_fp and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
+            print(f"[RESUME] Same --custom-vo ({cv_path.name}); keeping existing vo_ep01.wav + _DONE caches!", flush=True)
+        else:
+            tts_args = ["--custom-vo", str(custom_vo)]
+            if no_bgm:
+                tts_args.append("--no-bgm")
+            _run_py("ep01_v2.tts_pipeline", tts_args, env, "tts_pipeline")
+            # Clear stale _DONE segment caches ONLY when custom VO actually changed or --force-tts was passed
+            cleared = 0
+            if config.SEGS_DIR.is_dir():
+                for dm in config.SEGS_DIR.glob("*/_DONE"):
+                    dm.unlink(missing_ok=True)
+                    cleared += 1
+            config.SEGS_DIR.mkdir(parents=True, exist_ok=True)
+            fp_file.write_text(cv_fp + "\n", encoding="utf-8")
+            print(f"[CUSTOM_VO] New VO fingerprint saved; cleared {cleared} stale _DONE markers in {config.SEGS_DIR}", flush=True)
     elif not force_tts and vo_wav.is_file() and config.TIMINGS_PATH.is_file() and config.WORD_ACTION_PATH.is_file():
         print(f"[RESUME] Reusing existing {vo_wav.name} + timings.json (pass --force-tts to regenerate)", flush=True)
     else:
@@ -241,7 +274,7 @@ def run_stage(
                 fp.unlink(missing_ok=True)
                 removed += 1
             print(f"[FORCE_STORYBOARD] Cleared {removed} cached PNGs in {sb_dir}", flush=True)
-        facing_summary = _run_blender_gate("storyboard", env, only_segs=only_segs)
+        facing_summary = _run_blender_gate("storyboard", env, only_segs=only_segs, samples=eff_samples, res=eff_res)
         sb_sheet = config.GATES_DIR / "ep01_storyboard_sheet.png"
         _run_py(
             "ep01_v2.post_assemble",
@@ -258,7 +291,7 @@ def run_stage(
     if stage == "hero3":
         h3_dir = config.GATES_DIR / "hero3_frames"
         h3_sheet = config.GATES_DIR / "ep01_hero3_sheet.png"
-        facing_summary = _run_blender_gate("hero3", env)
+        facing_summary = _run_blender_gate("hero3", env, samples=eff_samples, res=eff_res)
         _run_py(
             "ep01_v2.post_assemble",
             [
@@ -287,8 +320,8 @@ def run_stage(
             if not s.get("is_flashback") and float(s.get("start", 0.0)) < 10.0
         ]
         prev_segs = ",".join(prev_ids)
-        print(f"[PREVIEW_MP4] Rendering first ~10s ({len(prev_ids)} consecutive cuts): {prev_segs}", flush=True)
-        _run_blender_gate("4", env, only_segs=prev_segs)
+        print(f"[PREVIEW_MP4] Rendering first ~10s ({len(prev_ids)} cuts) res={eff_res} samples={eff_samples}: {prev_segs}", flush=True)
+        _run_blender_gate("4", env, only_segs=prev_segs, samples=eff_samples, res=eff_res)
         pa_args = ["--preview-mp4", "--watermark", watermark] + (["--no-bgm"] if no_bgm else [])
         _run_py("ep01_v2.post_assemble", pa_args, env, "preview_mp4")
         out_prev = config.GATES_DIR / "ep01_preview_10s.mp4"
@@ -297,7 +330,8 @@ def run_stage(
         return 0
 
     if stage == "full":
-        _run_blender_gate("4", env, only_segs=only_segs)
+        print(f"[FULL] Rendering res={eff_res} samples={eff_samples} (resuming completed shots on Drive)", flush=True)
+        _run_blender_gate("4", env, only_segs=only_segs, samples=eff_samples, res=eff_res)
         pa_args = ["--watermark", watermark] + (["--no-bgm"] if no_bgm else [])
         _run_py("ep01_v2.post_assemble", pa_args, env, "post_assemble")
         print(f"[TTS_ENGINE_USED] mode={tts_mode_used} | music={music_mode_used}", flush=True)
@@ -319,6 +353,8 @@ def main() -> int:
     ap.add_argument("--custom-vo", default="", help="Path to user-provided full VO (.wav/.mp3/.m4a)")
     ap.add_argument("--no-bgm", action="store_true", help="Skip BGM mixing (music already embedded in custom VO)")
     ap.add_argument("--watermark", default="@SakuTtaa", help="Watermark text (default: @SakuTtaa)")
+    ap.add_argument("--samples", type=int, default=0, help="EEVEE samples override (default: 12 preview_mp4, 16 full)")
+    ap.add_argument("--res", default="", help="Render resolution WxH override (default: 720x1280 for preview_mp4/full)")
     args = ap.parse_args()
     return run_stage(
         stage=args.stage,
@@ -331,6 +367,8 @@ def main() -> int:
         custom_vo=args.custom_vo,
         no_bgm=args.no_bgm,
         watermark=args.watermark,
+        samples=args.samples,
+        res=args.res,
     )
 
 
