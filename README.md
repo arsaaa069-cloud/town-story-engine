@@ -14,7 +14,7 @@ music, Blender and all the tools are free.
 ## Start here (about 15 minutes, no coding)
 
 New to all of this? **[TUTORIAL.md](TUTORIAL.md)** walks through every click, with what you'll see at each step.
-Production, Colab T4, QA gate, and permanent directing standards are documented in **[PIPELINE_STANDARDS.md](PIPELINE_STANDARDS.md)**.
+Production, Colab T4, QA gate, and permanent directing standards are documented in **[PIPELINE_STANDARDS.md](PIPELINE_STANDARDS.md)** and **[CINEMATIC_RULES.md](CINEMATIC_RULES.md)** (`ep02+` quality & physics standard).
 
 ### 1. Get Claude
 
