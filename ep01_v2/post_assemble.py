@@ -504,9 +504,7 @@ def assemble_final_mp4(
 
     # Soft climax vignette + subtle edge blur during fridge reveal until "My turn."
     v_filters.append(f"{cur_v}vignette=angle=PI/3.6:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig0]")
-    v_filters.append(f"[v_vig0]split=2[vc_sharp][vc_blur]")
-    v_filters.append(f"[vc_blur]gblur=sigma=8:steps=1[v_bl]")
-    v_filters.append(f"[vc_sharp][v_bl]blend=all_expr='if(between(T,{sil_s:.2f},{piano_s:.2f}),A*(1-0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2)))+B*(0.28*min(1,pow(hypot((X-W/2)/(W/2),(Y-H/2)/(H/2))/0.95,2))),A)'[v_vig]")
+    v_filters.append(f"[v_vig0]gblur=sigma=2.5:steps=1:enable='between(t,{sil_s:.2f},{piano_s:.2f})'[v_vig]")
 
     # Fast 0.16s cinema dip-flash transitions on major act boundaries (zero timeline/audio sync drift!)
     if whoosh_t:
@@ -538,7 +536,7 @@ def assemble_final_mp4(
         )
         a_map = ["-map", "[a_out]"]
 
-    vcodec = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if nvenc else ["-c:v", "libx264", "-crf", "18", "-preset", "medium"]
+    vcodec = ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "20"] if nvenc else ["-c:v", "libx264", "-crf", "18", "-preset", "veryfast"]
     cmd = [
         "ffmpeg", "-y",
         *inputs,
