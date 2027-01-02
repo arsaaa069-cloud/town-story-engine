@@ -391,6 +391,23 @@ def _make_laptop_bank_140(out: Path) -> None:
     im.save(out)
 
 
+def _make_basket_note_heart(out: Path) -> None:
+    """Cute yellow sticky note stuck to the descending rope basket with readable EAT! + heart."""
+    S = 256
+    im = Image.new("RGB", (S, S), (255, 232, 108))
+    d = ImageDraw.Draw(im)
+    d.rectangle((6, 6, S - 6, S - 6), outline=(222, 186, 64), width=5)
+    # Tape strip at top
+    d.rectangle((S // 2 - 44, 0, S // 2 + 44, 24), fill=(246, 240, 210))
+    d.text((S // 2, 102), "EAT!", fill=(58, 44, 38), anchor="mm", font=_font(64))
+    # Cute simple red heart
+    hx, hy = S // 2, 186
+    d.ellipse((hx - 28, hy - 22, hx + 4, hy + 10), fill=(236, 76, 92))
+    d.ellipse((hx - 4, hy - 22, hx + 28, hy + 10), fill=(236, 76, 92))
+    d.polygon([(hx - 27, hy - 2), (hx + 27, hy - 2), (hx, hy + 34)], fill=(236, 76, 92))
+    im.save(out)
+
+
 def generate_room_textures() -> dict[str, Path]:
     rd = _rooms_dir()
     makers = {
@@ -411,6 +428,7 @@ def generate_room_textures() -> dict[str, Path]:
         "sticky_dinner_7pm.png": _make_sticky_dinner_7pm,
         "fridge_drawings_panel.png": _make_fridge_drawings_panel,
         "laptop_bank_140.png": _make_laptop_bank_140,
+        "basket_note_heart.png": _make_basket_note_heart,
     }
     paths: dict[str, Path] = {}
     for fname, fn in makers.items():

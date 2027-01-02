@@ -1250,10 +1250,9 @@ def build_procedural_props(
         knot.parent = basket
         knot.matrix_parent_inverse = basket.matrix_world.inverted()
 
-        # Small readable yellow sticky note stuck to the front of the basket (iconic hook detail)
-        sn_mat = make_bsdf_mat("basket_note_mat", (0.98, 0.86, 0.30, 1.0), roughness=0.76)
-        sn = _make_beveled_box("prop_basket_note", (0.11, 0.008, 0.10), sn_mat, col, bevel=0.002)
-        sn.location = (rope_x + 0.04, rope_y - 0.145, 1.31)
+        # Small readable yellow sticky note ("EAT!" + heart) stuck to the front of the basket
+        sn_mat = _make_room_tex_mat("basket_note_mat", "basket_note_heart.png", (1.0, 0.90, 0.36, 1.0), roughness=0.72, emission_strength=0.14)
+        sn = _make_uv_quad("prop_basket_note", 0.12, 0.12, sn_mat, col, (rope_x + 0.04, rope_y - 0.148, 1.31))
         sn.rotation_euler = (0.0, math.radians(-8.0), 0.0)
         sn.parent = basket
         sn.matrix_parent_inverse = basket.matrix_world.inverted()
@@ -1294,16 +1293,22 @@ def build_procedural_props(
         # NOTE: white 3D rain cylinder streaks removed from bedroom interior (Tsumazi clean look).
 
     if location_key == "kitchen":
-        # Two crisp towers of cheap instant noodle packs on open countertop next to fridge
+        # Two crisp towers of cheap instant noodle packs with white label bands on open countertop next to fridge
         pack_mats = [
-            make_bsdf_mat("noodle_pack_red", (0.92, 0.30, 0.20, 1.0), roughness=0.42),
-            make_bsdf_mat("noodle_pack_yel", (0.96, 0.72, 0.18, 1.0), roughness=0.44),
+            make_bsdf_mat("noodle_pack_red", (0.92, 0.28, 0.20, 1.0), roughness=0.40),
+            make_bsdf_mat("noodle_pack_yel", (0.98, 0.76, 0.18, 1.0), roughness=0.42),
         ]
+        band_mat = make_bsdf_mat("noodle_label_white", (0.98, 0.96, 0.92, 1.0), roughness=0.48)
         for ti, tx in enumerate((0.28, 0.46)):
             for i in range(4):
                 pk = _make_beveled_box(f"prop_noodle_pack_{ti}_{i}", (0.16, 0.13, 0.048), pack_mats[(i + ti) % 2], col, bevel=0.008)
                 pk.location = (tx, 1.32, 0.93 + i * 0.049)
                 pk.rotation_euler = (0, 0, math.radians(((i + ti) % 3 - 1) * 7.0))
+                lbl = _make_beveled_box(f"prop_noodle_lbl_{ti}_{i}", (0.12, 0.134, 0.020), band_mat, col, bevel=0.003)
+                lbl.location = (tx, 1.32, 0.93 + i * 0.049)
+                lbl.rotation_euler = pk.rotation_euler
+                lbl.parent = pk
+                lbl.matrix_parent_inverse = pk.matrix_world.inverted()
                 if ti == 0 and i == 0:
                     props["noodle_stack"] = pk
 
@@ -1328,16 +1333,26 @@ def build_procedural_props(
 
 
 def _make_cake_fallback(col: bpy.types.Collection) -> bpy.types.Object:
-    box_mat = make_bsdf_mat("cake_box_mat", (0.98, 0.96, 0.94, 1.0), roughness=0.55)
-    rib_mat = make_bsdf_mat("cake_ribbon_mat", (0.88, 0.24, 0.34, 1.0), roughness=0.35)
+    box_mat = make_bsdf_mat("cake_box_mat", (0.98, 0.96, 0.94, 1.0), roughness=0.52)
+    rib_mat = make_bsdf_mat("cake_ribbon_mat", (0.90, 0.24, 0.36, 1.0), roughness=0.34)
+    cream_mat = make_bsdf_mat("cake_cream_mat", (1.0, 0.96, 0.88, 1.0), roughness=0.42)
     box = _make_beveled_box("prop_cake_fallback_box", (0.26, 0.26, 0.16), box_mat, col, bevel=0.012)
     box.location = (0.0, -0.35, 0.96)
-    rib1 = _make_beveled_box("prop_cake_ribbon_x", (0.27, 0.03, 0.17), rib_mat, col, bevel=0.004)
+    rib1 = _make_beveled_box("prop_cake_ribbon_x", (0.27, 0.032, 0.17), rib_mat, col, bevel=0.004)
     rib1.location = (0, 0, 0)
     rib1.parent = box
-    rib2 = _make_beveled_box("prop_cake_ribbon_y", (0.03, 0.27, 0.17), rib_mat, col, bevel=0.004)
+    rib2 = _make_beveled_box("prop_cake_ribbon_y", (0.032, 0.27, 0.17), rib_mat, col, bevel=0.004)
     rib2.location = (0, 0, 0)
     rib2.parent = box
+    # Top bakery window badge + ribbon bow loops
+    badge = _make_beveled_box("prop_cake_badge", (0.14, 0.14, 0.016), cream_mat, col, bevel=0.008)
+    badge.location = (0, 0, 0.086)
+    badge.parent = box
+    for bx in (-0.032, 0.032):
+        bow = _make_beveled_box(f"prop_cake_bow_{bx:+.2f}", (0.055, 0.028, 0.032), rib_mat, col, bevel=0.01)
+        bow.location = (bx, 0, 0.104)
+        bow.rotation_euler = (0, math.radians(-18 if bx < 0 else 18), 0)
+        bow.parent = box
     return box
 
 
@@ -2733,9 +2748,11 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         handle.location = (cx + 0.31, wy - 0.065, 1.00)
         peep = _make_beveled_box("hall_peep", (0.036, 0.025, 0.036), brass_mat, col, bevel=0.012)
         peep.location = (cx, wy - 0.06, 1.56)
-        # Crisp oversized 4B plaque clearly readable in S11-S17 & S13_hallway
-        pl_mat = _make_room_tex_mat("hall_4b_mat", "plaque_4b.png", (0.20, 0.24, 0.30, 1.0), roughness=0.45, emission_strength=0.16)
-        _make_uv_quad("hall_4b_plaque", 0.36, 0.18, pl_mat, col, (cx, wy - 0.062, 1.72))
+        # Crisp oversized 4B plaque with brass backing frame clearly readable in S11-S17 & S13_hallway
+        pl_fr = _make_beveled_box("hall_4b_frame", (0.39, 0.016, 0.21), brass_mat, col, bevel=0.006)
+        pl_fr.location = (cx, wy - 0.056, 1.72)
+        pl_mat = _make_room_tex_mat("hall_4b_mat", "plaque_4b.png", (0.20, 0.24, 0.30, 1.0), roughness=0.45, emission_strength=0.18)
+        _make_uv_quad("hall_4b_plaque", 0.36, 0.18, pl_mat, col, (cx, wy - 0.066, 1.72))
 
         # Warm glowing sconce beside door
         sconce = _make_beveled_box("hall_sconce", (0.13, 0.11, 0.20), bulb_mat, col, bevel=0.025)
@@ -2797,14 +2814,20 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         clk_mat = _make_room_tex_mat("kit_clock_mat", "clock_face.png", (0.98, 0.96, 0.92, 1.0), roughness=0.55, emission_strength=0.14)
         _make_uv_quad("kit_clock", 0.28, 0.28, clk_mat, col, (cx + 0.62, wy - 0.02, 1.66))
 
-        # Bright pastel fridge on right with colorful magnets & sticky notes
+        # Bright pastel fridge on right with freezer seam, metallic handles, magnets & sticky notes
         fridge = _make_beveled_box("kit_fridge", (0.68, 0.54, 1.78), make_bsdf_mat("kit_fridge_m", (0.92, 0.96, 0.95, 1.0), roughness=0.28), col, bevel=0.03)
         fridge.location = (cx + 0.88, wy - 0.28, 0.89)
+        f_chrome = make_bsdf_mat("kit_fridge_chrome", (0.76, 0.80, 0.84, 1.0), roughness=0.22, metallic=0.88)
+        f_seam = _make_beveled_box("kit_fridge_seam", (0.682, 0.014, 0.014), make_bsdf_mat("kit_fridge_seam_m", (0.58, 0.64, 0.66, 1.0), roughness=0.5), col, bevel=0.002)
+        f_seam.location = (cx + 0.88, wy - 0.556, 1.24)
+        for hn, hz, hh in (("top", 1.46, 0.24), ("bot", 0.92, 0.36)):
+            hd = _make_beveled_box(f"kit_fridge_handle_{hn}", (0.026, 0.036, hh), f_chrome, col, bevel=0.008)
+            hd.location = (cx + 0.59, wy - 0.568, hz)
         fnotes = _make_room_tex_mat("kit_fnotes", "sticky_notes.png", (0.95, 0.92, 0.85, 1.0), roughness=0.82, emission_strength=0.10)
-        _make_uv_quad("kit_fridge_notes", 0.42, 0.36, fnotes, col, (cx + 0.84, wy - 0.56, 1.38))
+        _make_uv_quad("kit_fridge_notes", 0.42, 0.36, fnotes, col, (cx + 0.88, wy - 0.558, 1.46))
         # Hilariously goofy readable drawing on fridge for pause frames (stick figure chef + BEST GRANDMA)
         fdraw = _make_room_tex_mat("kit_fdraw", "fridge_drawings_panel.png", (0.99, 0.98, 0.94, 1.0), roughness=0.78, emission_strength=0.14)
-        _make_uv_quad("kit_fridge_drawings", 0.30, 0.30, fdraw, col, (cx + 0.84, wy - 0.566, 1.02))
+        _make_uv_quad("kit_fridge_drawings", 0.30, 0.30, fdraw, col, (cx + 0.88, wy - 0.564, 0.98))
         # Act 3 Easter egg sticky note (hidden in Acts 1-2, appears in Act 3: S22-S27!)
         k3_mat = _make_room_tex_mat("kit_act3_note_mat", "sticky_dinner_7pm.png", (1.0, 0.94, 0.52, 1.0), roughness=0.80, emission_strength=0.16)
         k3_note = _make_uv_quad("kit_act3_note", 0.22, 0.22, k3_mat, col, (cx + 0.66, wy - 0.568, 1.44))

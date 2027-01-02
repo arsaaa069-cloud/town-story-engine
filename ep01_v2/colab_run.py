@@ -266,6 +266,66 @@ def run_stage(
 
     audio_preview = vo_wav if (no_bgm or not preview_mix_wav.is_file()) else preview_mix_wav
 
+    if stage == "contact_sheet":
+        import json as _json
+
+        sb_data = _json.loads(config.SHOTS_PATH.read_text(encoding="utf-8"))
+        all_sh = sb_data.get("shots", [])
+        picked: list[str] = []
+        want_types = (
+            "medium_hook",
+            "pov_rope_basket",
+            "pov_sticky_note",
+            "pov_cake_hands",
+            "pov_fridge",
+            "pov_noodles",
+            "macro_insert",
+            "medium_door",
+            "closeup_reveal",
+            "closeup_hero",
+            "closeup_girl",
+            "ots_hero",
+            "ots_girl",
+            "emotional_peak_wide",
+            "closeup_peak",
+            "warm_dinner_wide",
+            "outro_loop",
+            "split_top_girl_alone",
+            "split_bot_hero_eating",
+        )
+        seen_types: set[str] = set()
+        for sh in all_sh:
+            st = str(sh.get("shot_type", ""))
+            if st in want_types and st not in seen_types:
+                picked.append(sh["id"])
+                seen_types.add(st)
+        # Ensure first shot and split pair are always included
+        if all_sh and all_sh[0]["id"] not in picked:
+            picked.insert(0, all_sh[0]["id"])
+        for sfx in ("S22_FB_TOP", "S22_FB_BOT"):
+            if any(s["id"] == sfx for s in all_sh) and sfx not in picked:
+                picked.append(sfx)
+        picked = picked[:20]
+        cs_dir = config.GATES_DIR / "storyboard_frames"
+        cs_sheet = config.GATES_DIR / "contact_sheet.png"
+        if force_storyboard and cs_dir.is_dir():
+            for fp in cs_dir.glob("*.png"):
+                fp.unlink(missing_ok=True)
+        cs_samples = int(samples) if int(samples or 0) > 0 else 8
+        cs_res = res.strip() if res.strip() else "360x640"
+        print(f"[CONTACT_SHEET] Rendering {len(picked)} key shots at {cs_res} @ {cs_samples} samples: {','.join(picked)}", flush=True)
+        facing_summary = _run_blender_gate("storyboard", env, only_segs=",".join(picked), samples=cs_samples, res=cs_res)
+        _run_py(
+            "ep01_v2.post_assemble",
+            ["--sheet-dir", str(cs_dir), "--sheet-out", str(cs_sheet), "--sheet-cols", "4", "--sheet-thumb-w", "360"],
+            env,
+            "contact_sheet",
+        )
+        _maybe_display_colab(cs_sheet, audio_preview)
+        print(facing_summary or "[FACING_CHECK: SKIPPED]", flush=True)
+        print(f"[DONE:contact_sheet] sheet={cs_sheet} ({len(picked)} key shots)", flush=True)
+        return 0
+
     if stage == "storyboard":
         sb_dir = config.GATES_DIR / "storyboard_frames"
         if force_storyboard and sb_dir.is_dir():
@@ -343,7 +403,7 @@ def run_stage(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="One-button EP01 Colab runner")
-    ap.add_argument("--stage", choices=["storyboard", "hero3", "preview_mp4", "full"], default="storyboard")
+    ap.add_argument("--stage", choices=["contact_sheet", "storyboard", "hero3", "preview_mp4", "full"], default="storyboard")
     ap.add_argument("--engine", choices=["f5", "edge"], default="f5")
     ap.add_argument("--sassy-trim", default="0.5")
     ap.add_argument("--skip-pull", action="store_true")
