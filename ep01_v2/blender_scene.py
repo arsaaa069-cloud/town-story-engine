@@ -1208,24 +1208,52 @@ def build_procedural_props(
     assets = manifest.get("assets", {})
 
     if location_key == "bedroom":
-        # 1) Rope + plastic basket around bento_box_clean.glb positioned clearly at the bedroom window (cx+0.44 = 1.85)
+        # 1) Rope + detailed lunchbox basket at bedroom window (rope stops STRICTLY at top handle — never pierces bottom!)
         rope_x, rope_y = 1.85, 1.42
         rope_mat = make_bsdf_mat("rope_mat", (0.64, 0.53, 0.36, 1.0), roughness=0.92)
-        bpy.ops.mesh.primitive_cylinder_add(radius=0.014, depth=2.4, location=(rope_x, rope_y, 2.38))
+        basket_mat = make_bsdf_mat("basket_mat", (0.28, 0.38, 0.54, 1.0), roughness=0.52)
+        lid_mat = make_bsdf_mat("basket_lid_mat", (0.94, 0.88, 0.78, 1.0), roughness=0.46)
+        rib_mat = make_bsdf_mat("basket_rib_mat", (0.90, 0.34, 0.32, 1.0), roughness=0.42)
+
+        basket = _make_beveled_box("prop_plastic_basket", (0.36, 0.28, 0.16), basket_mat, col, bevel=0.02)
+        basket.location = (rope_x, rope_y, 1.31)
+        props["rope_basket"] = basket
+
+        # Lid rim + strap + handle arch mounted on TOP of basket (z = 1.39..1.47)
+        lid = _make_beveled_box("prop_basket_lid", (0.38, 0.30, 0.032), lid_mat, col, bevel=0.01)
+        lid.location = (rope_x, rope_y, 1.395)
+        lid.parent = basket
+        lid.matrix_parent_inverse = basket.matrix_world.inverted()
+        for side_x in (-0.11, 0.11):
+            st = _make_beveled_box(f"prop_basket_strap_{side_x:+.2f}", (0.024, 0.306, 0.042), rib_mat, col, bevel=0.005)
+            st.location = (rope_x + side_x, rope_y, 1.395)
+            st.parent = basket
+            st.matrix_parent_inverse = basket.matrix_world.inverted()
+        handle = _make_beveled_box("prop_basket_handle", (0.18, 0.028, 0.026), rope_mat, col, bevel=0.008)
+        handle.location = (rope_x, rope_y, 1.465)
+        handle.parent = basket
+        handle.matrix_parent_inverse = basket.matrix_world.inverted()
+        for hx in (-0.08, 0.08):
+            hp = _make_beveled_box(f"prop_basket_hp_{hx:+.2f}", (0.022, 0.024, 0.070), rope_mat, col, bevel=0.006)
+            hp.location = (rope_x + hx, rope_y, 1.435)
+            hp.parent = basket
+            hp.matrix_parent_inverse = basket.matrix_world.inverted()
+        # Rope bottom stops right at handle knot (z=1.475 -> center = 1.475 + 0.90 = 2.375)
+        bpy.ops.mesh.primitive_cylinder_add(radius=0.013, depth=1.80, location=(rope_x, rope_y, 2.375))
         rope = bpy.context.active_object
         rope.name = "prop_rope"
         rope.data.materials.append(rope_mat)
         _link_only(rope, col)
         props["rope"] = rope
+        knot = _make_beveled_box("prop_rope_knot", (0.046, 0.046, 0.042), rope_mat, col, bevel=0.014)
+        knot.location = (rope_x, rope_y, 1.48)
+        knot.parent = basket
+        knot.matrix_parent_inverse = basket.matrix_world.inverted()
 
-        basket_mat = make_bsdf_mat("basket_mat", (0.26, 0.34, 0.46, 0.96), roughness=0.58, alpha=0.96)
-        basket = _make_beveled_box("prop_plastic_basket", (0.36, 0.28, 0.17), basket_mat, col, bevel=0.02)
-        basket.location = (rope_x, rope_y, 1.32)
-        props["rope_basket"] = basket
         # Small readable yellow sticky note stuck to the front of the basket (iconic hook detail)
         sn_mat = make_bsdf_mat("basket_note_mat", (0.98, 0.86, 0.30, 1.0), roughness=0.76)
         sn = _make_beveled_box("prop_basket_note", (0.11, 0.008, 0.10), sn_mat, col, bevel=0.002)
-        sn.location = (rope_x + 0.04, rope_y - 0.145, 1.33)
+        sn.location = (rope_x + 0.04, rope_y - 0.145, 1.31)
         sn.rotation_euler = (0.0, math.radians(-8.0), 0.0)
         sn.parent = basket
         sn.matrix_parent_inverse = basket.matrix_world.inverted()
@@ -1479,83 +1507,83 @@ def _facing_dot(yaw_deg: float, actor_pos: list[float] | tuple[float, ...], cam_
 POSE_LIBRARY: dict[str, dict[str, tuple[float, float, float]]] = {
     # Clean base + hold poses (prop grips stay untouched!)
     "relaxed": {
-        "Torso": (3.0, 0.0, 0.0),
+        "Torso": (2.0, 0.0, 0.0),
         "Head": (0.0, 0.0, 0.0),
         "RightArm": (8.0, 6.0, 0.0),
         "LeftArm": (8.0, -6.0, 0.0),
     },
     "sit_eat_table": {
-        "Torso": (14.0, 0.0, 0.0),
-        "Head": (10.0, 3.0, 0.0),
+        "Torso": (8.0, 0.0, 0.0),
+        "Head": (6.0, 2.0, 0.0),
         "RightArm": (14.0, 4.0, 0.0),
         "LeftArm": (14.0, -4.0, 0.0),
     },
     "hold_cake_and_bag": {
-        "Torso": (6.0, 0.0, 0.0),
-        "Head": (4.0, 3.0, 0.0),
+        "Torso": (4.0, 0.0, 0.0),
+        "Head": (3.0, 2.0, 0.0),
         "RightArm": (16.0, 4.0, 0.0),
         "LeftArm": (16.0, -4.0, 0.0),
     },
     "hold_ramen_cup": {
-        "Torso": (5.0, 0.0, -4.0),
-        "Head": (5.0, -4.0, 3.0),
+        "Torso": (4.0, 0.0, -3.0),
+        "Head": (3.0, -3.0, 2.0),
         "RightArm": (16.0, 3.5, 0.0),
         "LeftArm": (16.0, -3.5, 0.0),
     },
-    # Bold cartoon R6 acting poses (free arms swing 60-150 deg, torso leans 15-25 deg!)
+    # Expressive face-safe cartoon R6 acting poses (torso +-12 deg, head down <=11 deg, arms outward so shoulders stay flush!)
     "shock_arms_up": {
-        "Torso": (-16.0, 0.0, 0.0),
-        "Head": (-18.0, 6.0, 0.0),
-        "RightArm": (132.0, 26.0, 0.0),
-        "LeftArm": (138.0, -28.0, 0.0),
+        "Torso": (-8.0, 0.0, 0.0),
+        "Head": (-8.0, 4.0, 0.0),
+        "RightArm": (62.0, 34.0, 0.0),
+        "LeftArm": (66.0, -36.0, 0.0),
     },
     "point_window": {
-        "Torso": (16.0, 6.0, -14.0),
-        "Head": (-16.0, -8.0, 12.0),
-        "RightArm": (96.0, 16.0, 0.0),
-        "LeftArm": (-22.0, -24.0, 0.0),
+        "Torso": (8.0, 4.0, -10.0),
+        "Head": (-8.0, -6.0, 10.0),
+        "RightArm": (58.0, 26.0, 0.0),
+        "LeftArm": (10.0, -16.0, 0.0),
     },
     "spread_arms": {
-        "Torso": (-12.0, 0.0, 6.0),
-        "Head": (4.0, 10.0, -8.0),
-        "RightArm": (72.0, 58.0, 0.0),
-        "LeftArm": (76.0, -60.0, 0.0),
+        "Torso": (-6.0, 0.0, 4.0),
+        "Head": (2.0, 6.0, -6.0),
+        "RightArm": (44.0, 46.0, 0.0),
+        "LeftArm": (48.0, -48.0, 0.0),
     },
     "talk_wave": {
-        "Torso": (12.0, -5.0, 10.0),
-        "Head": (-6.0, 12.0, -10.0),
-        "RightArm": (108.0, 32.0, 0.0),
-        "LeftArm": (28.0, -18.0, 0.0),
+        "Torso": (6.0, -3.0, 8.0),
+        "Head": (-4.0, 8.0, -8.0),
+        "RightArm": (56.0, 36.0, 0.0),
+        "LeftArm": (18.0, -14.0, 0.0),
     },
     "cheer_win": {
-        "Torso": (-18.0, 0.0, 0.0),
-        "Head": (-14.0, 8.0, 0.0),
-        "RightArm": (146.0, 28.0, 0.0),
-        "LeftArm": (142.0, -26.0, 0.0),
+        "Torso": (-10.0, 0.0, 0.0),
+        "Head": (-8.0, 5.0, 0.0),
+        "RightArm": (76.0, 36.0, 0.0),
+        "LeftArm": (74.0, -34.0, 0.0),
     },
     "facepalm_tired": {
-        "Torso": (22.0, 4.0, -6.0),
-        "Head": (24.0, -10.0, 6.0),
-        "RightArm": (118.0, -12.0, 0.0),
-        "LeftArm": (14.0, -10.0, 0.0),
+        "Torso": (10.0, 3.0, -5.0),
+        "Head": (10.0, -6.0, 4.0),
+        "RightArm": (48.0, 22.0, 0.0),
+        "LeftArm": (10.0, -10.0, 0.0),
     },
     "knock_door_4b": {
-        "Torso": (16.0, 0.0, -12.0),
-        "Head": (-10.0, 8.0, 10.0),
-        "RightArm": (92.0, 14.0, 0.0),
-        "LeftArm": (20.0, -12.0, 0.0),
+        "Torso": (8.0, 0.0, -8.0),
+        "Head": (-6.0, 5.0, 8.0),
+        "RightArm": (58.0, 20.0, 0.0),
+        "LeftArm": (14.0, -10.0, 0.0),
     },
     "look_up_window": {
-        "Torso": (-15.0, 0.0, 10.0),
-        "Head": (-24.0, 8.0, -12.0),
-        "RightArm": (62.0, 24.0, 0.0),
-        "LeftArm": (24.0, -18.0, 0.0),
+        "Torso": (-7.0, 0.0, 8.0),
+        "Head": (-10.0, 6.0, -10.0),
+        "RightArm": (28.0, 20.0, 0.0),
+        "LeftArm": (14.0, -14.0, 0.0),
     },
     "shock_shoulders_drop": {
-        "Torso": (20.0, 0.0, 0.0),
-        "Head": (18.0, -12.0, 0.0),
-        "RightArm": (-18.0, 14.0, 0.0),
-        "LeftArm": (-16.0, -14.0, 0.0),
+        "Torso": (10.0, 0.0, 0.0),
+        "Head": (9.0, -8.0, 0.0),
+        "RightArm": (-10.0, 12.0, 0.0),
+        "LeftArm": (-8.0, -12.0, 0.0),
     },
 }
 
@@ -1678,31 +1706,34 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
         # Short pop bounce on emotion change
         pop_z = 0.022 * math.exp(-max(0.0, t_sec - t_move) * 14.0) * math.sin(max(0.0, t_sec - t_move) * 28.0) if emo_changed else 0.0
 
-        # Bold head turn + organic drift
-        h_yaw_d = math.radians(4.2) * sway
-        h_pitch_d = math.radians(2.8) * breath
-        h_roll_d = math.radians(2.6) * math.sin(t_sec * 1.15 + phase + 0.6)
+        # Face-safe head turn + strict pitch clamp (-14 deg up .. +12 deg down so eyes NEVER hide behind hair!)
+        h_yaw_d = math.radians(3.4) * sway
+        h_pitch_d = math.radians(2.0) * breath
+        h_roll_d = math.radians(2.2) * math.sin(t_sec * 1.15 + phase + 0.6)
+        h_rx = max(math.radians(-14.0), min(math.radians(12.0), h_base[0] * g_head + head_pitch_tgt * g_head + h_pitch_d))
         head_pb.rotation_euler = (
-            h_base[0] * g_head + head_pitch_tgt * g_head + h_pitch_d,
+            h_rx,
             h_base[1] * g_head + h_roll_d + head_yaw_tgt * 0.14 * g_head,
             h_base[2] * g_head + head_yaw_tgt * g_head + h_yaw_d,
         )
         head_pb.keyframe_insert("rotation_euler", frame=fr)
 
-        # Readable 15-25 deg cartoon torso lean + weight shift
+        # Readable torso lean strictly clamped to +-12 deg so torso NEVER covers face
+        t_rx = max(math.radians(-12.0), min(math.radians(12.0), t_base[0] * g_torso + math.radians(2.0) * (0.5 + 0.5 * breath)))
         torso_pb.rotation_euler = (
-            t_base[0] * g_torso + math.radians(2.6) * (0.5 + 0.5 * breath),
-            t_base[1] * g_torso + math.radians(2.2) * sway,
-            t_base[2] * g_torso + head_yaw_tgt * 0.36 * g_torso + math.radians(2.8) * sway,
+            t_rx,
+            t_base[1] * g_torso + math.radians(1.8) * sway,
+            t_base[2] * g_torso + head_yaw_tgt * 0.30 * g_torso + math.radians(2.2) * sway,
         )
         torso_pb.keyframe_insert("rotation_euler", frame=fr)
 
         # Energetic breathing + subtle pop bounce
-        arm.location = base_loc + Vector((0.016 * sway, 0.0, 0.018 * (0.5 + 0.5 * breath) + pop_z))
+        arm.location = base_loc + Vector((0.014 * sway, 0.0, 0.016 * (0.5 + 0.5 * breath) + pop_z))
         arm.keyframe_insert("location", frame=fr)
 
-        # Bold delayed arm swings (60-150 deg) on non-hold poses; prop grips stay untouched!
+        # Face-safe delayed arm swings on non-hold poses; keep arms clear in opening S01_01
         if not is_hold_pose:
+            arm_mult = 0.40 if seg_id == "S01_01" else 1.0
             for bn in ("RightArm", "LeftArm"):
                 pb = arm.pose.bones.get(bn)
                 if pb is not None and bn in pose_def:
@@ -1711,8 +1742,8 @@ def keyframe_acting(char: dict[str, Any], f0: int, f1: int, spec: dict[str, Any]
                     g_arm = _aura_go(t_sec - t_move - _AURA_LAG[bn], feel)
                     sgn = 1.0 if bn == "RightArm" else -1.0
                     pb.rotation_euler = (
-                        a_base[0] * g_arm + math.radians(3.5) * math.sin(t_sec * 2.1 + phase + sgn * 0.4),
-                        a_base[1] * g_arm + math.radians(2.5 * sgn) * (0.5 + 0.5 * breath),
+                        a_base[0] * g_arm * arm_mult + math.radians(2.5) * math.sin(t_sec * 2.1 + phase + sgn * 0.4),
+                        a_base[1] * g_arm + math.radians(2.0 * sgn) * (0.5 + 0.5 * breath),
                         a_base[2] * g_arm,
                     )
                     pb.keyframe_insert("rotation_euler", frame=fr)
@@ -2604,8 +2635,11 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         w_glass = _make_beveled_box("bed_act1_water", (0.068, 0.068, 0.11), make_bsdf_mat("bed_water_m", (0.76, 0.90, 0.98, 0.72), roughness=0.08, alpha=0.72), col, bevel=0.018)
         w_glass.location = (cx + 0.26, wy - 0.28, 0.795)
         w_glass.visible_shadow = False
-        tb = _make_beveled_box("bed_act1_book", (0.24, 0.18, 0.032), make_bsdf_mat("bed_tb_m", (0.42, 0.56, 0.76, 1.0), roughness=0.76), col, bevel=0.004)
-        tb.location = (cx + 0.72, wy - 0.28, 0.756)
+        # Detailed textbook (navy cover + crisp white page edges visible on front/side)
+        tb_cov = _make_beveled_box("bed_act1_book", (0.24, 0.18, 0.032), make_bsdf_mat("bed_tb_m", (0.26, 0.42, 0.68, 1.0), roughness=0.72), col, bevel=0.004)
+        tb_cov.location = (cx + 0.72, wy - 0.28, 0.756)
+        tb_pages = _make_beveled_box("bed_act1_book_pages", (0.226, 0.168, 0.022), cream_mat, col, bevel=0.002)
+        tb_pages.location = (cx + 0.724, wy - 0.286, 0.756)
         # Act 3 warm shared desk props (two mugs + her yellow sticky note) — hidden in Act 1
         for mi, (mx, mc) in enumerate(((cx + 0.24, cream_mat), (cx + 0.36, make_bsdf_mat("bed_mug_pink", (0.98, 0.78, 0.82, 1.0), roughness=0.45)))):
             mg = _make_beveled_box(f"bed_act3_mug_{mi}", (0.075, 0.075, 0.092), mc, col, bevel=0.02)
@@ -2614,14 +2648,26 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         sn_mat = _make_room_tex_mat("bed_act3_note_mat", "sticky_dinner_7pm.png", (1.0, 0.94, 0.52, 1.0), roughness=0.80, emission_strength=0.14)
         sn_obj = _make_uv_quad("bed_act3_note", 0.14, 0.14, sn_mat, col, (cx + 0.68, wy - 0.34, 0.755), horizontal=True)
         sn_obj.hide_render = True
-        laptop = _make_beveled_box("bed_laptop", (0.30, 0.22, 0.018), white_mat, col, bevel=0.004)
-        laptop.location = (cx + 0.48, wy - 0.22, 0.75)
-        lap_scr = _make_beveled_box("bed_lap_scr", (0.30, 0.014, 0.20), make_bsdf_mat("bed_scr", (0.76, 0.88, 1.0, 1.0), emission=(0.70, 0.86, 1.0, 1.0), emission_strength=1.5), col, bevel=0.003)
-        lap_scr.location = (cx + 0.48, wy - 0.12, 0.85)
+        # Detailed laptop: dark metallic bezel, keyboard deck, trackpad & glowing $1.40 bank UI screen
+        lap_body_mat = make_bsdf_mat("bed_lap_body", (0.20, 0.22, 0.27, 1.0), roughness=0.38, metallic=0.35)
+        lap_key_mat = make_bsdf_mat("bed_lap_key", (0.10, 0.11, 0.14, 1.0), roughness=0.58)
+        laptop = _make_beveled_box("bed_laptop", (0.32, 0.22, 0.016), lap_body_mat, col, bevel=0.004)
+        laptop.location = (cx + 0.48, wy - 0.22, 0.748)
+        # Keyboard grid bars
+        for kr in range(3):
+            krow = _make_beveled_box(f"bed_lap_krow_{kr}", (0.26, 0.026, 0.005), lap_key_mat, col, bevel=0.001)
+            krow.location = (cx + 0.48, wy - 0.18 - kr * 0.036, 0.757)
+        tpad = _make_beveled_box("bed_lap_tpad", (0.088, 0.048, 0.004), make_bsdf_mat("bed_lap_tp", (0.28, 0.31, 0.36, 1.0), roughness=0.32), col, bevel=0.001)
+        tpad.location = (cx + 0.48, wy - 0.30, 0.757)
+        # Dark display bezel + glowing bank balance $1.40 screen quad cleanly in front (no z-fighting!)
+        lap_bezel = _make_beveled_box("bed_lap_scr_bezel", (0.32, 0.014, 0.21), lap_body_mat, col, bevel=0.004)
+        lap_bezel.location = (cx + 0.48, wy - 0.118, 0.855)
+        lap_scr_mat = _make_room_tex_mat("bed_scr_bank", "laptop_bank_140.png", (0.12, 0.16, 0.24, 1.0), roughness=0.22, emission_strength=1.65)
+        _make_uv_quad("bed_lap_scr", 0.292, 0.184, lap_scr_mat, col, (cx + 0.48, wy - 0.127, 0.855))
         _add_potted_plant("bed_floor_plant", cx - 0.84, wy - 0.28, 0.0, 1.25, col, pot_mat, leaf_mat, leaf2_mat)
         _add_soft_light("CozyBedLamp", "POINT", 42.0, (1.0, 0.86, 0.62), (cx - 0.25, wy - 0.30, 1.48), col, size=0.35)
 
-        # Vibrant extra book spines (blue, red, yellow, teal) + bright wall sticky notes + nightlight + neighbor lights
+        # Vibrant extra book spines (blue, red, yellow, teal) + bright wall sticky notes + nightlight
         bold_cols = (
             (0.18, 0.50, 0.96, 1.0),
             (0.95, 0.30, 0.32, 1.0),
@@ -2648,12 +2694,7 @@ def dress_cozy_rooms(location_key: str, col: bpy.types.Collection, env_objs: lis
         nl_orb = _make_beveled_box("bed_nightlight", (0.11, 0.11, 0.14), nl_mat, col, bevel=0.045)
         nl_orb.location = (cx + 0.80, wy - 0.24, 0.81)
         nl_orb.visible_shadow = False
-        # Warm glowing windows of neighbor building seen outside bedroom glass
-        nb_mat = make_bsdf_mat("bed_neighbor_lit", (1.0, 0.86, 0.52, 1.0), roughness=0.20, emission=(1.0, 0.80, 0.42, 1.0), emission_strength=3.6)
-        for ni, (nx, nz) in enumerate(((cx + 0.24, 1.88), (cx + 0.62, 1.94), (cx + 0.32, 1.44), (cx + 0.58, 1.38))):
-            nw = _make_beveled_box(f"bed_neighbor_win_{ni}", (0.11, 0.01, 0.14), nb_mat, col, bevel=0.003)
-            nw.location = (nx, wy - 0.015, nz)
-            nw.visible_shadow = False
+        # NOTE: overlapping bed_neighbor_win_* boxes removed to eliminate z-fighting on bed_window_pane!
 
     elif location_key == "hallway":
         cx, wy = 0.0, 1.22
@@ -3682,10 +3723,12 @@ def animate_cinematic_camera(
             lu = min(1.0, (1.0 - u) / 0.22)
             loop_env = lu * lu * (3.0 - 2.0 * lu)
 
-        # Orbital arc + push/pull distance
+        # Orbital arc + push/pull distance (enforce safe min distance so hair never fills frame!)
+        is_closeup = "closeup" in st or "ots_" in st
+        min_r = 0.45 if is_macro else (1.35 if is_closeup else 0.95)
         cur_ang = base_ang + yaw_bias + math.radians(arc_deg) * ride_ease
         cur_push = push_frac * dist * ride_ease + float(base_push_in) * (ride_ease if push_frac >= 0 else 0.0)
-        cur_r = max(0.45, base_r - cur_push)
+        cur_r = max(min_r, base_r - cur_push)
         cam_pos = tgt + Vector((math.cos(cur_ang) * cur_r, math.sin(cur_ang) * cur_r, base_rel_z))
         look_tgt = tgt.copy()
 
@@ -3781,23 +3824,47 @@ def spawn_atmospheric_particles(
 
     created: list[bpy.types.Object] = []
     dur_s = max(0.5, (f1 - f0) / float(config.FPS))
+    win_obj = bpy.data.objects.get("bed_window_pane")
+    if is_night:
+        # Spawn rain strictly on the window glass pane (NEVER inside the room or in front of the hero!)
+        if win_obj is None:
+            print("[ATMO] Night rain skipped (no bedroom window in this scene)", flush=True)
+            return created
+        wx0, wx1 = 1.41 + 0.07, 1.41 + 0.81
+        wz0, wz1 = 1.18, 2.14
+        wy_glass = 1.72 - 0.024
+        for i in range(count):
+            px = rng.uniform(wx0, wx1)
+            pz = rng.uniform(wz0, wz1)
+            p_start = Vector((px, wy_glass, pz))
+            bpy.ops.mesh.primitive_plane_add(size=1.0, location=p_start)
+            obj = bpy.context.active_object
+            obj.scale = (0.003, 0.075, 1.0)
+            obj.rotation_euler = Euler((math.radians(90.0), math.radians(14.0), 0.0), "XYZ")
+            drift = Vector((-0.06 * dur_s, 0.0, -0.34 * dur_s))
+            # Clamp end inside lower sill
+            p_end = Vector((max(wx0, min(wx1, p_start.x + drift.x)), wy_glass, max(wz0, p_start.z + drift.z)))
+            obj.name = f"ep01_atmo_{i:02d}"
+            obj.visible_shadow = False
+            obj.data.materials.append(mat)
+            _link_only(obj, col)
+            obj.location = p_start
+            obj.keyframe_insert("location", frame=f0)
+            obj.location = p_end
+            obj.keyframe_insert("location", frame=f1)
+            created.append(obj)
+        print(f"[ATMO] Spawned {len(created)} window_only_rain_streaks", flush=True)
+        return created
+
     for i in range(count):
         d = rng.uniform(1.05, 3.6)
         ox = rng.uniform(-0.85, 0.85) * (d * 0.65)
         oz = rng.uniform(-0.95, 1.05) * (d * 0.75)
         p_start = cam_obj.location + fwd * d + right * ox + up * oz
-        if is_night:
-            bpy.ops.mesh.primitive_plane_add(size=1.0, location=p_start)
-            obj = bpy.context.active_object
-            obj.scale = (0.004, 0.085, 1.0)
-            obj.rotation_euler = (cam_obj.location - p_start).to_track_quat("Z", "Y").to_euler()
-            obj.rotation_euler.rotate_axis("Z", math.radians(14.0))
-            drift = Vector((0.18 * dur_s, 0.0, -0.55 * dur_s))
-        else:
-            bpy.ops.mesh.primitive_plane_add(size=rng.uniform(0.008, 0.016), location=p_start)
-            obj = bpy.context.active_object
-            obj.rotation_euler = (cam_obj.location - p_start).to_track_quat("Z", "Y").to_euler()
-            drift = Vector((rng.uniform(-0.08, 0.08) * dur_s, rng.uniform(-0.03, 0.03) * dur_s, rng.uniform(0.05, 0.14) * dur_s))
+        bpy.ops.mesh.primitive_plane_add(size=rng.uniform(0.008, 0.016), location=p_start)
+        obj = bpy.context.active_object
+        obj.rotation_euler = (cam_obj.location - p_start).to_track_quat("Z", "Y").to_euler()
+        drift = Vector((rng.uniform(-0.08, 0.08) * dur_s, rng.uniform(-0.03, 0.03) * dur_s, rng.uniform(0.05, 0.14) * dur_s))
 
         obj.name = f"ep01_atmo_{i:02d}"
         obj.visible_shadow = False
@@ -3810,7 +3877,7 @@ def spawn_atmospheric_particles(
         obj.keyframe_insert("location", frame=f1)
         created.append(obj)
 
-    print(f"[ATMO] Spawned {len(created)} {'night_rain_motes' if is_night else 'warm_dust_motes'}", flush=True)
+    print(f"[ATMO] Spawned {len(created)} warm_dust_motes", flush=True)
     return created
 
 

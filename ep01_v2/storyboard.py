@@ -314,7 +314,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_reaction", "lens_mm": 64,
-            "cam_pos": [bx - 0.72, -1.04, 1.38], "cam_target": [bx - 0.18, 0.46, 1.34], "push_in": 0.12,
+            "cam_pos": [bx - 0.72, -1.36, 1.26], "cam_target": [bx - 0.18, 0.46, 1.24], "push_in": 0.12,
             "fg_layer": "rain_glass_blur", "actors": _bed_hero("smug", "shock_arms_up", yaw=-12, ldx=-0.25),
             "props": ["rope_basket", "bento_box", "rain"], "dutch_deg": 5.5, "note": "Sharp 3/4 closeup: assumes 80-year-old grandma",
         },
@@ -340,7 +340,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_hero", "lens_mm": 64,
-            "cam_pos": [bx - 0.58, -1.08, 1.40], "cam_target": [bx - 0.18, 0.46, 1.34], "push_in": 0.10,
+            "cam_pos": [bx - 0.58, -1.38, 1.26], "cam_target": [bx - 0.18, 0.46, 1.24], "push_in": 0.10,
             "key_side": "left", "fg_layer": "window_frame_rain", "actors": _bed_hero("sad", "shock_shoulders_drop", yaw=-10),
             "props": ["rain"], "dutch_deg": -5.0, "note": "Tired reaction closeup",
         },
@@ -362,7 +362,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_reaction", "lens_mm": 64,
-            "cam_pos": [bx + 0.62, -1.06, 1.38], "cam_target": [bx - 0.16, 0.48, 1.34], "push_in": 0.12,
+            "cam_pos": [bx + 0.62, -1.36, 1.26], "cam_target": [bx - 0.16, 0.48, 1.24], "push_in": 0.12,
             "fg_layer": "rain_glass_blur", "actors": _bed_hero("blush", "spread_arms", yaw=18),
             "props": ["rope_basket", "bento_box", "rain"], "note": "Surprised reaction reading note",
         },
@@ -371,7 +371,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
     _emit_line_cuts(3, "bedroom", [
         {
             "shot_type": "closeup_joke", "lens_mm": 66,
-            "cam_pos": [bx - 0.66, -1.04, 1.38], "cam_target": [bx - 0.16, 0.48, 1.34], "push_in": 0.10,
+            "cam_pos": [bx - 0.66, -1.36, 1.26], "cam_target": [bx - 0.16, 0.48, 1.24], "push_in": 0.10,
             "fg_layer": "window_frame_rain", "actors": _bed_hero("smug", "spread_arms", yaw=-12),
             "props": ["sticky_note_ghost", "rope_basket", "rain"], "dutch_deg": -7.5, "punch": True,
             "note": "'You look like a starving Victorian ghost. Eat.'",
@@ -393,7 +393,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_hero", "lens_mm": 64,
-            "cam_pos": [bx - 0.62, -1.06, 1.38], "cam_target": [bx - 0.16, 0.48, 1.34], "push_in": 0.10,
+            "cam_pos": [bx - 0.62, -1.36, 1.26], "cam_target": [bx - 0.16, 0.48, 1.24], "push_in": 0.10,
             "fg_layer": "rain_glass_blur", "actors": _bed_hero("smug", "point_window", yaw=-14),
             "props": ["rope_basket", "rain"], "dutch_deg": 6.5, "punch": True, "note": "'Definitely a savage grandma.'",
         },
@@ -410,7 +410,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_hero", "lens_mm": 62,
-            "cam_pos": [bx - 0.56, -1.10, 1.36], "cam_target": [bx - 0.16, 0.48, 1.34], "push_in": 0.10,
+            "cam_pos": [bx - 0.56, -1.36, 1.26], "cam_target": [bx - 0.16, 0.48, 1.24], "push_in": 0.10,
             "key_side": "left", "fg_layer": "window_frame_rain", "actors": _bed_hero("blush", "talk_wave", yaw=-10),
             "props": ["bento_box"], "note": "Hero warms up",
         },
@@ -440,7 +440,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_hero", "lens_mm": 62,
-            "cam_pos": [bx + 0.60, -1.06, 1.38], "cam_target": [bx - 0.16, 0.48, 1.34], "push_in": 0.12,
+            "cam_pos": [bx + 0.60, -1.36, 1.26], "cam_target": [bx - 0.16, 0.48, 1.24], "push_in": 0.12,
             "key_side": "left", "fg_layer": "window_frame_rain", "actors": _bed_hero("happy", "cheer_win", yaw=16),
             "props": ["bento_box"], "punch": True, "note": "60-day payoff smile",
         },
@@ -477,7 +477,7 @@ def build_ep01_shots(timings: dict[str, Any], actions: dict[str, float]) -> dict
         },
         {
             "shot_type": "closeup_hero", "lens_mm": 64,
-            "cam_pos": [-0.52, -1.08, 1.36], "cam_target": [-0.16, 0.52, 1.32], "push_in": 0.10,
+            "cam_pos": [-0.52, -1.36, 1.26], "cam_target": [-0.16, 0.52, 1.24], "push_in": 0.10,
             "fg_layer": "door_edge", "actors": {"hero": {"pos": [-0.16, 0.52, 0.0], "yaw_deg": -10, "emotion": "smug", "pose": "knock_door_4b", "hand_prop": "cake_and_bag"}},
             "props": ["cake", "grocery_bag"], "note": "Expecting an old lady",
         },

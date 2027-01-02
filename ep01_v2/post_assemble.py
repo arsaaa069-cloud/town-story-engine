@@ -103,6 +103,17 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if cur_phrase:
         phrases.append(cur_phrase)
 
+    def _needs_space(prev_tok: str, cur_tok: str) -> bool:
+        if not prev_tok or not cur_tok:
+            return False
+        # No space before closing/trailing punctuation or hyphen-led tokens (e.g. "80" + "-year", "$1" + ".40")
+        if cur_tok[0] in (".", ",", "!", "?", ":", ";", "-", "—", ")", "]"):
+            return False
+        # No space after currency prefix or hyphen/opening bracket (e.g. "$" + "1", "year-" + "old")
+        if prev_tok[-1] in ("$", "-", "(", "["):
+            return False
+        return True
+
     emitted = 0
     for ph in phrases:
         safe_toks = [t[0].replace("{", "").replace("}", "") for t in ph]
@@ -112,16 +123,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             t_end = max(ts + 0.06, t_end)
             in_split = split_window is not None and split_window[0] <= ts <= split_window[1]
             wy = split_y if in_split else sub_y
-            parts = [
-                f"{{\\c{active_col if j == active_idx else white_col}}}{stxt}"
-                for j, stxt in enumerate(safe_toks)
-            ]
+            parts: list[str] = []
+            for j, stxt in enumerate(safe_toks):
+                sep = " " if (j > 0 and _needs_space(safe_toks[j - 1], stxt)) else ""
+                parts.append(f"{sep}{{\\c{active_col if j == active_idx else white_col}}}{stxt}")
             if active_idx == 0:
                 anim = f"{{\\pos({sub_x},{wy})\\fscx108\\fscy108\\t(0,60,\\fscx100\\fscy100)}}"
             else:
                 anim = f"{{\\pos({sub_x},{wy})\\fscx100\\fscy100}}"
             lines.append(
-                f"Dialogue: 1,{_fmt_ass_time(ts)},{_fmt_ass_time(t_end)},Word,,0,0,0,,{anim}{' '.join(parts)}"
+                f"Dialogue: 1,{_fmt_ass_time(ts)},{_fmt_ass_time(t_end)},Word,,0,0,0,,{anim}{''.join(parts)}"
             )
             emitted += 1
 

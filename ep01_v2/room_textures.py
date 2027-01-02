@@ -370,6 +370,27 @@ def _make_window_night_rain(out: Path) -> None:
     im.save(out)
 
 
+def _make_laptop_bank_140(out: Path) -> None:
+    """Dark-mode laptop banking UI displaying checking balance $1.40."""
+    W, H = 512, 320
+    im = Image.new("RGB", (W, H), (22, 27, 40))
+    d = ImageDraw.Draw(im)
+    # Top bar
+    d.rectangle((0, 0, W, 42), fill=(32, 40, 58))
+    d.ellipse((16, 14, 28, 26), fill=(255, 95, 86))
+    d.ellipse((36, 14, 48, 26), fill=(255, 189, 46))
+    d.ellipse((56, 14, 68, 26), fill=(39, 201, 63))
+    d.text((190, 12), "MY BANK APP", fill=(200, 214, 240), font=_font(18))
+    # Balance card
+    d.rounded_rectangle((40, 68, W - 40, 242), radius=18, fill=(36, 46, 68), outline=(72, 110, 168), width=3)
+    d.text((70, 90), "CHECKING BALANCE", fill=(168, 188, 220), font=_font(20))
+    d.text((70, 128), "$1.40", fill=(255, 110, 110), font=_font(76))
+    d.rounded_rectangle((70, 262, 220, 294), radius=8, fill=(214, 66, 66))
+    d.text((88, 269), "LOW FUNDS", fill=(255, 245, 245), font=_font(18))
+    d.text((255, 269), "RENT: DUE SOON", fill=(160, 174, 200), font=_font(16))
+    im.save(out)
+
+
 def generate_room_textures() -> dict[str, Path]:
     rd = _rooms_dir()
     makers = {
@@ -389,6 +410,7 @@ def generate_room_textures() -> dict[str, Path]:
         "sticky_notes.png": _make_sticky_notes,
         "sticky_dinner_7pm.png": _make_sticky_dinner_7pm,
         "fridge_drawings_panel.png": _make_fridge_drawings_panel,
+        "laptop_bank_140.png": _make_laptop_bank_140,
     }
     paths: dict[str, Path] = {}
     for fname, fn in makers.items():
